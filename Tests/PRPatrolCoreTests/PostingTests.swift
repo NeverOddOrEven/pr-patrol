@@ -517,6 +517,63 @@ private func input(
         #expect(again.plan.findings.map(\.placement) == [.inline])
     }
 
+    private func withThread(_ world: World) async throws -> String {
+        let key = try await world.run.key()
+        try await world.run.state.modifyPR(key) {
+            $0.detail = PullRequestDetail(number: 1, threads: [
+                ReviewThread(id: "T1", comments: [ThreadComment(id: "c1", databaseId: 77, author: "someone", body: "please look")]),
+            ])
+        }
+        return key
+    }
+
+    @Test func aReplyIsPreparedFirstAndNothingIsSentUntilThatPreparedReplyIsSent() async throws {
+        let world = try await World()
+        let key = try await withThread(world)
+        let preview = try await world.posting.replyPreview(prKey: key, threadID: "T1", text: "  Thanks, fixed in the next push.  \n")
+        #expect(preview.text == "Thanks, fixed in the next push.")
+        #expect(preview.commentID == 77)
+        #expect(await world.run.github.replies.isEmpty)
+
+        _ = try await world.posting.send(preview)
+        let replies = await world.run.github.replies
+        #expect(replies.map(\.comment) == [77])
+        #expect(replies.map(\.body) == ["Thanks, fixed in the next push."])
+    }
+
+    @Test func aReplyNeverCarriesATokenAndAnEmptyOrUnknownOneIsRefused() async throws {
+        let world = try await World()
+        let key = try await withThread(world)
+        let token = "ghp_" + String(repeating: "a", count: 36)
+        let preview = try await world.posting.replyPreview(prKey: key, threadID: "T1", text: "it was \(token)")
+        #expect(!preview.text.contains(token))
+        await #expect(throws: PostingError.self) { try await world.posting.replyPreview(prKey: key, threadID: "T1", text: "   ") }
+        await #expect(throws: PostingError.self) { try await world.posting.replyPreview(prKey: key, threadID: "nope", text: "hi") }
+        await #expect(throws: PostingError.self) { try await world.posting.replyPreview(prKey: "github.com/x/y#1", threadID: "T1", text: "hi") }
+        #expect(await world.run.github.replies.isEmpty)
+    }
+
+    @Test func resolvingIsOneExplicitCallAndIsRememberedLocally() async throws {
+        let world = try await World()
+        let key = try await withThread(world)
+        try await world.run.state.save(ThreadRecord(threadId: "T1", prKey: key, origin: .mine, isResolved: false))
+        try await world.posting.resolve(prKey: key, threadID: "T1")
+        #expect(await world.run.github.resolved == ["T1"])
+        #expect(try await world.run.state.threads(prKey: key).first?.isResolved == true)
+        await #expect(throws: PostingError.self) { try await world.posting.resolve(prKey: key, threadID: "other") }
+    }
+
+    @Test func nothingIsSentToAPullRequestThatIsNoLongerOpen() async throws {
+        let world = try await World()
+        let key = try await withThread(world)
+        let preview = try await world.posting.replyPreview(prKey: key, threadID: "T1", text: "hi")
+        try await world.run.state.modifyPR(key) { $0.state = .closed }
+        await #expect(throws: PostingError.self) { try await world.posting.send(preview) }
+        await #expect(throws: PostingError.self) { try await world.posting.resolve(prKey: key, threadID: "T1") }
+        #expect(await world.run.github.replies.isEmpty)
+        #expect(await world.run.github.resolved.isEmpty)
+    }
+
     @Test func aReReviewSkipsTheDuplicateAndResolvesTheFixedThread() async throws {
         let world = try await World()
         _ = await world.posting.automatic(try await world.review())

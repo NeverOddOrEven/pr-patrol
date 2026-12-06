@@ -79,6 +79,8 @@ open build/PRPatrol.app --args -prpatrolHome /path/to/scratch/home
 - **Preview Payload** shows the exact JSON that Post will send.
 - A pull request counts as **reviewed** once its findings are posted (or held in a pending review), or you press **Nothing to Post**, or a run comes back with no findings and nothing to resolve. Until then it reads "Findings ready", whatever a later run did.
 - If the findings don't all fit in one review, it says how many were left out; post again to send them.
+- **After a push:** a pull request updated since your review lists the files changed since the commit you reviewed (kept even through a force-push), links GitHub's comparison, and says for each open thread of yours whether its quoted code changed. **Re-check Earlier Findings** runs a short review that only says whether those were fixed.
+- **Threads:** an open thread can be replied to or resolved from the Threads tab. A reply is shown exactly as it will be posted and only goes after you press Send; known secrets are removed from it.
 - **Retry** and **Start a Fresh Session** reuse the earlier run's agent, mode, post mode, and overrides.
 - You aren't notified of your own merging or closing, or of changes pushed to your own pull requests (including a teammate's push).
 - PR Patrol stops rather than posting if you already have a pending review on the pull request, and asks first if the head has moved since the review.

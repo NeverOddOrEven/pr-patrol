@@ -29,6 +29,13 @@ private func polled(_ number: Int, _ type: EventType, repo: String = "one", acto
         #expect(plans == [NotificationPlan(title: "org/one#3", body: "sam replied: words\nTitle 3", prKey: "github.com/org/one#3", offersReview: true)])
     }
 
+    @Test func theRecheckActionIsOfferedOnlyWhenAPushIsAllThatHappenedOnOnePR() {
+        #expect(NotificationPlanner.plan([polled(1, .updated)], config: on).first?.offersRecheck == true)
+        #expect(NotificationPlanner.plan([polled(1, .updated), polled(1, .mentioned)], config: on).first?.offersRecheck == false)
+        #expect(NotificationPlanner.plan([polled(1, .threadReply)], config: on).first?.offersRecheck == false)
+        #expect(NotificationPlanner.plan([polled(1, .updated), polled(2, .updated)], config: on).first?.offersRecheck == false)
+    }
+
     @Test func coalescesPerRepository() {
         let plans = NotificationPlanner.plan(
             [polled(2, .newEligible), polled(1, .updated), polled(2, .mentioned), polled(5, .newEligible, repo: "two")], config: on

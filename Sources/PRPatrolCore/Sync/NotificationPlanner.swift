@@ -9,8 +9,11 @@ public struct NotificationPlan: Equatable, Sendable {
     public var prKeys: [String]
     /// Whether "Review with default harness" makes sense: it is about one open PR.
     public var offersReview: Bool
+    /// Whether "Re-check earlier findings" makes sense: one pull request, and all that happened is a push.
+    public var offersRecheck: Bool
 
-    public init(title: String, body: String, prKey: String, prKeys: [String]? = nil, offersReview: Bool) {
+    public init(title: String, body: String, prKey: String, prKeys: [String]? = nil, offersReview: Bool, offersRecheck: Bool = false) {
+        self.offersRecheck = offersRecheck
         self.title = title
         self.body = body
         self.prKey = prKey
@@ -90,7 +93,7 @@ public enum NotificationPlanner {
                     + (single ? "\n\(first.title)" : "")
             return NotificationPlan(
                 title: single ? first.pr.label : first.pr.repo.fullName, body: body, prKey: keys.first ?? first.pr.key,
-                prKeys: keys, offersReview: single
+                prKeys: keys, offersReview: single, offersRecheck: single && group.allSatisfy { $0.event.type == .updated }
             )
         }
     }

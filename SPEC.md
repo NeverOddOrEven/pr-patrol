@@ -247,7 +247,7 @@ Managed entirely in-app (Settings → Harnesses):
 - **Edit**: built-in editor with form fields for name, description, and defaults (pickers populated from known models), plus a monospaced editor for the body with find/replace and undo. Save validates front-matter.
 - Duplicate, rename, delete (with confirmation), and "Reveal in Finder" for hand-editing.
 - Preview the fully rendered prompt (body + contract) for a sample PR.
-- Ship one example harness that follows the reconcile-then-adjudicate pattern.
+- Ship one example harness that follows the reconcile-then-adjudicate pattern, and a second, "Re-check earlier findings", that only confirms or rejects fixes to earlier findings. A home made before the second existed gets it once; deleting it is respected.
 
 ### 7.2 Prompt rendering and the PR Patrol contract
 
@@ -429,7 +429,7 @@ When `resolutions` marks a PR Patrol thread `fixed` and `resolveFixed` is on:
 ## 10. Notifications
 
 - Dock: `NSApp.dockTile.badgeLabel` = the number of pull requests that need me, or with `dockBadgeCounts: unseen` those with unseen activity (empty at 0). Muted pull requests and repositories are never counted and never notify, but stay listed. Optional `NSApp.requestUserAttention(.informationalRequest)` when `dockBounce` is on.
-- System pop-ups are off by default. Request UNUserNotificationCenter authorization only when the user turns them on. Per-event toggles. Coalesce to at most one notification per repo per poll; the first poll after an unlock or wake sends one digest instead. Click → opens that PR in the app, or, for several, lists them without marking any seen. My PRs' reviews and feedback have their own toggles. Actions: "Review with default harness", "Open on GitHub".
+- System pop-ups are off by default. Request UNUserNotificationCenter authorization only when the user turns them on. Per-event toggles. Coalesce to at most one notification per repo per poll; the first poll after an unlock or wake sends one digest instead. Click → opens that PR in the app, or, for several, lists them without marking any seen. My PRs' reviews and feedback have their own toggles. Actions: "Review with default harness", "Open on GitHub", and for a push alone "Re-check earlier findings".
 - In interactive mode, "findings ready" shows as a Dock badge/bounce on the session tab, not a pop-up, unless enabled.
 - Optional `MenuBarExtra` with the unseen count and a quick PR list, plus the running sessions and the runs with findings ready (off by default).
 
@@ -446,7 +446,8 @@ Main window (`NavigationSplitView`):
   - Each run keeps what it was given (the launch line, the instruction files, what the PR changed), viewable from the Runs tab, with secrets removed. Runs made before this was kept say so. A run notes when its harness has been edited since.
   - Terminal: the live session for this PR (or "Continue in Terminal" for a finished headless run).
   - Findings: grouped by file (or ordered by confidence), severity filter, anchor-correction notes, posted/overflow/skipped status, resolutions list, Preview and Post, and "Nothing to Post" to close findings without sending them. Each finding shows the part of the diff it is about with the quoted lines marked, its suggestion as the change it would make, and a confidence badge (high from 0.8, medium from 0.5, else low). Before anything is posted, in every post mode, each finding can be left out, edited, or dismissed, and those choices are kept if the app quits. Dismissing a finding means it isn't raised again on that pull request (nothing goes to GitHub), shows as "you dismissed this" with an Undo, lapses when the code it quotes changes, and is passed on to later reviews. "Nothing to Post" can dismiss everything in the run too. A finding can be opened on GitHub at its line and, while the worktree exists, in an editor (the system's choice, or `review.editorApp`). j and k move between findings, x includes or excludes, e edits, d dismisses.
-  - Threads: all tracked threads with origin (PR Patrol / mine / mention), state, latest reply, links.
+  - Overview, for a pull request pushed to since I reviewed it: the files changed since the commit I reviewed, a link to GitHub's comparison of the two, and for each of my still-open threads whether the code it quoted changed. "Re-check Earlier Findings" starts a short review that only says whether those findings were fixed. The reviewed commit is kept in the local copy, so this still works after a force-push.
+  - Threads: all tracked threads with origin (PR Patrol / mine / mention), state, latest reply, links. An open thread on an open pull request can be replied to or resolved from here. Each takes an explicit click, a reply is shown exactly as it will be posted before it can be sent, known secrets are removed from it, and nothing is ever sent automatically.
   - Runs: history with agent, model requested vs. reported, harness, duration, outcome.
 - Keyboard: ⌘R refresh · ⌘↩ review selected with defaults · ⌘⇧↩ review with options · J/K move selection · ⌘T jump to terminal · ⌘⇧P post findings · ⌘. end session/cancel run.
 

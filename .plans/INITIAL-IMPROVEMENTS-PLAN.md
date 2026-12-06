@@ -1,6 +1,6 @@
 # PR Patrol — Improvements Plan
 
-Status: **approved 2026-12-06; Phases 1–4 and work item C done (tests 203 → 294, 38 → 56 suites); running Phases 5–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
+Status: **approved 2026-12-06; Phases 1–5 and work item C done (tests 203 → 312, 38 → 60 suites); running Phases 6–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 
@@ -350,3 +350,10 @@ Plain language, each phase:
 - **Compiled only:** the new sidebar entries, row reason/size/seen-ago lines, row menu (snooze, pin, mute, unseen), search field and sort picker, ⌘1–5 / ⌘O / ⌘J, J/K rest delay, Activity-to-thread jump, the repository "Left out right now" list and Muted toggle, the badge-mode setting, the menu bar's running/findings-ready sections.
 - **Changed from the plan:** line and file counts were already in `diffSummary` from Phase 2, so there was nothing to add to `MirrorManager` for them. Preferences are their own table rather than columns on `prs`, so a poll can never overwrite them. "Mark as Unseen" re-opens the latest event rather than inventing one. The default sidebar stays Needs Attention (D6 said "beside").
 - **Not done:** thread jump scrolls to and highlights the thread; it does not open it in an expanded form (the Threads tab has none).
+
+### Phase 5 (2026-12-06)
+- **Works, checked by tests:** changed files since the reviewed head (added, modified, deleted, renamed, capped at 200) including after a force-push, because the reviewed commit is pinned at `refs/prpatrol/reviewed/<n>`; a test that prunes the mirror shows an unpinned head is lost and a pinned one survives; the ref is removed with the PR and the sweep keeps it for open PRs; thread labels (quoted code changed, untouched, file removed); compare link built from the PR's own address (any host), commit ids validated; the re-check harness validates and renders with the contract, is seeded once into older homes and stays deleted if deleted; reply preview/send and resolve (secrets removed, empty/unknown refused, nothing sent for a closed PR).
+- **Live, against `NeverOddOrEven/pr-patrol-sandbox` only** (confirmed private, "Throwaway test repository for PR Patrol", owner is me): `LiveSandboxWriteTests` (skipped unless `PRPATROL_LIVE_SANDBOX_REPO` ends in `-sandbox`) posted one comment on PR #2, replied, resolved it, and read back both. It left one resolved thread on that PR.
+- **Compiled only:** the "Since your review" Overview section, Reply…/Resolve… on the Threads tab with the preview sheet and confirmation, the "Re-check earlier findings" notification action.
+- **Changed from the plan:** the pin is set at the three "reviewed" triggers, but failing to pin never fails the post. The re-check harness is offered from the Overview section and the notification, not from the list chip. The notification action shows only when a push is all that happened.
+- **Not done:** reply/resolve are offered only when the thread has a first comment with a database id and the PR is open.

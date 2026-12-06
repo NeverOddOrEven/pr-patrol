@@ -1,6 +1,6 @@
 /// Starting points offered for a new harness.
 public enum HarnessTemplate: String, CaseIterable, Identifiable, Sendable {
-    case reconcileThenAdjudicate, singleReviewer
+    case reconcileThenAdjudicate, singleReviewer, recheckEarlierFindings
 
     public var id: String { rawValue }
 
@@ -8,6 +8,7 @@ public enum HarnessTemplate: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .reconcileThenAdjudicate: "Reconcile then adjudicate"
         case .singleReviewer: "Single reviewer"
+        case .recheckEarlierFindings: "Re-check earlier findings"
         }
     }
 
@@ -17,8 +18,34 @@ public enum HarnessTemplate: String, CaseIterable, Identifiable, Sendable {
             Harness(id: id, name: name, description: "Orchestrator with sub-agents for correctness, security and tests", body: Self.reconcileBody)
         case .singleReviewer:
             Harness(id: id, name: name, description: "One careful pass, then a self-check", body: Self.singleBody)
+        case .recheckEarlierFindings:
+            Harness(
+                id: id, name: name, description: "Only confirms or rejects fixes to earlier findings, after a push",
+                body: Self.recheckBody
+            )
         }
     }
+
+    /// The id the re-check harness is saved under.
+    public static let recheckID = "recheck"
+
+    private static let recheckBody = """
+    # Re-check earlier findings
+
+    This pull request has changed since you last reviewed it. Your only job is to say whether the changes
+    fixed what you reported before. Do not look for new problems.
+
+    1. Read `.prpatrol/context/threads.json`. Your earlier threads are the ones with `"origin": "prpatrol"`
+       that are not resolved.
+    2. For each one, read the code it is about at the head commit (the thread's `path` and the quoted code in
+       its first comment) and read the diff for that file. Decide whether the problem is fixed, still there,
+       or cannot be told.
+    3. Record each under `resolutions` with a one-line `evidence`: the line or change that shows it.
+
+    Leave `findings` as an empty list. If the changes introduce a new problem, do not report it here: a
+    normal review will.
+
+    """
 
     private static let reconcileBody = """
     # Review this pull request

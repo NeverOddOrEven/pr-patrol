@@ -633,6 +633,9 @@ public actor RunCoordinator {
         }
         if nothingToSay, updated?.closedAs == nil {
             _ = try? await state.markReviewed(runID: session.runID, closedAs: .noFindings, status: .finished)
+            if let head = updated?.headSha, let pr = try? await state.pr(session.prKey) {
+                try? await dependencies.mirrors.pinReviewed(pr.ref, sha: head)
+            }
         }
         if session.mode == .headless {
             if status == .findingsReady {

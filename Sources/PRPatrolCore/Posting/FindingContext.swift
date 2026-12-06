@@ -97,6 +97,17 @@ public enum FindingLinks {
         return url
     }
 
+    /// GitHub's comparison of two commits, from the pull request's address, so that it works for any host.
+    public static func compare(prURL: String, from old: String, to new: String) -> URL? {
+        guard let marker = prURL.range(of: "/pull/", options: .backwards),
+              [old, new].allSatisfy({ $0.wholeMatch(of: /[0-9a-f]{7,64}/) != nil })
+        else { return nil }
+        guard let url = URL(string: String(prURL[..<marker.lowerBound]) + "/compare/\(old)...\(new)"),
+              ["https", "http"].contains(url.scheme)
+        else { return nil }
+        return url
+    }
+
     /// An editor named in the settings: a full path, or a name looked for in the usual application folders.
     public static func editorApplication(named name: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
         let name = name.trimmingCharacters(in: .whitespaces)

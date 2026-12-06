@@ -87,3 +87,47 @@ extension AppModel {
         if let pr = selectedOverview?.pr { openWeb(pr.url) }
     }
 }
+
+extension AppModel {
+    /// What a push did since the last review, for the Overview. Nil unless the pull request has moved on.
+    func pushSummary(prKey: String) async -> PushSummary? {
+        try? await services?.afterPush.summary(prKey: prKey)
+    }
+
+    /// Starts a review that only checks whether earlier findings were fixed. It goes through the normal run path.
+    func recheck(_ prKey: String) {
+        do {
+            try HarnessStore(paths: paths).ensureRecheck()
+        } catch {
+            Task { await fail("Couldn't prepare the re-check harness: \(error.localizedDescription)") }
+            return
+        }
+        library.reload()
+        review(prKey, harness: HarnessTemplate.recheckID)
+    }
+}
+
+extension AppModel {
+    func previewReply(prKey: String, threadID: String, text: String) async throws -> PostingService.ThreadReplyPreview {
+        guard let posting = services?.posting else { throw PostingError.unavailable("PR Patrol is still starting.") }
+        return try await posting.replyPreview(prKey: prKey, threadID: threadID, text: text)
+    }
+
+    /// Only a prepared reply can be sent, so what was shown is what goes.
+    func sendReply(_ reply: PostingService.ThreadReplyPreview) async throws {
+        guard let posting = services?.posting else { return }
+        try await posting.send(reply)
+        refresh()
+    }
+
+    func resolveThread(prKey: String, threadID: String) {
+        Task {
+            do {
+                try await services?.posting.resolve(prKey: prKey, threadID: threadID)
+                refresh()
+            } catch {
+                await fail("Couldn't resolve the thread: \(error.localizedDescription)")
+            }
+        }
+    }
+}

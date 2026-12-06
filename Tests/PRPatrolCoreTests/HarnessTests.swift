@@ -60,9 +60,10 @@ More body.
         let (temporary, store, _) = try store()
         defer { withExtendedLifetime(temporary) {} }
         try store.seed()
-        #expect(try store.list().map(\.id) == ["deep-review"])
+        #expect(try store.list().map(\.id).sorted() == ["deep-review", "recheck"])
         #expect(try store.load("deep-review").body.contains("Adjudicate"))
         try store.delete("deep-review")
+        try store.delete("recheck")
         try store.seed()
         #expect(try store.list().isEmpty)
     }
@@ -109,6 +110,38 @@ More body.
         for template in HarnessTemplate.allCases {
             try template.harness(id: "x", name: "X").validate()
         }
+    }
+}
+
+@Suite struct RecheckHarnessTests {
+    @Test func theRecheckHarnessAsksOnlyForResolutionsAndRendersWithTheContract() throws {
+        let harness = HarnessTemplate.recheckEarlierFindings.harness(id: HarnessTemplate.recheckID, name: "Re-check earlier findings")
+        try harness.validate()
+        #expect(harness.body.contains("`resolutions`"))
+        #expect(harness.body.contains("empty list"))
+        let prompt = PromptRenderer.render(harness, .sample)
+        #expect(prompt.contains("# Re-check earlier findings"))
+        #expect(prompt.contains("# PR Patrol contract (version \(PromptRenderer.contractVersion))"))
+        #expect(prompt.contains("\"resolutions\""))
+    }
+
+    @Test func oldHomesGetItOnceAndADeletedOneIsRespectedUntilAskedForByName() throws {
+        let temporary = try TemporaryDirectory()
+        let paths = AppPaths(root: temporary.path("home"))
+        try paths.createDirectories()
+        let store = HarnessStore(paths: paths)
+        // A home made before the re-check harness existed.
+        try store.save(HarnessTemplate.reconcileThenAdjudicate.harness(id: "deep-review", name: "Deep review"))
+        try Data().write(to: paths.harnesses.appending(path: ".seeded"))
+        try store.seed()
+        #expect(try store.list().map(\.id).sorted() == ["deep-review", "recheck"])
+
+        try store.delete("recheck")
+        try store.seed()
+        #expect(try store.list().map(\.id) == ["deep-review"])
+        // Asking for it by name makes it again.
+        #expect(try store.ensureRecheck().id == "recheck")
+        #expect(try store.list().map(\.id).sorted() == ["deep-review", "recheck"])
     }
 }
 

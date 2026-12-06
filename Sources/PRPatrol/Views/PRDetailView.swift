@@ -47,6 +47,7 @@ private struct OverviewTab: View {
     let overview: PROverview
     @State private var events: [EventRecord] = []
     @State private var briefing: ReviewBriefing?
+    @State private var push: PushSummary?
 
     var body: some View {
         let pr = overview.pr
@@ -72,6 +73,7 @@ private struct OverviewTab: View {
                     }
                 }
             }
+            if let push { PushSection(overview: overview, push: push) }
             if !pr.isMine, let briefing {
                 Section("Review") {
                     LabeledContent("Defaults", value: "\(briefing.harnessName) · \(briefing.defaults)")
@@ -115,6 +117,7 @@ private struct OverviewTab: View {
         .task(id: overview) {
             events = (try? await model.services?.state.events(prKey: pr.key)) ?? []
             briefing = await model.defaultBriefing(prKey: pr.key)
+            push = await model.pushSummary(prKey: pr.key)
         }
     }
 
@@ -126,6 +129,13 @@ private struct OverviewTab: View {
 private struct ThreadsTab: View {
     @Environment(AppModel.self) private var model
     let overview: PROverview
+    @State private var replying: ReplyTarget?
+    @State private var resolving: String?
+
+    private struct ReplyTarget: Identifiable {
+        var threadID: String
+        var id: String { threadID }
+    }
 
     var body: some View {
         let pr = overview.pr
@@ -172,6 +182,21 @@ private struct ThreadsTab: View {
         .onAppear { scroll(proxy) }
         .onChange(of: model.focusedThread) { scroll(proxy) }
         }
+        .sheet(item: $replying) { target in
+            if let thread = overview.pr.detail?.threads.first(where: { $0.id == target.threadID }) {
+                ReplySheet(prKey: overview.id, thread: thread)
+            }
+        }
+        .confirmationDialog(
+            "Resolve this thread on GitHub?",
+            isPresented: .init(get: { resolving != nil }, set: { if !$0 { resolving = nil } }),
+            presenting: resolving
+        ) { id in
+            Button("Resolve Thread") { model.resolveThread(prKey: overview.id, threadID: id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Others on the pull request see it as resolved straight away.")
+        }
     }
 
     private func scroll(_ proxy: ScrollViewProxy) {
@@ -205,6 +230,12 @@ private struct ThreadsTab: View {
                     if thread.isOutdated { Tag("outdated") }
                     Text("\(thread.path)\(thread.line.map { ":\($0)" } ?? "")").font(.caption.monospaced())
                     Spacer()
+                    if !thread.isResolved, overview.pr.state == .open, thread.comments.first?.databaseId != nil {
+                        Button("Reply…") { replying = ReplyTarget(threadID: thread.id) }
+                            .buttonStyle(.link)
+                        Button("Resolve…") { resolving = thread.id }
+                            .buttonStyle(.link)
+                    }
                     Button("Open") { model.openWeb(thread.comments.last?.url ?? overview.pr.url) }
                         .buttonStyle(.link)
                 }
@@ -233,5 +264,119 @@ private struct ThreadsTab: View {
             .replacing(/<\/?sub>/, with: "")
             .replacing(/\*\*([^*\n]+)\*\*/) { $0.output.1 }
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+
+/// What changed since the last review, and what became of the threads left behind.
+private struct PushSection: View {
+    @Environment(AppModel.self) private var model
+    let overview: PROverview
+    let push: PushSummary
+
+    var body: some View {
+        Section("Since your review") {
+            LabeledContent("Reviewed", value: "@\(shortSHA(push.reviewedSha)) → @\(shortSHA(push.currentSha))")
+            if let changes = push.changes {
+                LabeledContent("Files changed", value: changes.files.isEmpty ? "none" : String(changes.files.count) + (changes.truncated ? "+" : ""))
+                ForEach(Array(changes.files.prefix(12).enumerated()), id: \.offset) { _, file in
+                    Text("\(file.status)  \(file.oldPath.map { "\($0) → " } ?? "")\(file.path)")
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                }
+                if changes.files.count > 12 { Text("and \(changes.files.count - 12) more").font(.caption).foregroundStyle(.secondary) }
+            } else {
+                Text("The reviewed commit is no longer in the local copy, so the changed files can't be listed.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(push.threads) { thread in
+                LabeledContent("\(thread.path)", value: thread.label)
+            }
+            HStack {
+                if let compare = push.compare { Button("Compare on GitHub") { model.openWeb(compare.absoluteString) } }
+                if !push.threads.isEmpty {
+                    Button("Re-check Earlier Findings") { model.recheck(overview.id) }
+                        .help("A short review that only checks whether your earlier findings were fixed.")
+                        .disabled(overview.pr.state != .open || model.preparing.contains(overview.id))
+                }
+            }
+        }
+    }
+}
+
+
+/// Writing a reply takes two steps: type it, then read exactly what will be sent and send it.
+private struct ReplySheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let prKey: String
+    let thread: ReviewThread
+    @State private var text = ""
+    @State private var prepared: PostingService.ThreadReplyPreview?
+    @State private var problem: String?
+    @State private var sending = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // The thread is someone's text, shown as plain text and nothing more.
+            if let first = thread.comments.first {
+                Text("\(first.author) wrote:").font(.caption.bold())
+                ScrollView { Text(first.body).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(maxHeight: 110)
+                    .padding(6)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+            }
+            if let prepared {
+                Text("This is exactly what will be posted to the thread, as you:").font(.headline)
+                ScrollView { Text(prepared.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(minHeight: 80, maxHeight: 180)
+                    .padding(6)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+            } else {
+                Text("Your reply").font(.headline)
+                TextEditor(text: $text).font(.body).frame(minHeight: 100)
+            }
+            if let problem { Text(problem).foregroundStyle(.red).font(.callout) }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                if prepared != nil {
+                    Button("Edit") { prepared = nil }
+                    Button("Send Reply") { send() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(sending)
+                } else {
+                    Button("Review Reply") { prepare() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding()
+        .frame(width: 520)
+    }
+
+    private func prepare() {
+        Task {
+            do {
+                prepared = try await model.previewReply(prKey: prKey, threadID: thread.id, text: text)
+                problem = nil
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    private func send() {
+        guard let prepared else { return }
+        sending = true
+        Task {
+            do {
+                try await model.sendReply(prepared)
+                dismiss()
+            } catch {
+                problem = "Couldn't send the reply: \(error.localizedDescription)"
+                sending = false
+            }
+        }
     }
 }

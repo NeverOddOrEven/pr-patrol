@@ -141,8 +141,41 @@ public actor MirrorManager {
     /// Removes the refs kept for a PR. The caller holds the lock.
     func deleteRefs(for pr: PRRef) async throws {
         let mirror = paths.mirror(for: pr.repo)
-        for ref in ["refs/prpatrol/pr/\(pr.number)", "refs/prpatrol/base/\(pr.number)"] {
+        for ref in ["refs/prpatrol/pr/\(pr.number)", "refs/prpatrol/base/\(pr.number)", Self.reviewedRef(pr.number)] {
             _ = try await git.run(["--git-dir", mirror.path, "update-ref", "-d", ref])
+        }
+    }
+
+    static func reviewedRef(_ number: Int) -> String { "refs/prpatrol/reviewed/\(number)" }
+
+    /// Keeps the commit a review covered reachable, so a force-push can't make it vanish.
+    public func pinReviewed(_ pr: PRRef, sha: String) async throws {
+        guard sha.wholeMatch(of: /[0-9a-f]{40,64}/) != nil else { throw GitFailure(message: "\(sha) isn't a commit id.") }
+        try await exclusively(pr.repo) { [self] in
+            let mirror = paths.mirror(for: pr.repo)
+            guard FileManager.default.fileExists(atPath: mirror.path) else { return }
+            try await restoreConfiguration(of: pr.repo)
+            let commit = try await git.text(["--git-dir", mirror.path, "rev-parse", "--verify", "\(sha)^{commit}"])
+            _ = try await git.run(["--git-dir", mirror.path, "update-ref", Self.reviewedRef(pr.number), commit])
+        }
+    }
+
+    /// The files that differ between two commits in the mirror, or nil if either is no longer there.
+    public func changedFiles(in repo: RepoRef, from old: String, to new: String) async throws -> ChangedFiles? {
+        for sha in [old, new] where sha.wholeMatch(of: /[0-9a-f]{40,64}/) == nil {
+            throw GitFailure(message: "\(sha) isn't a commit id.")
+        }
+        return try await exclusively(repo) { [self] in
+            let mirror = paths.mirror(for: repo)
+            guard FileManager.default.fileExists(atPath: mirror.path) else { return nil }
+            try await restoreConfiguration(of: repo)
+            for sha in [old, new] {
+                guard (try? await git.text(["--git-dir", mirror.path, "rev-parse", "--verify", "\(sha)^{commit}"])) != nil else { return nil }
+            }
+            let raw = try await git.run([
+                "--git-dir", mirror.path, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--name-status", "-z", old, new, "--",
+            ])
+            return ChangedFiles.parse(raw)
         }
     }
 
@@ -366,5 +399,40 @@ public enum DiffFingerprint {
             if parts[0] == "-", parts[1] == "-" { binary.insert(path) }
         }
         return binary
+    }
+}
+
+
+/// The files that differ between two commits.
+public struct ChangedFiles: Equatable, Sendable {
+    public struct Entry: Equatable, Sendable {
+        /// `A`dded, `M`odified, `D`eleted, `R`enamed, `C`opied or `T`ype changed.
+        public var status: String
+        public var path: String
+        public var oldPath: String?
+    }
+
+    public static let limit = 200
+
+    public var files: [Entry]
+    /// Whether there were more than `limit`.
+    public var truncated: Bool
+
+    static func parse(_ data: Data) -> ChangedFiles {
+        var fields = String(decoding: data, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: true).map(String.init)[...]
+        var files: [Entry] = []
+        var truncated = false
+        while let status = fields.popFirst() {
+            let kind = String(status.prefix(1))
+            let renamed = kind == "R" || kind == "C"
+            guard let first = fields.popFirst() else { break }
+            let second = renamed ? fields.popFirst() : nil
+            if files.count >= limit {
+                truncated = true
+                continue
+            }
+            files.append(Entry(status: kind, path: second ?? first, oldPath: renamed ? first : nil))
+        }
+        return ChangedFiles(files: files, truncated: truncated)
     }
 }

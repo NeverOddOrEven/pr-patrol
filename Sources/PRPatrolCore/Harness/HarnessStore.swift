@@ -33,11 +33,29 @@ public struct HarnessStore: Sendable {
         let marker = paths.harnesses.appending(path: ".seeded")
         let files = FileManager.default
         try files.createDirectory(at: paths.harnesses, withIntermediateDirectories: true)
+        defer { try? seedRecheck() }
         guard !files.fileExists(atPath: marker.path) else { return }
         if try list().isEmpty {
             try save(HarnessTemplate.reconcileThenAdjudicate.harness(id: "deep-review", name: "Deep review"))
         }
         try Data().write(to: marker)
+    }
+
+    /// The re-check harness arrived after the first one, so homes made before it get it once. Deleting it is respected.
+    public func seedRecheck() throws {
+        let marker = paths.harnesses.appending(path: ".seeded-recheck")
+        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+        try ensureRecheck()
+        try Data().write(to: marker)
+    }
+
+    /// Makes sure the re-check harness exists, for when something asks for it by name.
+    @discardableResult
+    public func ensureRecheck() throws -> Harness {
+        if let existing = try? load(HarnessTemplate.recheckID) { return existing }
+        let harness = HarnessTemplate.recheckEarlierFindings.harness(id: HarnessTemplate.recheckID, name: "Re-check earlier findings")
+        try save(harness)
+        return harness
     }
 
     public func list() throws -> [HarnessEntry] {

@@ -16,6 +16,7 @@ struct Services {
     let discovery: AgentDiscovery
     let runs: RunCoordinator
     let posting: PostingService
+    let afterPush: AfterPush
 
     init(paths: AppPaths, configStore: ConfigStore, logger: FileLogger) async throws {
         self.paths = paths
@@ -37,6 +38,7 @@ struct Services {
         ))
         self.runs = runs
         posting = PostingService(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
+        afterPush = AfterPush(state: state, mirrors: mirrors)
         janitor = Janitor(
             store: state, worktrees: worktrees, inUse: { await runs.busyPRs() },
             report: { await logger.log(.error, $0) }

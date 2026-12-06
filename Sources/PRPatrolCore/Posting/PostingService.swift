@@ -478,6 +478,12 @@ public actor PostingService {
         }
         // Only now has the PR been reviewed: the findings went out, or a pending review holds them.
         try await state.markReviewed(runID: gathered.run.id, closedAs: .posted)
+        await pin(gathered.pr.ref, sha: gathered.run.headSha)
+    }
+
+    /// Keeps the reviewed commit reachable. Failing to isn't a reason to fail the post.
+    private func pin(_ pr: PRRef, sha: String) async {
+        try? await mirrors.pinReviewed(pr, sha: sha)
     }
 
     /// Closes a run whose findings aren't to be posted. The PR counts as reviewed, and nothing is sent.
@@ -488,6 +494,61 @@ public actor PostingService {
             throw PostingError.unavailable("Only a run with findings waiting can be closed this way.")
         }
         try await state.markReviewed(runID: runID, closedAs: .nothingToPost, status: .finished)
+        if let pr = try await state.pr(run.prKey) { await pin(pr.ref, sha: run.headSha) }
+    }
+
+    // MARK: Replying to and resolving threads, one explicit click at a time
+
+    /// What a reply would send, exactly. Only one of these can be sent, so the text shown is the text sent.
+    public struct ThreadReplyPreview: Equatable, Sendable {
+        public var prKey: String
+        public var threadID: String
+        public var commentID: Int
+        public var text: String
+    }
+
+    /// Prepares a reply to a thread. Nothing is sent.
+    public func replyPreview(prKey: String, threadID: String, text: String) async throws -> ThreadReplyPreview {
+        guard let pr = try await state.pr(prKey) else { throw PostingError.unavailable("That pull request is no longer known.") }
+        guard let thread = pr.detail?.threads.first(where: { $0.id == threadID }),
+              let commentID = thread.comments.first?.databaseId
+        else { throw PostingError.unavailable("That thread has no comment to reply to.") }
+        // Whatever was typed or pasted, known token patterns don't go out.
+        let cleaned = Redactor().redact(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { throw PostingError.unavailable("There is nothing to send.") }
+        return ThreadReplyPreview(prKey: prKey, threadID: threadID, commentID: commentID, text: cleaned)
+    }
+
+    /// Sends a prepared reply.
+    @discardableResult
+    public func send(_ reply: ThreadReplyPreview) async throws -> PostedComment {
+        let (pr, client) = try await target(reply.prKey)
+        guard pr.state == .open else { throw PostingError.unavailable("That pull request isn't open.") }
+        return try await client.reply(toComment: reply.commentID, body: reply.text, on: pr.ref)
+    }
+
+    /// Resolves a thread on GitHub.
+    public func resolve(prKey: String, threadID: String) async throws {
+        let (pr, client) = try await target(prKey)
+        guard pr.state == .open else { throw PostingError.unavailable("That pull request isn't open.") }
+        guard pr.detail?.threads.contains(where: { $0.id == threadID }) == true else {
+            throw PostingError.unavailable("That thread isn't on this pull request.")
+        }
+        try await client.resolveThread(id: threadID)
+        // A thread this app doesn't track yet is picked up by the next poll.
+        if var record = try await state.threads(prKey: prKey).first(where: { $0.threadId == threadID }) {
+            record.isResolved = true
+            try await state.save(record)
+        }
+    }
+
+    private func target(_ prKey: String) async throws -> (PRRecord, any GitHubClient) {
+        let config = await config.current.config
+        guard let pr = try await state.pr(prKey) else { throw PostingError.unavailable("That pull request is no longer known.") }
+        guard let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(pr.host) == .orderedSame }) else {
+            throw PostingError.unavailable("\(pr.repo) is no longer configured.")
+        }
+        return (pr, await clients.client(for: host))
     }
 
     /// Finds the threads GitHub made for the inline comments.
