@@ -53,9 +53,7 @@ private struct RunRow: View {
                             .disabled(overview.pr.state != .open)
                     }
                     if run.status == .failed || run.status == .cancelled {
-                        Button("Retry") {
-                            model.review(run.prKey, harness: run.harnessId, overrides: SettingsOverride(agent: run.agent, mode: run.mode))
-                        }
+                        Button("Retry") { model.reviewAgain(run.id) }
                         .disabled(overview.pr.state != .open)
                     }
                 }

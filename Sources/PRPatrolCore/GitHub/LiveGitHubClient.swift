@@ -67,6 +67,15 @@ public actor LiveGitHubClient: GitHubClient {
 
     // MARK: Reading
 
+    public func checkContentsAccess(in repo: RepoRef) async throws {
+        struct Commit: Decodable {}
+        do {
+            let _: [Commit] = try await rest("GET", "repos/\(repo.owner)/\(repo.name)/commits?per_page=1")
+        } catch GitHubError.server(status: 409, _) {
+            // An empty repository, which can still be read.
+        }
+    }
+
     public func openPullRequests(in repo: RepoRef) async throws -> RepositorySnapshot {
         var pullRequests: [PullRequestSummary] = []
         var permission: String?
@@ -155,7 +164,7 @@ public actor LiveGitHubClient: GitHubClient {
 
         return PullRequestDetail(
             number: node.number, state: node.state, body: node.body,
-            threads: completedThreads, comments: conversation, reviews: reviews
+            threads: completedThreads, comments: conversation, reviews: reviews, closedBy: node.closedBy
         )
     }
 
@@ -295,6 +304,9 @@ public actor LiveGitHubClient: GitHubClient {
         if failures.contains(where: { $0.type == "RATE_LIMITED" }) { return .rateLimited(resetAt: nil) }
         if let missing = failures.first(where: { $0.type == "NOT_FOUND" }) { return .notFound(missing.message) }
         if let refused = failures.first(where: { $0.type == "FORBIDDEN" }) { return .forbidden(refused.message) }
+        if let unknown = failures.first(where: { $0.message.contains("doesn't exist on type") }) {
+            return .unsupported("This GitHub server lacks something PR Patrol needs, so it is probably too old: \(unknown.message)")
+        }
         return .graphQL(failures.map(\.message))
     }
 

@@ -43,8 +43,13 @@ public struct Janitor: Sendable {
     /// Removes every worktree that no session is using, open PRs' included: a review makes its own afresh.
     public func removeIdleWorktrees(config: Config) async -> Report {
         var result = Report()
-        for repository in config.repositories {
-            let repo = RepoRef(repository)
+        var repos = config.repositories.map { RepoRef($0) }
+        // Repositories since removed from the config may have left theirs behind.
+        for record in (try? await store.repos()) ?? [] where !repos.contains(where: { $0.key == record.key }) {
+            let name = record.name.split(separator: "/", maxSplits: 1).map(String.init)
+            if name.count == 2 { repos.append(RepoRef(host: record.host, owner: name[0], name: name[1])) }
+        }
+        for repo in repos {
             do {
                 result.removed += try await sweep(repo, keeping: [])
             } catch {

@@ -164,11 +164,7 @@ public actor RunCoordinator {
     }
 
     private func secrets(_ config: Config) async -> Set<String> {
-        var secrets: Set<String> = []
-        for host in config.github.hosts {
-            if let token = try? await dependencies.tokens.token(for: host) { secrets.insert(token) }
-        }
-        return secrets
+        await dependencies.tokens.available(for: config.github.hosts)
     }
 
     public func start(_ request: RunRequest) async throws -> RunStart {
@@ -222,6 +218,7 @@ public actor RunCoordinator {
             effort: settings.effort.value, context: settings.context.value, postMode: settings.postMode.value,
             startedAt: dependencies.now(), headSha: pr.headSha
         )
+        run.overrides = request.overrides
         record = run
         try await state.save(run)
         emit(.changed)
@@ -266,7 +263,7 @@ public actor RunCoordinator {
         let secrets = await secrets(config)
         var redactor = Redactor()
         secrets.forEach { redactor.register(secret: $0) }
-        try artifacts.capture(worktree: prepared.url, redactor: redactor)
+        try artifacts.capture(worktree: prepared.url, redactor: redactor, beforeLaunch: true)
 
         let sessionID = adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
         let launch = LaunchRequest(
@@ -628,21 +625,21 @@ public actor RunCoordinator {
     }
 
     /// Stops a headless run. Terminal sessions are ended by their host, which then reports in.
-    public func cancel(runID: String) {
-        guard let session = sessions.values.first(where: { $0.runID == runID }) else { return }
+    @discardableResult
+    public func cancel(runID: String, grace: Duration = .seconds(10)) -> Task<Void, Never>? {
+        guard let session = sessions.values.first(where: { $0.runID == runID }) else { return nil }
         sessions[session.prKey]?.cancelled = true
         if let index = waiting.firstIndex(where: { $0.runID == runID }) {
             waiting.remove(at: index).resume.resume(returning: false)
         }
-        session.process?.terminate()
+        return session.process?.terminate(grace: grace)
     }
 
-    /// For quitting: ends every headless process.
-    public func cancelAll() async {
-        for session in sessions.values { cancel(runID: session.runID) }
-        for session in sessions.values {
-            if let process = session.process { _ = await process.wait() }
-        }
+    /// For quitting: cancels every run and ends the headless processes.
+    /// - Returns: One task per process, finishing once its whole group has gone.
+    @discardableResult
+    public func cancelAll(grace: Duration = .seconds(10)) -> [Task<Void, Never>] {
+        sessions.values.map(\.runID).compactMap { cancel(runID: $0, grace: grace) }
     }
 }
 

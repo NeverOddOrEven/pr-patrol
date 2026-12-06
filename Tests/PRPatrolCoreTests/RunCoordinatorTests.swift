@@ -119,9 +119,9 @@ private func contents(_ url: URL) -> String {
         #expect(meta.harnessSha256.count == 64)
         #expect(meta.headSha == run.headSha)
 
-        let arguments = contents(directory.appending(path: "fake-args.txt"))
+        let arguments = contents(directory.appending(path: "agent-files/fake-args.txt"))
         #expect(arguments.hasPrefix("Read .prpatrol/prompt.md and follow it exactly.\n-p\n"))
-        let environment = contents(directory.appending(path: "fake-env.txt"))
+        let environment = contents(directory.appending(path: "agent-files/fake-env.txt"))
         #expect(environment.contains("KEEP=yes"))
         #expect(!environment.contains("GH_TOKEN"))
         #expect(!environment.contains("LEAKY"))
@@ -132,6 +132,21 @@ private func contents(_ url: URL) -> String {
         #expect(try await world.state.events(prKey: world.key()).map(\.type) == [.reviewFinished])
         #expect(await world.snapshots.count == 1)
         #expect(await world.coordinator.findings(runID: id)?.document?.findings.first?.id == "F1")
+    }
+
+    @Test func reviewingAgainKeepsWhatTheRunUsed() async throws {
+        let world = try await RunWorld()
+        let id = try await world.coordinator.start(RunRequest(
+            prKey: world.key(), overrides: SettingsOverride(mode: .headless, postMode: .triage)
+        )).runID
+        let run = try await world.wait(id)
+        try await world.idle()
+        let again = RunRequest(repeating: run)
+        #expect(again.overrides.postMode == .triage)
+        #expect(again.overrides.mode == .headless)
+        #expect(again.overrides.agent == .claude)
+        #expect(again.harnessID == run.harnessId)
+        #expect(run.overrides?.postMode == .triage)
     }
 
     @Test func fallsBackToTheFencedBlock() async throws {

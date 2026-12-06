@@ -103,10 +103,32 @@ public struct PostingResult: Equatable, Sendable {
         } else {
             parts.append("No new findings to post")
         }
-        if replied > 0 || resolved > 0 { parts.append("\(replied) replies, \(resolved) threads resolved") }
-        if heldReplies > 0 { parts.append("\(heldReplies) fixed-thread replies waiting for you") }
+        if replied > 0 || resolved > 0 {
+            parts.append("\(Self.count(replied, "reply", "replies")), \(Self.count(resolved, "thread", "threads")) resolved")
+        }
+        if heldReplies > 0 { parts.append("\(Self.count(heldReplies, "fixed-thread reply", "fixed-thread replies")) waiting for you") }
         return parts.joined(separator: " · ")
     }
+
+    private static func count(_ number: Int, _ one: String, _ many: String) -> String {
+        "\(number) \(number == 1 ? one : many)"
+    }
+}
+
+/// One entry of a run's `posted.json`: what GitHub answered to one post.
+public struct PostedEntry: Codable, Equatable, Sendable {
+    public struct Reply: Codable, Equatable, Sendable {
+        public var thread: String
+        public var commentID: Int
+    }
+
+    public var postedAt: Date
+    public var reviewID: Int?
+    public var reviewURL: String?
+    public var pending: Bool
+    public var replies: [Reply]
+    public var resolved: [String]
+    public var warnings: [String]
 }
 
 /// What became of findings that arrived without anyone pressing Post.
@@ -125,6 +147,8 @@ public actor PostingService {
     private let now: @Sendable () -> Date
     private var busy: Set<String> = []
 
+    public var isIdle: Bool { busy.isEmpty }
+
     public init(
         paths: AppPaths, state: StateStore, config: ConfigStore, clients: any GitHubClientProviding,
         mirrors: MirrorManager, now: @escaping @Sendable () -> Date = { Date() }
@@ -142,6 +166,7 @@ public actor PostingService {
         var pr: PRRecord
         var client: any GitHubClient
         var viewer: String
+        var artifacts: RunArtifacts
         var input: PostingInput
         var currentHead: String
         var hasPendingReview: Bool
@@ -161,7 +186,10 @@ public actor PostingService {
         }
         let document = try FindingsParser.parse(findings)
         let saved = SafeDirectory(artifacts.directory)
-        let diff = UnifiedDiff.parse(try saved.read("context/diff.patch", limit: 100_000_000) ?? Data())
+        guard let patch = try saved.read("context/diff.patch", limit: RunArtifacts.contextLimit) else {
+            throw PostingError.unavailable("This run's saved diff is missing, so nothing can be placed.")
+        }
+        let diff = UnifiedDiff.parse(patch)
         let threadData = try saved.read("context/threads.json", limit: 50_000_000) ?? Data("[]".utf8)
         let context = try JSONDecoder().decode([ThreadContext].self, from: threadData)
 
@@ -175,7 +203,9 @@ public actor PostingService {
 
         let records = try await state.findings(prKey: pr.key)
         let threads = try await existingThreads(
-            in: detail, viewer: viewer, pr: pr, records: records, head: run.headSha, diff: diff
+            in: detail, viewer: viewer, pr: pr, records: records,
+            // Whether quoted code has changed can only be judged from a review of the current head.
+            head: run.headSha == fetched.headSha ? run.headSha : nil, diff: diff
         )
 
         var files: [DiffSide: [String: [String]]] = [.left: [:], .right: [:]]
@@ -186,7 +216,11 @@ public actor PostingService {
             guard files[finding.side]?[path] == nil else { continue }
             let source = finding.side == .left ? file?.oldPath ?? path : path
             let revision = finding.side == .left ? meta.mergeBase : meta.headSha
-            files[finding.side]?[path] = try await mirrors.lines(of: source, at: revision, in: pr.ref.repo)
+            do {
+                // Findings arrive redacted, so the code they quote is compared the same way.
+                files[finding.side]?[path] = try await mirrors.lines(of: source, at: revision, in: pr.ref.repo)?
+                    .map(Redactor().redact)
+            } catch is FileTooLarge {}
         }
 
         var sent = Set(records.filter { $0.runId == runID && [.posted, .overflow].contains($0.status) }.map(\.fingerprint))
@@ -201,22 +235,26 @@ public actor PostingService {
 
         // The post mode is the run's, as resolved when it started.
         let event: String? = run.postMode == .pending ? nil : "COMMENT"
+        // A review whose answer was lost still happened.
+        let hasPosted = run.reviewId != nil || bodies.flatMap(Marker.all).contains {
+            $0.runID == runID && $0.findingID == PostingPlanner.summaryMarkerID
+        }
         let input = PostingInput(
             runID: runID, headSha: run.headSha, agent: run.agent, model: run.modelReported ?? run.modelRequested,
             document: document, diff: diff, files: files, threads: threads,
             contextThreads: Set(context.filter { $0.origin == .prpatrol && $0.findingId != nil }.map(\.threadId)),
-            sent: sent, hasPosted: run.reviewId != nil, review: config.review, pathExcludes: repository.pathExcludes,
+            sent: sent, hasPosted: hasPosted, review: config.review, pathExcludes: repository.pathExcludes,
             event: event, triage: triage
         )
         return Gathered(
-            run: run, pr: pr, client: client, viewer: viewer, input: input,
+            run: run, pr: pr, client: client, viewer: viewer, artifacts: artifacts, input: input,
             currentHead: fetched.headSha, hasPendingReview: pending
         )
     }
 
     /// PR Patrol's own threads, noting any dismissed one whose quoted code has since changed.
     private func existingThreads(
-        in detail: PullRequestDetail, viewer: String, pr: PRRecord, records: [FindingRecord], head: String,
+        in detail: PullRequestDetail, viewer: String, pr: PRRecord, records: [FindingRecord], head: String?,
         diff: UnifiedDiff
     ) async throws -> [ExistingThread] {
         func isViewer(_ login: String) -> Bool { login.caseInsensitiveCompare(viewer) == .orderedSame }
@@ -238,13 +276,19 @@ public actor PostingService {
                 quoteChanged: record?.quoteChanged == true,
                 fixedReplyRuns: Set(confirmations.map(\.runID))
             )
-            if existing.isResolved, !existing.resolvedByPRPatrol, !existing.quoteChanged,
+            if existing.isResolved, !existing.resolvedByPRPatrol, !existing.quoteChanged, let head,
                let finding = records.first(where: { $0.fingerprint == marker.fingerprint }) {
-                let head = try await mirrors.lines(of: finding.path, at: head, in: pr.ref.repo) ?? []
+                let lines: [String]
+                do {
+                    lines = try await mirrors.lines(of: finding.path, at: head, in: pr.ref.repo) ?? []
+                } catch is FileTooLarge {
+                    result.append(existing)
+                    continue
+                }
                 // A quote of deleted code is unchanged for as long as the PR still deletes it.
                 let removed = diff.file(finding.path)?.hunks.flatMap(\.lines).filter { $0.kind == .removed }.map(\.text) ?? []
                 let probe = ReviewFinding(id: "probe", path: finding.path, line: 1, quote: finding.quote, finding: "")
-                if [head, removed].allSatisfy({ AnchorCorrector.locate(probe, in: $0, preferred: []) == nil }) {
+                if [lines, removed].allSatisfy({ AnchorCorrector.locate(probe, in: $0.map(Redactor().redact), preferred: []) == nil }) {
                     existing.quoteChanged = true
                     var updated = record ?? ThreadRecord(threadId: thread.id, prKey: pr.key, origin: .prpatrol, isResolved: true)
                     updated.quoteChanged = true
@@ -266,7 +310,20 @@ public actor PostingService {
     }
 
     public func preview(runID: String, triage: Triage = Triage()) async throws -> PostingPreview {
-        preview(try await gather(runID, triage: triage))
+        let gathered = try await gather(runID, triage: triage)
+        let result = preview(gathered)
+        // Once something has been sent, `payload.json` records that instead.
+        if !busy.contains(gathered.pr.key),
+           (try? SafeDirectory(gathered.artifacts.directory).read("posted.json", limit: 10_000_000)) == nil {
+            try? write(payload: result.plan, to: gathered.artifacts)
+        }
+        return result
+    }
+
+    private func write(payload plan: PostingPlan, to artifacts: RunArtifacts) throws {
+        try SafeDirectory(artifacts.directory).write(
+            Data(PostingPreview.payload(plan).utf8), to: "payload.json", permissions: 0o600
+        )
     }
 
     public func post(runID: String, options: PostingOptions = PostingOptions()) async throws -> PostingResult {
@@ -291,6 +348,12 @@ public actor PostingService {
         var result = PostingResult()
         result.heldReplies = options.sendReplies ? 0 : plan.replies.count
         var findings = plan.findings
+        var sending = plan
+        sending.review = review
+        sending.replies = replies
+        var sent: [PostedEntry.Reply] = []
+        var resolved: [String] = []
+        if review != nil || !replies.isEmpty { try write(payload: sending, to: gathered.artifacts) }
         if let review {
             let created: CreatedReview
             do {
@@ -299,13 +362,15 @@ public actor PostingService {
                 result.inBody = plan.bodyCount
             } catch GitHubError.validationFailed(let message) where plan.fallback != nil {
                 // The error needn't say which comment was at fault, so all of them move.
+                sending.review = plan.fallback
+                try write(payload: sending, to: gathered.artifacts)
                 created = try await gathered.client.createReview(plan.fallback!, on: gathered.pr.ref)
                 result.warnings.append("GitHub rejected the inline comments (\(message)); they are in the review body instead.")
-                result.inBody = plan.bodyCount + plan.inlineCount
-                for index in findings.indices where findings[index].placement == .inline {
-                    findings[index].placement = .body(.outsideDiff)
-                }
+                findings = PostingPlanner.movedToBody(findings, from: plan.fallback!)
+                result.inBody = findings.count { if case .body = $0.placement { true } else { false } }
             }
+            let omitted = findings.count { $0.placement == .skipped(.noRoom) }
+            if omitted > 0 { result.warnings.append("Some findings (\(omitted)) didn't fit in this review. Post again to send them.") }
             result.reviewID = created.databaseId
             result.reviewURL = created.url
             result.isPending = review.event == nil
@@ -320,7 +385,19 @@ public actor PostingService {
                 result.warnings.append("Posted, but couldn't read back the comment threads: \(error.localizedDescription)")
             }
         }
-        await send(replies, gathered: gathered, into: &result)
+        await send(replies, gathered: gathered, into: &result, sent: &sent, resolved: &resolved)
+        if result.reviewID != nil || !sent.isEmpty || !resolved.isEmpty {
+            do {
+                var entries = try gathered.artifacts.read([PostedEntry].self, from: "posted.json") ?? []
+                entries.append(PostedEntry(
+                    postedAt: now(), reviewID: result.reviewID, reviewURL: result.reviewURL, pending: result.isPending,
+                    replies: sent, resolved: resolved, warnings: result.warnings
+                ))
+                try gathered.artifacts.write(entries, to: "posted.json")
+            } catch {
+                result.warnings.append("Posted, but couldn't record it in the run folder: \(error.localizedDescription)")
+            }
+        }
         return result
     }
 
@@ -336,7 +413,7 @@ public actor PostingService {
             case .skipped(.duplicate): status = .duplicate
             case .skipped(.dismissed): status = .dismissed
             case .skipped(.triagedOut): status = .triagedOut
-            case .skipped(.alreadyPosted): return nil
+            case .skipped(.alreadyPosted), .skipped(.noRoom): return nil
             }
             // Nothing was sent if there was no review to carry it.
             if reviewID == nil, status == .posted || status == .overflow { return nil }
@@ -364,7 +441,7 @@ public actor PostingService {
         var records = try await state.findings(runID: gathered.run.id)
         for comment in comments {
             guard let marker = Marker.parse(comment.body),
-                  let index = records.firstIndex(where: { $0.fingerprint == marker.fingerprint && $0.findingId == marker.findingID })
+                  let index = records.firstIndex(where: { $0.fingerprint == marker.fingerprint && Marker.sanitize($0.findingId) == marker.findingID })
             else { continue }
             records[index].commentId = comment.databaseId
             if let thread = detail?.threads.first(where: { $0.comments.first?.databaseId == comment.databaseId }) {
@@ -378,11 +455,15 @@ public actor PostingService {
         try await state.save(records)
     }
 
-    private func send(_ replies: [PlannedReply], gathered: Gathered, into result: inout PostingResult) async {
+    private func send(
+        _ replies: [PlannedReply], gathered: Gathered, into result: inout PostingResult,
+        sent: inout [PostedEntry.Reply], resolved: inout [String]
+    ) async {
         for reply in replies {
             do {
                 if let body = reply.body {
-                    _ = try await gathered.client.reply(toComment: reply.commentID, body: body, on: gathered.pr.ref)
+                    let comment = try await gathered.client.reply(toComment: reply.commentID, body: body, on: gathered.pr.ref)
+                    sent.append(.init(thread: reply.threadID, commentID: comment.databaseId))
                     result.replied += 1
                 }
             } catch {
@@ -392,6 +473,7 @@ public actor PostingService {
             do {
                 try await gathered.client.resolveThread(id: reply.threadID)
                 result.resolved += 1
+                resolved.append(reply.threadID)
                 var record = try await state.threads(prKey: gathered.pr.key).first { $0.threadId == reply.threadID }
                     ?? ThreadRecord(threadId: reply.threadID, prKey: gathered.pr.key, origin: .prpatrol, isResolved: true)
                 record.isResolved = true
@@ -412,8 +494,14 @@ public actor PostingService {
         if run.postMode == .triage { return .held("Triage mode: choose what to post in the Findings tab.") }
         if run.mode == .interactive, interactivePost == .confirm { return .held("Waiting for you to post.") }
         do {
-            let result = try await post(runID: run.id, options: PostingOptions(sendReplies: run.postMode == .comment))
-            return .posted(result)
+            while true {
+                do {
+                    return .posted(try await post(runID: run.id, options: PostingOptions(sendReplies: run.postMode == .comment)))
+                } catch PostingError.busy {
+                    // A rewrite that arrives mid-post is sent once the earlier one is done.
+                    try await Task.sleep(for: .milliseconds(200))
+                }
+            }
         } catch {
             return .held(error.localizedDescription)
         }

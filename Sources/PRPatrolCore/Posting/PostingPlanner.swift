@@ -33,11 +33,35 @@ public struct Triage: Equatable, Sendable {
     public var excludedResolutions: Set<String>
     /// Findings as rewritten by hand, by id.
     public var edits: [String: ReviewFinding]
+    /// The findings those choices were made about, as they read at the time.
+    private var basis: [String: ReviewFinding] = [:]
 
     public init(excludedFindings: Set<String> = [], excludedResolutions: Set<String> = [], edits: [String: ReviewFinding] = [:]) {
         self.excludedFindings = excludedFindings
         self.excludedResolutions = excludedResolutions
         self.edits = edits
+    }
+
+    /// Applies a choice about a finding, made on it as it was shown. Anything chosen about an
+    /// earlier finding under the same id goes first.
+    public mutating func choose(about shown: ReviewFinding, _ change: (inout Triage) -> Void) {
+        if let earlier = basis[shown.id], earlier != shown {
+            excludedFindings.remove(shown.id)
+            edits[shown.id] = nil
+        }
+        change(&self)
+        basis[shown.id] = excludedFindings.contains(shown.id) || edits[shown.id] != nil ? shown : nil
+    }
+
+    /// Without the choices about findings that have since been rewritten: agents reuse ids.
+    public func current(for document: FindingsDocument) -> Triage {
+        var copy = self
+        for (id, original) in basis where document.findings.first(where: { $0.id == id }) != original {
+            copy.excludedFindings.remove(id)
+            copy.edits[id] = nil
+            copy.basis[id] = nil
+        }
+        return copy
     }
 }
 
@@ -47,6 +71,8 @@ public enum BodyReason: Equatable, Sendable, CaseIterable {
 
 public enum SkipReason: Equatable, Sendable {
     case duplicate, dismissed, alreadyPosted, triagedOut
+    /// The review body was full. Not sent, so a later post can carry it.
+    case noRoom
 }
 
 public enum Placement: Equatable, Sendable {
@@ -144,6 +170,8 @@ public struct PostingInput: Sendable {
 /// Decides what goes where. What it returns is both the preview and what is sent.
 public enum PostingPlanner {
     public static func plan(_ input: PostingInput) -> PostingPlan {
+        var input = input
+        input.triage = input.triage.current(for: input.document)
         let excludes = input.pathExcludes.map(PathGlob.init)
         var planned = input.document.findings.map { original -> PlannedFinding in
             var finding = input.triage.edits[original.id] ?? original
@@ -186,13 +214,36 @@ public enum PostingPlanner {
         guard fresh || clean else {
             return PostingPlan(findings: planned, replies: replies, ignored: ignored)
         }
+        let review = request(planned, input, inline: true)
+        let fallback = planned.contains { $0.placement == .inline } ? request(planned, input, inline: false) : nil
         return PostingPlan(
-            findings: planned,
-            review: request(planned, input, inline: true),
-            fallback: planned.contains { $0.placement == .inline } ? request(planned, input, inline: false) : nil,
-            replies: replies,
-            ignored: ignored
+            findings: markingOmitted(planned, from: review), review: review, fallback: fallback,
+            replies: replies, ignored: ignored
         )
+    }
+
+    /// Marks the findings `review` has no room for, going by the markers it carries.
+    static func markingOmitted(_ planned: [PlannedFinding], from review: ReviewRequest) -> [PlannedFinding] {
+        let carried = Marker.all(review.body) + review.comments.flatMap { Marker.all($0.body) }
+        return planned.map { item in
+            if case .skipped = item.placement { return item }
+            guard !carried.contains(where: {
+                $0.findingID == Marker.sanitize(item.finding.id) && $0.fingerprint == item.fingerprint
+            }) else { return item }
+            var omitted = item
+            omitted.placement = .skipped(.noRoom)
+            return omitted
+        }
+    }
+
+    /// Placements once every comment has moved into `fallback`'s body, where what fits differs.
+    static func movedToBody(_ planned: [PlannedFinding], from fallback: ReviewRequest) -> [PlannedFinding] {
+        markingOmitted(planned.map { item in
+            guard item.placement == .inline || item.placement == .skipped(.noRoom) else { return item }
+            var moved = item
+            moved.placement = .body(.outsideDiff)
+            return moved
+        }, from: fallback)
     }
 
     private static func rank(_ severity: Severity) -> Int {
@@ -273,7 +324,11 @@ public enum PostingPlanner {
                 let allowed = input.diff.file(item.finding.path)?.allows(start: item.anchor?.start, end: end, side: side) == true
                 let start = allowed ? item.anchor?.start : nil
                 // A suggestion replaces exactly the commented lines, which exist only on the right.
+                // It is offered for committing only if the quote shows those are the lines meant,
+                // and nothing in it was blanked out on the way here.
                 let applicable = side == .right && start == item.anchor?.start
+                    && end - (start ?? end) + 1 == QuoteText.lines(item.finding.quote).count
+                    && item.finding.suggestion?.contains(Redactor.placeholder) != true
                 return ReviewCommentDraft(
                     path: item.finding.path, line: end, side: side.rawValue,
                     startLine: start, startSide: start == nil ? nil : side.rawValue,

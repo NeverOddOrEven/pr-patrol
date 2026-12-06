@@ -152,8 +152,10 @@ public actor SyncEngine {
                     detail.state == .merged ? .merged : .closed,
                     summary: detail.state == .merged ? "Merged" : "Closed"
                 )
-                try await store.commit(pr: closed, threads: [], seen: [], events: followed ? [event] : [], at: now())
-                if followed {
+                // My own merging or closing isn't news.
+                let isNews = followed && detail.closedBy?.caseInsensitiveCompare(viewer) != .orderedSame
+                try await store.commit(pr: closed, threads: [], seen: [], events: isNews ? [event] : [], at: now())
+                if isNews {
                     result.events.append(PolledEvent(pr: previous.ref, title: previous.title, event: event))
                 }
                 await closedHandler?.pullRequestClosed(previous.ref)
@@ -188,7 +190,9 @@ public actor SyncEngine {
             // A change of mind about the same content (a rebase, or a revert to it) stays quiet.
             let changed = baseline != nil && fingerprint != baseline && fingerprint != record.diffFingerprint
             let revision = record.revision
-            let events = changed && !item.isNewlyEligible ? [PatrolEvent(.updated, summary: "The change was updated")] : []
+            // Pushes to my own PR are taken to be mine.
+            let events = changed && !item.isNewlyEligible && !record.isMine
+                ? [PatrolEvent(.updated, summary: "The change was updated")] : []
             try await store.modifyPR(item.ref.key, adding: events, at: now()) {
                 $0.diffFingerprint = fingerprint
                 $0.lastSeenFingerprint = fingerprint

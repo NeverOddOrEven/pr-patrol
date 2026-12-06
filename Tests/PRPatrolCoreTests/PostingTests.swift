@@ -147,6 +147,12 @@ private func input(
         #expect(locate(finding(line: 10, start: 8, quote: "three()")) == Anchor(start: 20, end: 22, corrected: true))
     }
 
+    @Test func aQuoteOfSeveralLinesOutweighsAHalfRightRange() {
+        // Only the first line of the quote is where the finding says.
+        #expect(locate(finding(line: 20, quote: "one()\ntwo()\nthree()")) == Anchor(start: 20, end: 22, corrected: true))
+        #expect(locate(finding(line: 23, start: 20, quote: "one()\ntwo()")) == Anchor(start: 20, end: 23, corrected: false))
+    }
+
     @Test func toleratesDiffMarkersAndFragments() {
         #expect(locate(finding(line: 1, quote: "+three()"))?.end == 22)
         #expect(locate(finding(line: 1, quote: "Foundation"))?.end == 1)
@@ -259,6 +265,63 @@ private func input(
         #expect(comments[1].body.contains("```suggestion"))
     }
 
+    @Test func offersASuggestionOnlyForTheLinesTheQuoteShows() {
+        func offered(_ item: ReviewFinding) -> Bool {
+            PostingPlanner.plan(input([item])).review!.comments[0].body.contains("```suggestion")
+        }
+        #expect(offered(finding(line: 22, quote: "three()", suggestion: "z")))
+        #expect(!offered(finding(line: 22, start: 20, quote: "three()", suggestion: "z")))
+        #expect(!offered(finding(line: 22, quote: "three()", suggestion: "key = \"[redacted]\"")))
+    }
+
+    @Test func whatTheBodyCannotHoldIsNotCountedAsSent() {
+        let long = String(repeating: "x", count: 30_000)
+        let findings = (1...5).map { number in
+            var item = finding("an id \(number)", line: 2, quote: "missing \(number)")
+            item.problem = long
+            return item
+        }
+        let plan = PostingPlanner.plan(input(findings))
+        let omitted = plan.findings.filter { $0.placement == .skipped(.noRoom) }
+        #expect(!omitted.isEmpty)
+        #expect(omitted.count < findings.count)
+        let body = plan.review!.body
+        #expect(body.utf8.count <= CommentRenderer.bodyLimit)
+        #expect(Marker.all(body).count == findings.count - omitted.count + 1)
+    }
+
+    @Test func choicesAboutARewrittenFindingAreDropped() {
+        var triage = Triage()
+        triage.choose(about: item) { $0.excludedFindings.insert("F1") }
+        #expect(PostingPlanner.plan(input([item], triage: triage)).findings[0].placement == .skipped(.triagedOut))
+        let other = finding(line: 2, quote: "let a = 2")
+        #expect(PostingPlanner.plan(input([other], triage: triage)).findings[0].placement == .inline)
+
+        // A choice made on the rewrite holds for it, without bringing the old one along.
+        var edit = other
+        edit.finding = "Reworded"
+        triage.choose(about: other) { $0.edits["F1"] = edit }
+        #expect(triage.current(for: FindingsDocument(summary: "", findings: [other], resolutions: [])).edits["F1"] == edit)
+        #expect(!triage.excludedFindings.contains("F1"))
+        // One made on the earlier text doesn't carry over.
+        triage.choose(about: item) { $0.excludedFindings.insert("F1") }
+        #expect(PostingPlanner.plan(input([other], triage: triage)).findings[0].placement == .inline)
+    }
+
+    @Test func aVeryLongIdStillFits() {
+        let id = String(repeating: "i", count: 30_000)
+        let plan = PostingPlanner.plan(input([finding(id, line: 2, quote: "missing")]))
+        #expect(plan.findings[0].placement == .body(.unanchored))
+        #expect(plan.review!.body.utf8.count <= CommentRenderer.bodyLimit)
+    }
+
+    @Test func whatTheFallbackCarriesCountsAsSent() {
+        var omitted = PostingPlanner.plan(input([item])).findings
+        omitted[0].placement = .skipped(.noRoom)
+        let fallback = PostingPlanner.plan(input([item])).fallback!
+        #expect(PostingPlanner.movedToBody(omitted, from: fallback).map(\.placement) == [.body(.outsideDiff)])
+    }
+
     private let item = finding(line: 22, quote: "three()")
     private var fingerprint: String { QuoteText.fingerprint(path: "src/a.swift", category: "correctness", quote: "three()") }
 
@@ -349,6 +412,11 @@ private func input(
             return try #require(await run.coordinator.findings(runID: id))
         }
 
+        func artifacts(_ runID: String) async throws -> RunArtifacts {
+            let pr = try #require(try await run.state.pr(run.key()))
+            return RunArtifacts(run.remote.paths.runDirectory(for: pr.ref, runID: runID))
+        }
+
         func push(_ text: String) async throws {
             try await run.remote.run("checkout", "--quiet", "pr-1")
             try await run.remote.write(["a.txt": text])
@@ -381,6 +449,14 @@ private func input(
         let again = try await world.posting.post(runID: snapshot.runID)
         #expect(again.reviewID == nil)
         #expect(await world.run.github.reviews.count == 1)
+
+        // The run folder keeps what was sent and what came back, even after a later look.
+        _ = try await world.posting.preview(runID: snapshot.runID)
+        let artifacts = try await world.artifacts(snapshot.runID)
+        let payload = try String(contentsOf: artifacts.directory.appending(path: "payload.json"), encoding: .utf8)
+        #expect(payload.contains("\"event\" : \"COMMENT\""))
+        let posted = try #require(try artifacts.read([PostedEntry].self, from: "posted.json"))
+        #expect(posted.map(\.reviewID) == [result.reviewID])
     }
 
     @Test func aReReviewSkipsTheDuplicateAndResolvesTheFixedThread() async throws {
@@ -396,6 +472,10 @@ private func input(
         let result = try await world.posting.post(runID: second.runID, options: PostingOptions(expected: preview.plan))
         #expect(result.replied == 1)
         #expect(result.resolved == 1)
+        let artifacts = try await world.artifacts(second.runID)
+        let posted = try #require(try artifacts.read([PostedEntry].self, from: "posted.json"))
+        #expect(posted.flatMap(\.replies).map(\.thread) == ["T1001-0"])
+        #expect(posted.flatMap(\.resolved) == ["T1001-0"])
         #expect(await world.run.github.reviews.count == 1)
         #expect(await world.run.github.resolved == ["T1001-0"])
         #expect(try await world.run.state.threads(prKey: world.run.key()).first?.resolvedByPRPatrol == true)
@@ -408,6 +488,41 @@ private func input(
         try await world.push("changed 1\nunrelated\n")
         let second = try await world.review()
         #expect(try await world.posting.preview(runID: second.runID).plan.findings[0].placement == .skipped(.dismissed))
+    }
+
+    @Test func anOlderRunCannotSayThatDismissedCodeChanged() async throws {
+        let world = try await World()
+        let older = try await world.review(.triage)
+        try await world.push("different line\n")
+        _ = await world.posting.automatic(try await world.review())
+        await world.run.github.setThread("T1001-0", on: 1, resolvedBy: "author")
+        _ = try await world.posting.preview(runID: older.runID)
+        #expect(try await world.run.state.threads(prKey: world.run.key()).map(\.quoteChanged) == [false])
+    }
+
+    @Test func aSummaryWhoseAnswerWasLostIsNotPostedTwice() async throws {
+        let world = try await World()
+        try await world.run.fake("clean")
+        let snapshot = try await world.review(.triage)
+        await world.run.github.loseNextAnswer()
+        await #expect(throws: GitHubError.self) { try await world.posting.post(runID: snapshot.runID) }
+        let again = try await world.posting.post(runID: snapshot.runID)
+        #expect(again.reviewID == nil)
+        #expect(await world.run.github.reviews.count == 1)
+    }
+
+    @Test func findingsThatArriveDuringAPostWaitForIt() async throws {
+        let world = try await World()
+        let snapshot = try await world.review()
+        await world.run.github.set(reviewDelay: .milliseconds(600))
+        let first = Task { await world.posting.automatic(snapshot) }
+        try await Task.sleep(for: .milliseconds(200))
+        let second = await world.posting.automatic(snapshot)
+        guard case .posted = await first.value, case .posted = second else {
+            Issue.record("held instead of waiting: \(second)")
+            return
+        }
+        #expect(await world.run.github.reviews.count == 1)
     }
 
     @Test func aFailedResolveKeepsTheReply() async throws {

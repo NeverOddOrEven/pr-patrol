@@ -359,6 +359,12 @@ private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
         #expect(report.removed.map(\.number) == [1])
         #expect(!remote.worktrees.hasWorktree(PRRef(repo: remote.repo, number: 1)))
         #expect(remote.worktrees.hasWorktree(busy))
+
+        // A repository taken out of the config is still cleaned up after.
+        let store = try StateStore()
+        try await store.save(RepoRecord(key: remote.repo.key, host: remote.repo.host, name: remote.repo.fullName))
+        let later = Janitor(store: store, worktrees: remote.worktrees, inUse: { [] })
+        #expect(await later.removeIdleWorktrees(config: Config()).removed.map(\.number) == [2])
     }
 
     @Test func runHistoryExpiresOnlyAfterThePRHasBeenClosedLongEnough() async throws {
@@ -419,6 +425,53 @@ private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
         try await worktrees.repair(repo: remote.repo)
         let worktree = moved.worktree(for: PRRef(repo: remote.repo, number: 1))
         #expect(try await remote.git.text(["status", "--porcelain"], in: worktree) == "")
+    }
+}
+
+@Suite struct MirrorReadTests {
+    @Test func aFileThatIsNotThereIsNotAFailureToRead() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["dir/a*.txt": "1\n2\n"])
+        try await remote.commit("base")
+        let head = try await remote.openPR(1, files: ["b": "x\n"])
+        _ = try await remote.prepare(1)
+        #expect(try await remote.mirrors.lines(of: "dir/a*.txt", at: head, in: remote.repo) == ["1", "2"])
+        #expect(try await remote.mirrors.lines(of: "dir/gone", at: head, in: remote.repo) == nil)
+        #expect(try await remote.mirrors.lines(of: "dir", at: head, in: remote.repo) == nil)
+        await #expect(throws: (any Error).self) {
+            try await remote.mirrors.lines(of: "b", at: String(repeating: "0", count: 40), in: remote.repo)
+        }
+    }
+}
+
+@Suite struct RunArtifactTests {
+    @Test func whatTheAgentWritesCannotStandInForTheRecords() throws {
+        let temporary = try TemporaryDirectory()
+        let worktree = temporary.path("worktree")
+        let artifacts = RunArtifacts(temporary.path("run"))
+        try FileManager.default.createDirectory(at: artifacts.directory, withIntermediateDirectories: true)
+        // Larger than other files are allowed to be.
+        let diff = String(repeating: "+a line of the diff\n", count: 600_000)
+        try temporary.write(diff, to: "worktree/.prpatrol/context/diff.patch")
+        try artifacts.capture(worktree: worktree, redactor: Redactor(), beforeLaunch: true)
+
+        try temporary.write("forged", to: "worktree/.prpatrol/context/diff.patch")
+        try temporary.write("forged", to: "worktree/.prpatrol/posted.json")
+        try temporary.write("{}", to: "worktree/.prpatrol/findings.json")
+        try artifacts.capture(worktree: worktree, redactor: Redactor())
+
+        func read(_ path: String) -> String? {
+            try? String(contentsOf: artifacts.directory.appending(path: path), encoding: .utf8)
+        }
+        #expect(read("context/diff.patch") == diff)
+        #expect(read("posted.json") == nil)
+        #expect(read("agent-files/posted.json") == "forged")
+        #expect(read("findings.json") == "{}")
+
+        let restored = temporary.path("restored")
+        try FileManager.default.createDirectory(at: restored, withIntermediateDirectories: true)
+        try artifacts.restore(into: restored)
+        #expect(try String(contentsOf: restored.appending(path: ".prpatrol/context/diff.patch"), encoding: .utf8) == diff)
     }
 }
 

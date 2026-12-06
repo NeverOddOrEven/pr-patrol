@@ -7,8 +7,16 @@ struct FindingsTab: View {
     @State private var runs: [RunRecord] = []
     @State private var records: [FindingRecord] = []
     @State private var minimum = Severity.nit
-    @State private var editing: ReviewFinding?
+    @State private var editing: Editing?
     @State private var confirmingReplies: String?
+
+    /// What the editor was opened on, which a rewrite doesn't change under it.
+    private struct Editing: Identifiable {
+        var runID: String
+        var original: ReviewFinding
+        var shown: ReviewFinding
+        var id: String { original.id }
+    }
 
     private var run: RunRecord? {
         runs.first { $0.id == model.shownRun } ?? runs.first { model.findings[$0.id]?.document != nil }
@@ -37,11 +45,9 @@ struct FindingsTab: View {
             records = await model.findingRecords(runID: run.id)
             if model.posts[run.id]?.preview == nil { model.loadPreview(run.id) }
         }
-        .sheet(item: $editing) { finding in
-            if let run {
-                FindingEditor(finding: finding) { edited in
-                    model.triage(run.id) { $0.edits[edited.id] = edited }
-                }
+        .sheet(item: $editing) { editing in
+            FindingEditor(finding: editing.shown) { edited in
+                model.triage(editing.runID, about: editing.original) { $0.edits[edited.id] = edited }
             }
         }
         .confirmationDialog(
@@ -130,7 +136,9 @@ struct FindingsTab: View {
         let preview = model.posts[run.id]?.preview
         let planned = Dictionary((preview?.plan.findings ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let limit = Severity.allCases.firstIndex(of: minimum) ?? 0
-        let shown = document.findings.map { model.posts[run.id]?.triage.edits[$0.id] ?? $0 }
+        let triage = model.posts[run.id]?.triage.current(for: document) ?? Triage()
+        let originals = Dictionary(document.findings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let shown = document.findings.map { triage.edits[$0.id] ?? $0 }
             .filter { (Severity.allCases.firstIndex(of: $0.severity) ?? 0) <= limit }
         let files = Dictionary(grouping: shown, by: \.path)
         return List {
@@ -141,11 +149,15 @@ struct FindingsTab: View {
                 Section(path) {
                     ForEach(files[path] ?? []) { finding in
                         let item = planned[finding.id]
+                        let original = originals[finding.id] ?? finding
                         FindingRow(
                             finding: finding, planned: item,
                             record: records.first { $0.findingId == finding.id && (item == nil || $0.fingerprint == item?.fingerprint) },
-                            selection: run.postMode == .triage ? selection(run.id, finding: finding.id) : nil,
-                            edit: run.postMode == .triage ? { editing = finding } : nil
+                            selection: run.postMode == .triage
+                                ? selection(run.id, finding: original, included: !triage.excludedFindings.contains(finding.id))
+                                : nil,
+                            edit: run.postMode == .triage
+                                ? { editing = Editing(runID: run.id, original: original, shown: finding) } : nil
                         )
                     }
                 }
@@ -160,12 +172,12 @@ struct FindingsTab: View {
         }
     }
 
-    private func selection(_ runID: String, finding: String) -> Binding<Bool> {
+    private func selection(_ runID: String, finding: ReviewFinding, included: Bool) -> Binding<Bool> {
         Binding(
-            get: { model.posts[runID]?.triage.excludedFindings.contains(finding) != true },
+            get: { included },
             set: { included in
-                model.triage(runID) {
-                    if included { $0.excludedFindings.remove(finding) } else { $0.excludedFindings.insert(finding) }
+                model.triage(runID, about: finding) {
+                    if included { $0.excludedFindings.remove(finding.id) } else { $0.excludedFindings.insert(finding.id) }
                 }
             }
         )
@@ -285,6 +297,7 @@ private struct FindingRow: View {
             case .dismissed: return "skipped: dismissed earlier"
             case .alreadyPosted: return "already posted"
             case .triagedOut: return "not selected"
+            case .noRoom: return "didn't fit: post again to send it"
             }
         case nil: return "…"
         }

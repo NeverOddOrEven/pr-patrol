@@ -1,3 +1,4 @@
+import PRPatrolCore
 import SwiftUI
 
 @main
@@ -69,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.releaseSleep()
+        ProcessGroup.killUnfinished()
     }
 
     // PR Patrol keeps watching repositories with its window closed.

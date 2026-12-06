@@ -167,6 +167,30 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
 }
 
 @Suite struct TranscriptTests {
+    @Test func aBreakInsideAHeaderIsNotUsed() throws {
+        let temporary = try TemporaryDirectory()
+        let file = temporary.path("t.log")
+        let writer = try TranscriptWriter(file, redactor: Redactor())
+        // No line end, and the last space before the cut is the one ahead of the value.
+        let tail = #"\r\n"# + String(repeating: "y", count: 480)
+        writer.append(Data("start Authorization: Bearer \(String(repeating: "A", count: 40))\(tail)".utf8))
+        writer.close()
+        #expect(try String(contentsOf: file, encoding: .utf8) == "start Authorization: Bearer [redacted]\(tail)")
+    }
+
+
+    @Test func aValueStillArrivingIsNotJudgedByHalf() throws {
+        let temporary = try TemporaryDirectory()
+        let file = temporary.path("t.log")
+        let writer = try TranscriptWriter(file, redactor: Redactor())
+        let filler = String(repeating: "line\n", count: 200)
+        writer.append(Data("\(filler)Authorization: Bearer AAAAAAAAAAAAAAAAAAAA".utf8))
+        writer.append(Data("BBBBBBBBBBBBBBBBBBBB\n\(filler)".utf8))
+        writer.close()
+        #expect(try String(contentsOf: file, encoding: .utf8) == "\(filler)Authorization: Bearer [redacted]\n\(filler)")
+    }
+
+
     @Test func redactsTokensSplitAcrossChunks() throws {
         let temporary = try TemporaryDirectory()
         let file = temporary.path("t.log")

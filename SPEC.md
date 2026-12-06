@@ -54,7 +54,8 @@ All app data lives under one configurable root ("PR Patrol home"), default `~/PR
           context/                        pr.json, diff.patch, files.txt, threads.json
           findings.json                   written by the orchestrator (contract §7.2)
   runs/<owner>/<repo>/pr-<n>/<runId>/     permanent copy of each run
-      prompt.md, context/, findings.json
+      prompt.md, context/, findings.json  prompt and context as written before the agent started
+      agent-files/                        anything else the agent left in .prpatrol/
       transcript.log                      terminal output (interactive) or agent.jsonl (headless)
       payload.json                        exact review payload sent (or previewed)
       posted.json                         GitHub response ids
@@ -190,6 +191,7 @@ Events, computed by diffing each poll against `state.sqlite`:
   - When `headRefOid` or `baseRefName` changes, fetch the new head into the mirror and compute a diff fingerprint: `git diff -U0 <merge-base>..<head> | git patch-id --verbatim`. Whitespace changes count, and upstream edits to nearby lines don't. Combine it with a hash of `git diff --raw` status, mode, and path (blob IDs only for binary files) so that renames and mode changes count regardless of git version (verified: git 2.54's `patch-id` already notices them). (Accepted limit: moving identical lines within a file may go unnoticed.)
   - If the fingerprint is unchanged (a clean rebase), silently record the new SHA. No event.
   - If it changed (new commits, conflict resolutions that changed code, retargeted base), raise `updated`.
+  - Not on my own PRs, where pushes are taken to be mine (so a teammate's push to my branch goes unannounced).
 - `threadReply`: a new comment from someone other than me in a **tracked thread**.
 - `threadResolved` / `threadUnresolved`: `isResolved` flipped on a tracked thread, by someone other than me.
 - `mentioned`: someone else @-mentions my login in any review thread or PR conversation comment on an eligible PR. That thread becomes tracked.

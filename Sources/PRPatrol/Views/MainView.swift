@@ -75,7 +75,7 @@ struct MainView: View {
             presenting: model.movedHead
         ) { moved in
             Button("Post Anyway") { model.post(moved.runID, allowMovedHead: true) }
-            Button("Start a Fresh Session") { model.review(moved.prKey) }
+            Button("Start a Fresh Session") { model.reviewAgain(moved.runID) }
             Button("Cancel", role: .cancel) {}
         } message: { moved in
             Text("The head is now \(shortSHA(moved.current)). Posting anyway anchors the comments to the reviewed commit.")

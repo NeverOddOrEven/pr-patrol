@@ -70,6 +70,35 @@ private func pr(_ number: Int, author: String = "other", head: String = "h1", la
         #expect(await harness.poll().events.isEmpty)
     }
 
+    @Test func whatIDidMyselfIsNotNews() async throws {
+        let harness = try Harness()
+        await harness.fingerprints.set("a", for: "h1")
+        await harness.fingerprints.set("b", for: "h2")
+        await harness.github.set(pullRequests: [pr(1, author: "me"), pr(2)])
+        await harness.poll()
+        await harness.github.set(pullRequests: [pr(1, author: "me", head: "h2"), pr(2)])
+        #expect(await harness.poll().events.isEmpty)
+        await harness.github.set(pullRequests: [pr(1, author: "me", head: "h2")])
+        await harness.github.set(detail: PullRequestDetail(number: 2, state: .merged, closedBy: "Me"))
+        #expect(await harness.poll().events.isEmpty)
+        #expect(await harness.closures.closed.map(\.number) == [2])
+    }
+
+    @Test func aPollLeavesTheReviewMarksToRuns() async throws {
+        let store = try StateStore()
+        let ref = PRRef(repo: RepoRef(host: "github.com", owner: "org", name: "repo"), number: 1)
+        let stale = PRRecord(ref: ref, summary: pr(1), eligibility: Eligibility(isMine: false, exclusion: nil))
+        try await store.save(stale)
+        try await store.modifyPR(ref.key) {
+            $0.lastReviewedSha = "h1"
+            $0.lastReviewedFingerprint = "f"
+        }
+        try await store.commit(pr: stale, threads: [], seen: [], events: [], at: Date())
+        let saved = try #require(try await store.pr(ref.key))
+        #expect(saved.lastReviewedSha == "h1")
+        #expect(saved.lastReviewedFingerprint == "f")
+    }
+
     @Test func rebasesAreSilentAndRealChangesAreNot() async throws {
         let harness = try Harness()
         await harness.fingerprints.set("same", for: "h1")

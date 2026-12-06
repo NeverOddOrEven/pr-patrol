@@ -1,6 +1,6 @@
 #!/bin/bash
 # Stands in for an agent CLI in tests. Behaves like `claude`: interactive unless given -p.
-# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, fallback, none, invalid, slow, error.
+# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, fallback, none, invalid, slow, error.
 set -eu
 
 case "${1:-}" in
@@ -56,6 +56,7 @@ emit "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"tex
 result="Done."
 case "$mode" in
 ok) write_findings "$findings" ;;
+clean) write_findings '{"schemaVersion":1,"summary":"Nothing to report.","findings":[],"resolutions":[]}' ;;
 fallback)
     escaped=${findings//\\/\\\\}
     escaped=${escaped//\"/\\\"}

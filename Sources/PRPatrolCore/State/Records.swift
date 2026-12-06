@@ -149,6 +149,8 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var headSha: String
     public var reviewId: Int?
     public var error: String?
+    /// What was chosen for this run in particular.
+    public var overrides: SettingsOverride?
 
     public init(
         id: String, prKey: String, harnessId: String, harnessSha: String = "", agent: AgentKind,

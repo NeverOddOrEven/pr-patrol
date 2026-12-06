@@ -35,6 +35,8 @@ public enum GitHubError: LocalizedError, Equatable {
 public protocol GitHubClient: Sendable {
     func viewerLogin() async throws -> String
     func openPullRequests(in repo: RepoRef) async throws -> RepositorySnapshot
+    /// Throws if the token can't read the repository's contents.
+    func checkContentsAccess(in repo: RepoRef) async throws
     func pullRequestDetails(_ numbers: [Int], in repo: RepoRef) async throws -> [PullRequestDetail]
     /// Nil on github.com.
     func serverVersion() async throws -> String?

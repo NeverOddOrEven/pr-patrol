@@ -45,6 +45,39 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         #expect(enterprise.cloneURL(for: repo) == "https://github.example.com/o/r.git")
     }
 
+    @Test func anOlderServerIsNamedAsSuch() async {
+        let transport = StubTransport([
+            (200, [:], #"{"errors":[{"extensions":{"code":"undefinedField"},"message":"Field 'x' doesn't exist on type 'PullRequest'"}]}"#),
+        ])
+        await #expect {
+            try await client(transport).viewerLogin()
+        } throws: {
+            if case GitHubError.unsupported = $0 { true } else { false }
+        }
+    }
+
+    @Test(arguments: [
+        (#""state":"MERGED","mergedBy":{"login":"merger"},"timelineItems":{"nodes":[]}"#, "merger"),
+        (#""state":"CLOSED","mergedBy":null,"timelineItems":{"nodes":[{"actor":{"login":"closer"}}]}"#, "closer"),
+        (#""state":"OPEN","mergedBy":null,"timelineItems":{"nodes":[{"actor":{"login":"closer"}}]}"#, nil),
+    ])
+    func saysWhoClosedAPullRequest(fields: String, login: String?) async throws {
+        let empty = #"{"pageInfo":{},"nodes":[]}"#
+        let detail = #"{"number":1,"body":"",\#(fields),"reviewThreads":\#(empty),"comments":\#(empty),"reviews":\#(empty)}"#
+        let transport = StubTransport([(200, [:], #"{"data":{"repository":{"pr1":\#(detail)}}}"#)])
+        #expect(try await client(transport).pullRequestDetails([1], in: repo).map(\.closedBy) == [login])
+    }
+
+    @Test func anEmptyRepositoryCanStillBeRead() async throws {
+        let transport = StubTransport([
+            (409, [:], #"{"message":"Git Repository is empty."}"#),
+            (403, [:], #"{"message":"Resource not accessible by personal access token"}"#),
+        ])
+        let github = client(transport)
+        try await github.checkContentsAccess(in: repo)
+        await #expect(throws: GitHubError.self) { try await github.checkContentsAccess(in: repo) }
+    }
+
     @Test func eachHostHasItsOwnTokenAndIdentity() async throws {
         let transport = StubTransport([
             (200, [:], #"{"data":{"viewer":{"login":"cloud-me"}}}"#),
@@ -144,6 +177,35 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         )
         #expect(result.timedOut)
         #expect(ContinuousClock.now - started < .seconds(10))
+    }
+
+    @Test func killsWhatOutlivesItsGroupLeader() async throws {
+        let temporary = try TemporaryDirectory()
+        let file = temporary.path("pid")
+        // The child ignores SIGTERM and holds none of the leader's pipes.
+        let script = #"(trap '' TERM; exec sleep 30) </dev/null >/dev/null 2>&1 & echo $! > "$0"; wait"#
+        let result = try await runner.run(
+            ProcessSpec(executable: "/bin/sh", arguments: ["-c", script, file.path]), timeout: .milliseconds(500)
+        )
+        #expect(result.timedOut)
+        let text = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let child = try #require(pid_t(text))
+        for _ in 0..<100 where kill(child, 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(kill(child, 0) == -1)
+    }
+
+    @Test func quittingDoesNotLeaveAGracePeriodUnfinished() async throws {
+        let temporary = try TemporaryDirectory()
+        let ready = temporary.path("ready")
+        let process = try SystemProcessRunner().spawn(
+            ProcessSpec(executable: "/bin/sh", arguments: ["-c", #"trap '' TERM; : > "$0"; sleep 30"#, ready.path])
+        ) { _, _ in }
+        for _ in 0..<200 where !FileManager.default.fileExists(atPath: ready.path) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        process.terminate(grace: .seconds(60))
+        ProcessGroup.killUnfinished()
+        #expect(await process.wait() == 128 + SIGKILL)
     }
 
     @Test func refusesToRunWhenTheDirectoryIsMissing() async {

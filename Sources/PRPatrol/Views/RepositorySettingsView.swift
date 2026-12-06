@@ -5,6 +5,7 @@ struct RepositorySettings: View {
     @Environment(AppModel.self) private var model
     @State private var editing: RepositoryDraft?
     @State private var removing: RepositoryConfig?
+    @State private var checks: [String: String] = [:]
 
     var body: some View {
         Section("Repositories") {
@@ -14,6 +15,10 @@ struct RepositorySettings: View {
             ForEach(model.config.repositories, id: \.key) { repository in
                 let record = model.repoRecords.first { $0.key == repository.key }
                 LabeledContent {
+                    Button("Check Access") {
+                        checks[repository.key] = "Checking…"
+                        Task { checks[repository.key] = await model.checkAccess(repository) }
+                    }
                     Button("Edit…") { editing = RepositoryDraft(repository) }
                     Button("Remove", role: .destructive) { removing = repository }
                 } label: {
@@ -21,6 +26,9 @@ struct RepositorySettings: View {
                     Text(status(repository, record))
                         .font(.caption)
                         .foregroundStyle(record?.lastError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                    if let check = checks[repository.key] {
+                        Text(check).font(.caption).textSelection(.enabled)
+                    }
                 }
             }
             Button("Add Repository…") { editing = RepositoryDraft(host: model.config.github.hosts.first?.host ?? "github.com") }

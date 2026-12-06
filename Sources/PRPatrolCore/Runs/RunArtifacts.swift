@@ -42,15 +42,31 @@ public struct RunArtifacts: Sendable {
     public var errorOutput: URL { directory.appending(path: "stderr.log") }
 
     private static let fileLimit = 10_000_000
+    /// For the context PR Patrol writes itself, where a diff can be large.
+    static let contextLimit = 100_000_000
 
     /// Copies the contents of the worktree's `.prpatrol/`, redacted.
-    public func capture(worktree: URL, redactor: Redactor) throws {
+    ///
+    /// The prompt and context are copied only before the agent starts, since posting relies on them.
+    /// Anything else the agent leaves goes under `agent-files/`, where it can't stand in for a record.
+    public func capture(worktree: URL, redactor: Redactor, beforeLaunch: Bool = false) throws {
         let source = SafeDirectory(worktree)
         let destination = SafeDirectory(directory)
         for path in try source.files(under: WorktreeManager.scratch) {
-            // A file too large to be one of ours is left behind rather than failing the copy.
-            guard let data = try? source.read(path, limit: Self.fileLimit) else { continue }
-            try destination.write(redactor.redact(data), to: String(path.dropFirst(WorktreeManager.scratch.count + 1)), permissions: 0o600)
+            let name = String(path.dropFirst(WorktreeManager.scratch.count + 1))
+            let isOurs = name == "prompt.md" || name.hasPrefix("context/")
+            if isOurs, !beforeLaunch { continue }
+            let data: Data
+            if isOurs {
+                guard let read = try source.read(path, limit: Self.contextLimit) else { continue }
+                data = read
+            } else {
+                // A file too large to be worth keeping is left behind rather than failing the copy.
+                guard let read = try? source.read(path, limit: Self.fileLimit) else { continue }
+                data = read
+            }
+            let target = isOurs || name == "findings.json" ? name : "agent-files/\(name)"
+            try destination.write(redactor.redact(data), to: target, permissions: 0o600)
         }
     }
 
@@ -60,7 +76,7 @@ public struct RunArtifacts: Sendable {
         let destination = SafeDirectory(worktree)
         try destination.remove(WorktreeManager.scratch)
         for path in ["prompt.md", "findings.json"] + (try source.files(under: "context")) {
-            guard let data = try source.read(path, limit: Self.fileLimit) else { continue }
+            guard let data = try source.read(path, limit: Self.contextLimit) else { continue }
             try destination.write(data, to: "\(WorktreeManager.scratch)/\(path)")
         }
     }
@@ -93,6 +109,8 @@ public final class TranscriptWriter: @unchecked Sendable {
     private let redactor: Redactor
     /// Held back so that a token split between two chunks is still seen whole.
     private static let overlap = 512
+    /// Output with no break in it for this long is written regardless.
+    private static let longestWord = 64 * 1024
 
     public init(_ file: URL, redactor: Redactor) throws {
         let files = FileManager.default
@@ -107,11 +125,26 @@ public final class TranscriptWriter: @unchecked Sendable {
     public func append(_ data: Data) {
         lock.withLock {
             guard handle != nil else { return }
-            held = redactor.redact(held + data)
-            guard held.count > Self.overlap else { return }
-            try? handle?.write(contentsOf: held.prefix(held.count - Self.overlap))
-            held = Data(held.suffix(Self.overlap))
+            held.append(data)
+            guard held.count > Self.overlap, let end = cut() else { return }
+            try? handle?.write(contentsOf: redactor.redact(Data(held[...end])))
+            held = Data(held[held.index(after: end)...])
         }
+    }
+
+    /// The last byte to write now: a line end, or failing that a space or control character, so
+    /// that nothing is judged by half. A token cut in two matches no pattern in either part.
+    private func cut() -> Data.Index? {
+        let whole = redactor.redact(held)
+        var ready = held.prefix(held.count - Self.overlap)
+        while let end = ready.lastIndex(of: 0x0a) ?? ready.lastIndex(where: { $0 <= 0x20 }) {
+            // A header's value follows its name after a space, so a break can fall inside a match.
+            if redactor.redact(Data(held[...end])) + redactor.redact(Data(held[held.index(after: end)...])) == whole {
+                return end
+            }
+            ready = held[..<end]
+        }
+        return held.count > Self.longestWord ? held.index(held.endIndex, offsetBy: -Self.overlap - 1) : nil
     }
 
     public func close() {

@@ -33,6 +33,8 @@ final class AppModel {
     var shownRun: String?
     @ObservationIgnored var askedAboutClosed: Set<String> = []
     var listedModels: [AgentKind: [String]] = [:]
+    /// Copilot has no model list to ask for, so what has been used is offered again.
+    private(set) var usedCopilotModels: Set<String> = []
     var runOptions: RunOptionsRequest?
     /// The PR whose session someone asked to end, until they confirm.
     var endingSession: String?
@@ -85,9 +87,12 @@ final class AppModel {
         await tidyWorktrees()
         await startPolling()
         let states = await store.states()
+        // Compared with what was last acted on: a control shows its new value before the save lands.
+        var applied = configState
         subscriptions.append(Task { [weak self] in
             for await state in states {
-                guard let self, state != configState else { continue }
+                guard let self, state != applied else { continue }
+                applied = state
                 configState = state
                 prepareNotifications()
                 applySleepPolicy()
@@ -192,6 +197,12 @@ final class AppModel {
             await fail("End the running sessions before changing the PR Patrol home.")
             return
         }
+        guard !pollStatus.isPolling, preparing.isEmpty, !posts.values.contains(where: \.isBusy),
+              await services?.posting.isIdle != false
+        else {
+            await fail("PR Patrol is still polling, preparing a review, or posting. Try again when it has finished.")
+            return
+        }
         await stopServices()
         do {
             if movingData {
@@ -249,6 +260,7 @@ final class AppModel {
         do {
             overviews = try await services.state.overviews()
             repoRecords = try await services.state.repos()
+            usedCopilotModels = Set(try await services.state.allRuns().filter { $0.agent == .copilot }.compactMap(\.modelRequested))
         } catch {
             await fail("Couldn't read the state database: \(error.localizedDescription)")
         }
@@ -348,6 +360,24 @@ extension AppModel {
         await services?.clients.reset()
     }
 
+    /// Reads what a review needs from the repository. Writing can't be tried without writing.
+    func checkAccess(_ repository: RepositoryConfig) async -> String {
+        guard let services else { return "PR Patrol hasn't finished starting." }
+        guard let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(repository.host) == .orderedSame })
+        else { return "\(repository.host) isn't in github.hosts." }
+        await forgetGitHubIdentity(host: host.host)
+        do {
+            let client = await services.clients.client(for: host)
+            let login = try await client.viewerLogin()
+            let repo = RepoRef(repository)
+            let permission = try await client.openPullRequests(in: repo).viewerPermission?.lowercased() ?? "unknown"
+            try await client.checkContentsAccess(in: repo)
+            return "\(login) can read pull requests and contents (\(permission) access). Whether the token may post shows at the first post."
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func testConnection(_ host: GitHubHost) async -> String {
         guard let services else { return "PR Patrol hasn't finished starting." }
         await forgetGitHubIdentity(host: host.host)
@@ -369,7 +399,7 @@ extension AppModel {
         let configured = [config.agents[agent].orchestrator.model].compactMap { $0 }
             + config.agents[agent].modelSlugs.map(\.model)
         let fromHarnesses = library.entries.compactMap(\.harness).filter { $0.defaults.agent == agent }.compactMap(\.defaults.model)
-        let listed = listedModels[agent] ?? []
+        let listed = (listedModels[agent] ?? []) + (agent == .copilot ? Array(usedCopilotModels) : [])
         return Set(configured + fromHarnesses + AgentAdapters.adapter(for: agent).fixedModels + listed)
             .filter { !$0.isEmpty }.sorted()
     }

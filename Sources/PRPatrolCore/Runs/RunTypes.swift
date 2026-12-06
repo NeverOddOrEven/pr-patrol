@@ -14,6 +14,18 @@ public struct RunRequest: Sendable {
     }
 }
 
+extension RunRequest {
+    /// The same review again. The agent, mode and post mode are pinned to what the run used, so that
+    /// findings meant to be held for you can't go out because a default says otherwise.
+    public init(repeating run: RunRecord) {
+        var overrides = run.overrides ?? SettingsOverride()
+        overrides.agent = run.agent
+        overrides.mode = run.mode
+        overrides.postMode = run.postMode
+        self.init(prKey: run.prKey, harnessID: run.harnessId, overrides: overrides)
+    }
+}
+
 /// An interactive session for the app to host in a terminal.
 public struct TerminalLaunch: Sendable, Identifiable {
     public var runID: String

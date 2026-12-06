@@ -60,6 +60,17 @@ extension AppModel {
         start(RunRequest(prKey: prKey, harnessID: harness, overrides: overrides))
     }
 
+    /// Reviews the same pull request again, with the settings that run had.
+    func reviewAgain(_ runID: String) {
+        Task {
+            guard let run = try? await services?.state.run(runID) else {
+                await fail("That run is no longer known.")
+                return
+            }
+            start(RunRequest(repeating: run))
+        }
+    }
+
     private func start(_ request: RunRequest) {
         guard let runs = services?.runs else { return }
         selectedPR = request.prKey
@@ -158,8 +169,11 @@ extension AppModel {
     /// Ends every session, for quitting. Returns once they have gone or the patience runs out.
     func endAllSessions() async {
         guard let runs = services?.runs else { return }
-        for session in activeSessions { await runs.cancel(runID: session.runID) }
-        for terminal in terminals.running { terminal.end(grace: .seconds(3)) }
+        let grace = Duration.seconds(3)
+        let headless = await runs.cancelAll(grace: grace)
+        let interactive = terminals.running.compactMap { $0.end(grace: grace) }
+        // The app mustn't go while anything an agent started might still be running.
+        for ending in headless + interactive { await ending.value }
         for _ in 0..<60 {
             if terminals.running.isEmpty, await runs.openSessions().isEmpty { return }
             try? await Task.sleep(for: .milliseconds(100))

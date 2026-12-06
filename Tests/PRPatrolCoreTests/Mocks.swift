@@ -8,8 +8,11 @@ actor MockGitHub: GitHubClient {
     var details: [Int: PullRequestDetail] = [:]
     var listError: GitHubError?
     var pendingReview: Int?
+    func checkContentsAccess(in repo: RepoRef) throws {}
     var reviewErrors: [GitHubError] = []
     var resolveError: GitHubError?
+    var losesNextAnswer = false
+    var reviewDelay: Duration?
 
     private(set) var reviews: [ReviewRequest] = []
     private(set) var replies: [(comment: Int, body: String)] = []
@@ -17,6 +20,8 @@ actor MockGitHub: GitHubClient {
     private(set) var detailRequests: [[Int]] = []
 
     func set(viewer: String) { self.viewer = viewer }
+    func loseNextAnswer() { losesNextAnswer = true }
+    func set(reviewDelay: Duration?) { self.reviewDelay = reviewDelay }
     func set(pullRequests: [PullRequestSummary]) { self.pullRequests = pullRequests }
     func set(detail: PullRequestDetail) { details[detail.number] = detail }
     func set(listError: GitHubError?) { self.listError = listError }
@@ -41,7 +46,8 @@ actor MockGitHub: GitHubClient {
     func pendingReviewID(on pr: PRRef, by login: String) -> Int? { pendingReview }
 
     // Posted reviews show up in later reads, as threads, the way GitHub's would.
-    func createReview(_ request: ReviewRequest, on pr: PRRef) throws -> CreatedReview {
+    func createReview(_ request: ReviewRequest, on pr: PRRef) async throws -> CreatedReview {
+        if let reviewDelay { try await Task.sleep(for: reviewDelay) }
         reviews.append(request)
         if !reviewErrors.isEmpty { throw reviewErrors.removeFirst() }
         let id = 1000 + reviews.count
@@ -53,6 +59,10 @@ actor MockGitHub: GitHubClient {
         }
         details[pr.number] = detail
         if request.event == nil { pendingReview = id }
+        if losesNextAnswer {
+            losesNextAnswer = false
+            throw GitHubError.invalidResponse("timed out")
+        }
         return CreatedReview(databaseId: id, url: "https://example.invalid/review/\(id)")
     }
 

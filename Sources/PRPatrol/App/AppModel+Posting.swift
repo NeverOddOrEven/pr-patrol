@@ -49,11 +49,23 @@ extension AppModel {
         let triage = posts[runID]?.triage ?? Triage()
         Task {
             do {
-                posts[runID, default: PostingState()].preview = try await posting.preview(runID: runID, triage: triage)
+                let preview = try await posting.preview(runID: runID, triage: triage)
+                var state = posts[runID, default: PostingState()]
+                state.triage = state.triage.current(for: preview.input.document)
+                state.preview = preview.triaged(state.triage)
+                posts[runID] = state
             } catch {
                 posts[runID, default: PostingState()].preview = nil
                 note("Couldn't prepare a preview: \(error.localizedDescription)", runID: runID)
             }
+        }
+    }
+
+    /// For a choice about a finding, which may have been rewritten since the preview was made.
+    func triage(_ runID: String, about shown: ReviewFinding, _ change: (inout Triage) -> Void) {
+        triage(runID) { $0.choose(about: shown, change) }
+        if findings[runID]?.document?.findings.contains(shown) == false {
+            note("That finding was rewritten in the meantime, so the choice wasn't applied to it.", runID: runID)
         }
     }
 

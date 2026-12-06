@@ -112,6 +112,9 @@ public actor StateStore {
             try db.alter(table: "prs") { $0.add(column: "closedAt", .datetime) }
             try db.execute(sql: "UPDATE prs SET closedAt = updatedAt WHERE state != 'open'")
         }
+        migrator.registerMigration("v3") { db in
+            try db.alter(table: "runs") { $0.add(column: "overrides", .text) }
+        }
         return migrator
     }
 
@@ -165,6 +168,12 @@ public actor StateStore {
         pr: PRRecord, threads: [TrackedThread], seen: Set<String>, events: [PatrolEvent], at date: Date
     ) throws {
         try database.write { db in
+            var pr = pr
+            // A run can finish while the poll is in flight, and these are its to write.
+            if let current = try PRRecord.fetchOne(db, key: pr.key) {
+                pr.lastReviewedSha = current.lastReviewedSha
+                pr.lastReviewedFingerprint = current.lastReviewedFingerprint
+            }
             try pr.save(db)
             for thread in threads {
                 var record = try ThreadRecord.fetchOne(db, key: thread.threadID)
