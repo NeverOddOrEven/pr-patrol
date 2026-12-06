@@ -4,6 +4,7 @@ import SwiftUI
 enum SidebarItem: Hashable {
     case needsAttention, myPRs, allEligible, sessions, history
     case repository(key: String, name: String)
+    case fromNotification(keys: [String])
 
     var title: String {
         switch self {
@@ -13,6 +14,7 @@ enum SidebarItem: Hashable {
         case .sessions: "Sessions"
         case .history: "History"
         case .repository(_, let name): name
+        case .fromNotification: "From Notification"
         }
     }
 
@@ -24,6 +26,7 @@ enum SidebarItem: Hashable {
         case .sessions: "terminal"
         case .history: "clock"
         case .repository: "folder"
+        case .fromNotification: "bell"
         }
     }
 
@@ -35,6 +38,7 @@ enum SidebarItem: Hashable {
         case .sessions: .sessions
         case .history: .history
         case .repository(let key, _): .repository(key: key)
+        case .fromNotification(let keys): .keys(Set(keys))
         }
     }
 }
@@ -82,6 +86,16 @@ struct MainView: View {
             Text("The head is now \(shortSHA(moved.current)). Posting anyway anchors the comments to the reviewed commit.")
         }
         .confirmationDialog(
+            "Close these findings without posting?",
+            isPresented: .init(get: { model.closingWithoutPosting != nil }, set: { if !$0 { model.closingWithoutPosting = nil } }),
+            presenting: model.closingWithoutPosting
+        ) { runID in
+            Button("Close Without Posting") { model.closeWithoutPosting(runID) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Nothing is sent to GitHub. The pull request counts as reviewed until it changes.")
+        }
+        .confirmationDialog(
             "End this session?",
             isPresented: .init(get: { model.endingSession != nil }, set: { if !$0 { model.endingSession = nil } }),
             presenting: model.endingSession
@@ -116,6 +130,12 @@ private struct Sidebar: View {
 
     var body: some View {
         List(selection: Binding(get: { model.sidebar }, set: { if let item = $0 { model.sidebar = item } })) {
+            if !model.notificationKeys.isEmpty {
+                Section {
+                    row(.fromNotification(keys: model.notificationKeys))
+                        .contextMenu { Button("Dismiss") { model.dismissNotificationList() } }
+                }
+            }
             Section {
                 row(.needsAttention)
                 row(.myPRs)

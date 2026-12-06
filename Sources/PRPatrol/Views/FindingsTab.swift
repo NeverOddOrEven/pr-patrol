@@ -101,6 +101,11 @@ struct FindingsTab: View {
                     .labelStyle(.iconOnly)
                 Button("Preview Payload") { model.posts[run.id]?.showingPayload = true }
                     .disabled(preview == nil)
+                if run.status == .findingsReady {
+                    Button("Nothing to Post") { model.closingWithoutPosting = run.id }
+                        .disabled(state?.isBusy == true)
+                        .help("Close these findings without sending anything. The pull request counts as reviewed.")
+                }
                 if let preview, run.postMode == .pending, preview.plan.review == nil, !preview.plan.replies.isEmpty {
                     Button("Send Replies…") { confirmingReplies = run.id }
                         .disabled(state?.isBusy == true)

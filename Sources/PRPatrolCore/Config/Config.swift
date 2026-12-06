@@ -115,11 +115,26 @@ public struct NotificationEvents: Codable, Equatable, Sendable {
     public var reviewFailed = true
     /// For interactive sessions, which are attended and so quiet by default.
     public var findingsReady = false
+    /// Absent means "follow `threadReply`", which is what governed these before they had keys.
+    public var reviewSubmitted: Bool?
+    public var newFeedback: Bool?
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case newPR, prUpdated, threadReply, threadResolved, mentioned, reviewFinished, reviewFailed, findingsReady
+        case reviewSubmitted, newFeedback
+    }
+
+    /// What the setting means now, for a control: changing it stores a value of its own.
+    public var notifiesOnReviewSubmitted: Bool {
+        get { reviewSubmitted ?? threadReply }
+        set { reviewSubmitted = newValue }
+    }
+
+    public var notifiesOnNewFeedback: Bool {
+        get { newFeedback ?? threadReply }
+        set { newFeedback = newValue }
     }
 
     public init(from decoder: any Decoder) throws {
@@ -132,6 +147,8 @@ public struct NotificationEvents: Codable, Equatable, Sendable {
         try values.read(.reviewFinished, into: &reviewFinished)
         try values.read(.reviewFailed, into: &reviewFailed)
         try values.read(.findingsReady, into: &findingsReady)
+        try values.read(.reviewSubmitted, into: &reviewSubmitted)
+        try values.read(.newFeedback, into: &newFeedback)
     }
 }
 

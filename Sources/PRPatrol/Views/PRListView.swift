@@ -126,7 +126,7 @@ struct ChipView: View {
         case .eligible, .updatedSinceReview: .blue
         case .sessionOpen, .reviewing: .purple
         case .findingsReady: .orange
-        case .reviewed, .merged: .green
+        case .reviewed, .reviewedWithoutFindings, .merged: .green
         case .failed: .red
         case .closed, .notEligible: .gray
         }

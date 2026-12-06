@@ -129,6 +129,16 @@ public enum RunStatus: String, Codable, Sendable {
     public var isActive: Bool { self == .preparing || self == .queued || self == .running }
 }
 
+/// How a run's findings were dealt with, other than by being posted by someone's own hand elsewhere.
+public enum RunClosure: String, Codable, Sendable {
+    /// The findings went to GitHub, or a pending review holds them.
+    case posted
+    /// Someone looked at the findings and chose to send none.
+    case nothingToPost
+    /// The run ended with a valid findings file that had no findings and no resolutions.
+    case noFindings
+}
+
 public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord, Identifiable {
     public static let databaseTableName = "runs"
     public var id: String
@@ -155,6 +165,11 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     /// nothing new comes of that session. Kept afterwards as the sign that someone was present
     /// for what the run wrote last.
     public var beforeResume: Standing?
+    /// The change fingerprint of the head this run reviewed, kept so that marking the PR reviewed
+    /// later (when posting) records what the run saw and not what the PR has become.
+    public var fingerprint: String?
+    /// Set once the run's findings are dealt with; until then they are waiting.
+    public var closedAs: RunClosure?
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus

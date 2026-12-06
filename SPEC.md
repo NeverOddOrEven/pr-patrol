@@ -93,6 +93,8 @@ notifications:
     mentioned: true
     reviewFinished: true
     reviewFailed: true
+    reviewSubmitted: true             # my PRs; follows threadReply when absent
+    newFeedback: true                 # my PRs; follows threadReply when absent
     findingsReady: false              # interactive sessions, §10
 
 github:
@@ -192,6 +194,7 @@ Events, computed by diffing each poll against `state.sqlite`:
   - If the fingerprint is unchanged (a clean rebase), silently record the new SHA. No event.
   - If it changed (new commits, conflict resolutions that changed code, retargeted base), raise `updated`.
   - Not on my own PRs, where pushes are taken to be mine (so a teammate's push to my branch goes unannounced).
+  - **Reviewed** means the findings were posted (or held in a pending review), the run was closed with "Nothing to Post", or the run ended with no findings and nothing to resolve. Findings that are waiting don't count: the PR stays "Findings ready" whatever a later run did.
 - `threadReply`: a new comment from someone other than me in a **tracked thread**.
 - `threadResolved` / `threadUnresolved`: `isResolved` flipped on a tracked thread, by someone other than me.
 - `mentioned`: someone else @-mentions my login in any review thread or PR conversation comment on an eligible PR. That thread becomes tracked.
@@ -424,7 +427,7 @@ When `resolutions` marks a PR Patrol thread `fixed` and `resolveFixed` is on:
 ## 10. Notifications
 
 - Dock: `NSApp.dockTile.badgeLabel` = unseen PR count (empty at 0). Optional `NSApp.requestUserAttention(.informationalRequest)` when `dockBounce` is on.
-- System pop-ups are off by default. Request UNUserNotificationCenter authorization only when the user turns them on. Per-event toggles. Coalesce to at most one notification per repo per poll. Click → opens that PR in the app. Actions: "Review with default harness", "Open on GitHub".
+- System pop-ups are off by default. Request UNUserNotificationCenter authorization only when the user turns them on. Per-event toggles. Coalesce to at most one notification per repo per poll; the first poll after an unlock or wake sends one digest instead. Click → opens that PR in the app, or, for several, lists them without marking any seen. My PRs' reviews and feedback have their own toggles. Actions: "Review with default harness", "Open on GitHub".
 - In interactive mode, "findings ready" shows as a Dock badge/bounce on the session tab, not a pop-up, unless enabled.
 - Optional `MenuBarExtra` with the unseen count and a quick PR list (off by default).
 
@@ -432,12 +435,12 @@ When `resolutions` marks a PR Patrol thread `fixed` and `resolveFixed` is on:
 
 Main window (`NavigationSplitView`):
 - Sidebar: Needs Attention (unseen), **My PRs**, All Eligible, one entry per repo (grouped by host), Sessions (running/interactive), History.
-- PR list rows: `repo#num`, title, author, age, labels, status chip (Eligible · Session open · Reviewing [elapsed] · Findings ready · Reviewed @sha · Updated since review · Failed), thread activity (new replies, mentions, resolved m/k), unseen dot.
+- PR list rows: `repo#num`, title, author, age, labels, status chip (Eligible · Session open · Reviewing [elapsed] · Findings ready · Reviewed @sha (or "no findings") · Updated since review · Failed), thread activity (new replies, mentions, resolved m/k), unseen dot.
 - Detail pane, with tabs **Overview · Terminal · Findings · Threads · Runs**:
   - Overview: PR header, Open on GitHub, "Review" split button (click = default harness/agent/mode; menu lists harnesses; ⌥-click opens Run Options). On my PRs, also a review-status summary (approvals, changes requested, open threads).
   - Run Options sheet: harness, agent, mode, orchestrator model/effort/context, postMode — prefilled from resolved defaults, each showing its source.
   - Terminal: the live session for this PR (or "Continue in Terminal" for a finished headless run).
-  - Findings: grouped by file, severity filter, anchor-correction notes, posted/overflow/skipped status, resolutions list, triage checkboxes and edit in triage mode, Preview and Post.
+  - Findings: grouped by file, severity filter, anchor-correction notes, posted/overflow/skipped status, resolutions list, triage checkboxes and edit in triage mode, Preview and Post, and "Nothing to Post" to close findings without sending them.
   - Threads: all tracked threads with origin (PR Patrol / mine / mention), state, latest reply, links.
   - Runs: history with agent, model requested vs. reported, harness, duration, outcome.
 - Keyboard: ⌘R refresh · ⌘↩ review selected with defaults · ⌘⇧↩ review with options · J/K move selection · ⌘T jump to terminal · ⌘⇧P post findings · ⌘. end session/cancel run.

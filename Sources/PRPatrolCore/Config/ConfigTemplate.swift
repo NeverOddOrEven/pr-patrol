@@ -22,6 +22,8 @@ enum ConfigTemplate {
         mentioned: true
         reviewFinished: true
         reviewFailed: true
+        # reviewSubmitted: true           # my PRs; follows threadReply when not set
+        # newFeedback: true               # my PRs; follows threadReply when not set
         findingsReady: false              # interactive sessions
 
     github:

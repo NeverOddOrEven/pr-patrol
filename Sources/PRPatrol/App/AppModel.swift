@@ -11,6 +11,10 @@ final class AppModel {
     let library: HarnessLibrary
     var sidebar: SidebarItem = .needsAttention
     var selectedPR: String?
+    /// The PRs a clicked notification was about, listed in the sidebar until dismissed.
+    var notificationKeys: [String] = []
+    /// When polling last resumed after the screen unlocked or the Mac woke.
+    @ObservationIgnored private var resumedAt: Date?
     var detailTab: DetailTab = .overview
     /// A failed startup or user action, shown until dismissed.
     var failure: String?
@@ -29,6 +33,8 @@ final class AppModel {
     @ObservationIgnored var showMainWindow: (() -> Void)?
     var posts: [String: PostingState] = [:]
     var movedHead: MovedHead?
+    /// The run whose findings someone asked to close without posting, until they confirm.
+    var closingWithoutPosting: String?
     /// The run whose findings were asked for; otherwise the newest with any.
     var shownRun: String?
     /// Sessions on a closed or merged PR that someone has answered for, by run.
@@ -164,6 +170,7 @@ final class AppModel {
         subscriptions.append(Task { [weak self] in
             for await status in statuses {
                 guard let self else { return }
+                if !pollStatus.inhibitors.isEmpty, status.inhibitors.isEmpty { resumedAt = Date() }
                 if status.inhibitors != pollStatus.inhibitors {
                     let reasons = status.inhibitors.map(\.rawValue).sorted().joined(separator: ", ")
                     await logger.log(.info, reasons.isEmpty ? "Polling resumed." : "Polling paused: \(reasons).")
@@ -255,7 +262,10 @@ final class AppModel {
         if !news.isEmpty, config.notifications.dockBounce {
             NSApp.requestUserAttention(.informationalRequest)
         }
-        notifier.post(NotificationPlanner.plan(results, config: config.notifications))
+        // The poll that catches up after an unlock or wake gets one notification, not one per repository.
+        let catchingUp = resumedAt.map { Date().timeIntervalSince($0) < 300 } ?? false
+        resumedAt = nil
+        notifier.post(NotificationPlanner.plan(results, config: config.notifications, digest: catchingUp))
     }
 
     func reload() async {

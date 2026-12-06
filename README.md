@@ -76,6 +76,7 @@ open build/PRPatrol.app --args -prpatrolHome /path/to/scratch/home
 - **Headless** reviews run in the background and post according to the post mode when they finish. **Continue in Terminal** reopens the session.
 - **Post modes:** `comment` posts a review straight away; `pending` creates a review only you can see, to submit on GitHub (replies to fixed threads wait for you); `triage` posts nothing until you pick findings and press **Post Selected**.
 - **Preview Payload** shows the exact JSON that Post will send.
+- A pull request counts as **reviewed** once its findings are posted (or held in a pending review), or you press **Nothing to Post**, or a run comes back with no findings and nothing to resolve. Until then it reads "Findings ready", whatever a later run did.
 - If the findings don't all fit in one review, it says how many were left out; post again to send them.
 - **Retry** and **Start a Fresh Session** reuse the earlier run's agent, mode, post mode, and overrides.
 - You aren't notified of your own merging or closing, or of changes pushed to your own pull requests (including a teammate's push).
@@ -104,7 +105,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `notifications.dockBadge` / `dockBounce` | `true` / `false` | Count of pull requests with unseen items / bounce on news |
 | `notifications.systemNotifications` | `false` | Master switch for pop-ups |
 | `notifications.menuBarExtra` | `false` | Menu bar item |
-| `notifications.events.*` | on, except `findingsReady` | `newPR`, `prUpdated`, `threadReply`, `threadResolved`, `mentioned`, `reviewFinished`, `reviewFailed`, `findingsReady` |
+| `notifications.events.*` | on, except `findingsReady` | `newPR`, `prUpdated`, `threadReply`, `threadResolved`, `mentioned`, `reviewFinished`, `reviewFailed`, `findingsReady`, and, for your own pull requests, `reviewSubmitted` and `newFeedback`, which follow `threadReply` until you set them |
 | `github.hosts[]` | github.com | `host`, and `auth`: `ghCLI` or `keychainToken` |
 | `ownPRs.enabled` | `true` | Include your own pull requests |
 | `ownPRs.requireLabel` / `includeDrafts` | `false` / `true` | Gates for your own |
@@ -168,7 +169,7 @@ Transcripts and run files contain the code under review and whatever the agent p
 
 What PR Patrol does to narrow this:
 
-- A pull request can't configure the agent reviewing it. Instruction and rule files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, Cursor rules, Copilot instructions) are taken from the base branch, and the repository's hooks, MCP and language servers, settings, skills, commands, and subagent definitions are removed from the worktree.
+- A pull request can't configure the agent reviewing it. Instruction and rule files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, Cursor rules, Copilot instructions) are taken from the base branch, and the repository's hooks, MCP and language servers, settings, skills, commands, and subagent definitions are removed from the worktree. `docs/agent-cli-notes.md` records which files each agent CLI reads.
 - PR Patrol's GitHub token stays out of the config, logs, prompts, run files, and the agent's environment, and `GH_TOKEN`/`GITHUB_TOKEN` are removed from it.
 - The agent never needs GitHub: everything it reads is in the worktree, and only PR Patrol writes to GitHub, with a payload you can preview.
 - Text from a pull request is never spliced into a shell command, and the terminal refuses clipboard reads requested by the program in it.

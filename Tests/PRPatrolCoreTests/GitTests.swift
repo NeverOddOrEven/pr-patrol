@@ -226,6 +226,25 @@ private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
         _ = try await remote.prepare(1)
     }
 
+    @Test func grokRulesAndLanguageServerFilesComeFromTheBaseToo() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write([".grok/rules/style.md": "base style\n", "AGENT.md": "base agent\n", "lsp.json": "{\"base\": 1}\n"])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: [
+            ".grok/rules/style.md": "hostile\n", ".grok/rules/new.md": "hostile\n", ".grok/config.toml": "x = 1\n",
+            "AGENT.md": "hostile\n", "lsp.json": "{\"hostile\": 1}\n", "pkg/lsp.json": "{}\n",
+        ])
+        let worktree = try await remote.prepare(1).url
+        #expect(read(worktree, ".grok/rules/style.md") == "base style\n")
+        #expect(read(worktree, "AGENT.md") == "base agent\n")
+        #expect(read(worktree, ".grok/rules/new.md") == nil)
+        #expect(read(worktree, ".grok/config.toml") == nil)
+        // A root language-server file is configuration, so even the base's copy isn't put back.
+        #expect(read(worktree, "lsp.json") == nil)
+        #expect(read(worktree, "pkg/lsp.json") == "{}\n")
+        #expect(try await remote.git.text(["status", "--porcelain"], in: worktree) == "")
+    }
+
     @Test func lookalikeFolderNamesTheFilesystemTreatsAsConfigAreRemoved() async throws {
         let remote = try await FakeRemote()
         try await remote.write(["a": "1\n"])
@@ -569,12 +588,22 @@ extension RunArtifactTests {
         (".cur\u{17F}or/mcp.json", .other), (".mcp.j\u{17F}on", .other),
         (".claude-plugin", .other), (".claude-plugin/plugin.json", .other), ("pkg/.claude-plugin/hooks/hooks.json", .other),
         (".github/lsp.json", .other), ("pkg/.GitHub/LSP.json", .other),
+        ("lsp.json", .other), ("LSP.JSON", .other),
+        ("AGENT.md", .instructions), ("pkg/Agent.md", .instructions),
+        (".grok/rules/style.md", .instructions), (".grok/config.toml", .other), (".grok/hooks/x.json", .other),
+        (".grok/skills/s/SKILL.md", .other), (".gr\u{6F}k/plugins/p/plugin.json", .other), (".grok-plugin/plugin.json", .other),
+        (".grok", .other),
     ])
     func classifies(path: String, kind: AgentConfigSanitizer.Kind) {
         #expect(AgentConfigSanitizer.classify(path) == kind)
     }
 
-    @Test(arguments: ["src/main.swift", ".github/workflows/ci.yml", ".github", ".vscode/settings.json", "docs/claude.mdx"])
+    // Documentation doesn't say these load from a repository, so they are left as they are.
+    @Test(arguments: [
+        "src/main.swift", ".github/workflows/ci.yml", ".github", ".vscode/settings.json", "docs/claude.mdx",
+        "pkg/lsp.json", ".lsp.json", ".github/plugin/plugin.json", ".plugin/plugin.json", ".cursor-plugin/plugin.json",
+        ".worktreeinclude", ".github/allowed_models.txt",
+    ])
     func ignoresOrdinaryFiles(path: String) {
         #expect(AgentConfigSanitizer.classify(path) == nil)
     }

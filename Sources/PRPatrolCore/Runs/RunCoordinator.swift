@@ -296,6 +296,7 @@ public actor RunCoordinator {
         try checkNotCancelled(pr.key)
         sessions[pr.key]?.worktree = prepared.url
         sessions[pr.key]?.fingerprint = fingerprint
+        if let fingerprint { _ = try? await state.modifyRun(runID) { $0.fingerprint = fingerprint } }
         sessions[pr.key]?.redactor = redactor
         sessions[pr.key]?.started = true
         await watch(prKey: pr.key, runID: runID, worktree: prepared.url)
@@ -399,21 +400,22 @@ public actor RunCoordinator {
         guard session.mode == .interactive else { return }
         await save(prKey: prKey)
         if snapshot.document != nil {
-            _ = try? await state.modifyRun(runID) { $0.status = .findingsReady }
-            await markReviewed(prKey: prKey, runID: runID, event: PatrolEvent(.findingsReady, summary: "Findings are ready"))
+            // New findings are waiting again, including after an earlier set was posted or closed.
+            _ = try? await state.modifyRun(runID) {
+                $0.status = .findingsReady
+                $0.closedAs = nil
+            }
+            await announce(prKey: prKey, event: PatrolEvent(.findingsReady, summary: "Findings are ready"))
         }
         emit(.findings(snapshot))
         emit(.changed)
         if snapshot.document != nil { await findingsHandler?(snapshot) }
     }
 
-    private func markReviewed(prKey: String, runID: String, event: PatrolEvent) async {
-        let fingerprint = sessions[prKey]?.fingerprint
-        guard let run = try? await state.run(runID) else { return }
-        _ = try? await state.modifyPR(prKey, adding: [event], at: dependencies.now()) {
-            $0.lastReviewedSha = run.headSha
-            $0.lastReviewedFingerprint = fingerprint
-        }
+    /// Tells the PR's activity that something happened. A PR counts as reviewed only once its findings
+    /// are posted or closed (`StateStore.markReviewed`), not when they appear.
+    private func announce(prKey: String, event: PatrolEvent) async {
+        try? await state.add([event], prKey: prKey, at: dependencies.now())
         emit(.event(prKey: prKey, event))
     }
 
@@ -588,9 +590,16 @@ public actor RunCoordinator {
         await save(prKey: prKey)
         let pr = try? await state.pr(prKey)
         let endedAt = dependencies.now()
+        let document = sessions[prKey]?.findings?.document
+        // A run that came back with nothing to say has nothing waiting for anyone.
+        let nothingToSay = status == .findingsReady && document?.findings.isEmpty == true && document?.resolutions.isEmpty == true
         let updated = try? await state.modifyRun(session.runID) { run in
-            // Posted since the latest findings arrived, which any ending but a failure leaves true.
-            run.status = run.status == .posted && status != .failed ? .posted : status
+            if run.closedAs != nil {
+                // Dealt with while the session was still open; the session ending doesn't reopen it.
+            } else {
+                // Posted since the latest findings arrived, which any ending but a failure leaves true.
+                run.status = run.status == .posted && status != .failed ? .posted : status
+            }
             run.error = error
             run.endedAt = endedAt
             run.sessionId = sessionID ?? run.sessionId
@@ -608,9 +617,12 @@ public actor RunCoordinator {
                 }
             }
         }
+        if nothingToSay, updated?.closedAs == nil {
+            _ = try? await state.markReviewed(runID: session.runID, closedAs: .noFindings, status: .finished)
+        }
         if session.mode == .headless {
             if status == .findingsReady {
-                await markReviewed(prKey: prKey, runID: session.runID, event: PatrolEvent(.reviewFinished, summary: "The review finished"))
+                await announce(prKey: prKey, event: PatrolEvent(.reviewFinished, summary: nothingToSay ? "The review finished with no findings" : "The review finished"))
             } else if status == .failed {
                 let event = PatrolEvent(.reviewFailed, summary: "The review failed")
                 try? await state.add([event], prKey: prKey, at: dependencies.now())
@@ -627,7 +639,7 @@ public actor RunCoordinator {
             emit(.findings(findings))
         }
         emit(.changed)
-        if session.mode == .headless, status == .findingsReady, let findings {
+        if session.mode == .headless, status == .findingsReady, !nothingToSay, let findings {
             await findingsHandler?(findings)
         }
     }

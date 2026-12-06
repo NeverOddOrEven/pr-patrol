@@ -7,8 +7,34 @@ public struct PROverview: Equatable, Sendable, Identifiable {
     public var unseen: [EventRecord]
     public var latestRun: RunRecord?
     public var trackedThreads: [ThreadRecord]
+    /// The newest run whose findings haven't been posted or closed, if nothing later has been.
+    /// A later failed or cancelled run doesn't hide it.
+    public var pendingRun: RunRecord?
+    /// How the newest run that was dealt with ended.
+    public var latestClosure: RunClosure?
 
     public var id: String { pr.key }
+
+    public init(
+        pr: PRRecord, unseen: [EventRecord], latestRun: RunRecord?, trackedThreads: [ThreadRecord],
+        pendingRun: RunRecord? = nil, latestClosure: RunClosure? = nil
+    ) {
+        self.pr = pr
+        self.unseen = unseen
+        self.latestRun = latestRun
+        self.trackedThreads = trackedThreads
+        self.pendingRun = pendingRun
+        self.latestClosure = latestClosure
+    }
+
+    /// Works out what is waiting and what was last dealt with from a PR's runs, oldest first.
+    public static func standing(of runs: [RunRecord]) -> (pending: RunRecord?, closure: RunClosure?) {
+        for run in runs.reversed() {
+            if run.status == .findingsReady { return (run, nil) }
+            if let closure = run.closedAs ?? (run.status == .posted ? .posted : nil) { return (nil, closure) }
+        }
+        return (nil, nil)
+    }
 }
 
 /// Everything PR Patrol remembers between launches (SPEC §12).
@@ -117,6 +143,12 @@ public actor StateStore {
         }
         migrator.registerMigration("v4") { db in
             try db.alter(table: "runs") { $0.add(column: "beforeResume", .text) }
+        }
+        migrator.registerMigration("v5") { db in
+            try db.alter(table: "runs") {
+                $0.add(column: "fingerprint", .text)
+                $0.add(column: "closedAs", .text)
+            }
         }
         return migrator
     }
@@ -238,7 +270,11 @@ public actor StateStore {
             let runs = Dictionary(grouping: try RunRecord.order(Column("startedAt")).fetchAll(db), by: \.prKey)
             let threads = Dictionary(grouping: try ThreadRecord.fetchAll(db), by: \.prKey)
             return try PRRecord.order(Column("updatedAt").desc).fetchAll(db).map {
-                PROverview(pr: $0, unseen: unseen[$0.key] ?? [], latestRun: runs[$0.key]?.last, trackedThreads: threads[$0.key] ?? [])
+                let standing = PROverview.standing(of: runs[$0.key] ?? [])
+                return PROverview(
+                    pr: $0, unseen: unseen[$0.key] ?? [], latestRun: runs[$0.key]?.last, trackedThreads: threads[$0.key] ?? [],
+                    pendingRun: standing.pending, latestClosure: standing.closure
+                )
             }
         }
     }
@@ -267,6 +303,29 @@ public actor StateStore {
             change(&record)
             try record.update(db)
             return record
+        }
+    }
+
+    /// Records that a run's findings were dealt with, and that the PR was reviewed as the run saw it.
+    /// An older run closed after a newer one was does not move the PR's reviewed state back.
+    /// - Parameter status: What the run's status becomes, if it changes.
+    @discardableResult
+    public func markReviewed(runID: String, closedAs closure: RunClosure, status: RunStatus? = nil) throws -> RunRecord? {
+        try database.write { db in
+            guard var run = try RunRecord.fetchOne(db, key: runID) else { return nil }
+            run.closedAs = closure
+            if let status { run.status = status }
+            try run.update(db)
+            let newer = try RunRecord
+                .filter(Column("prKey") == run.prKey && Column("startedAt") > run.startedAt
+                    && (Column("closedAs") != nil || Column("status") == RunStatus.posted.rawValue))
+                .fetchCount(db)
+            if newer == 0, var pr = try PRRecord.fetchOne(db, key: run.prKey) {
+                pr.lastReviewedSha = run.headSha
+                pr.lastReviewedFingerprint = run.fingerprint
+                try pr.update(db)
+            }
+            return run
         }
     }
 

@@ -47,6 +47,9 @@ struct FindingsBanner: View {
                 if let note = state?.note { Text(note).font(.callout).textSelection(.enabled) }
             } actions: {
                 Button("Preview") { model.showFindings(snapshot.runID, preview: true) }
+                Button("Nothing to Post") { model.closingWithoutPosting = snapshot.runID }
+                    .disabled(state?.isBusy == true)
+                    .help("Close these findings without sending anything. The pull request counts as reviewed.")
                 Button("Post") { model.post(snapshot.runID) }
                     .disabled(!canPost(state))
             }

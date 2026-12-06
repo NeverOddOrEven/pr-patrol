@@ -3,6 +3,8 @@ import Foundation
 public enum PRFilter: Hashable, Sendable {
     case needsAttention, myPRs, allEligible, sessions, history
     case repository(key: String)
+    /// A set of PRs picked out by a notification.
+    case keys(Set<String>)
 
     public func includes(_ overview: PROverview, hasSession: Bool) -> Bool {
         let pr = overview.pr
@@ -13,6 +15,7 @@ public enum PRFilter: Hashable, Sendable {
         case .sessions: return hasSession
         case .history: return pr.state != .open || overview.latestRun != nil
         case .repository(let key): return pr.repoKey == key && pr.state == .open && pr.eligible
+        case .keys(let keys): return keys.contains(pr.key) && pr.state == .open
         }
     }
 }
@@ -23,6 +26,8 @@ public enum PRChip: Equatable, Sendable {
     case reviewing(since: Date)
     case findingsReady
     case reviewed(sha: String)
+    /// Reviewed, with a run that came back with nothing to say.
+    case reviewedWithoutFindings(sha: String)
     case updatedSinceReview
     case failed
     case closed, merged
@@ -33,14 +38,17 @@ public enum PRChip: Equatable, Sendable {
         if pr.state == .closed { return .closed }
         let run = overview.latestRun
         if let run, run.status.isActive, run.mode == .headless, !run.isResumed { return .reviewing(since: run.startedAt) }
-        if run?.status == .findingsReady { return .findingsReady }
+        // Findings stay waiting until they are posted or closed, whatever a later run did.
+        if overview.pendingRun != nil { return .findingsReady }
         if sessionOpen { return .sessionOpen }
         if run?.status == .failed { return .failed }
         if let reviewed = pr.lastReviewedSha {
+            let short = shortSHA(reviewed)
+            let done: PRChip = overview.latestClosure == .noFindings ? .reviewedWithoutFindings(sha: short) : .reviewed(sha: short)
             if let last = pr.lastReviewedFingerprint, let current = pr.diffFingerprint {
-                return last == current ? .reviewed(sha: shortSHA(reviewed)) : .updatedSinceReview
+                return last == current ? done : .updatedSinceReview
             }
-            return reviewed == pr.headSha ? .reviewed(sha: shortSHA(reviewed)) : .updatedSinceReview
+            return reviewed == pr.headSha ? done : .updatedSinceReview
         }
         return pr.eligible ? .eligible : .notEligible(pr.exclusion ?? "not eligible")
     }
@@ -53,6 +61,7 @@ public enum PRChip: Equatable, Sendable {
         case .reviewing: "Reviewing"
         case .findingsReady: "Findings ready"
         case .reviewed(let sha): "Reviewed @\(sha)"
+        case .reviewedWithoutFindings(let sha): "Reviewed @\(sha), no findings"
         case .updatedSinceReview: "Updated since review"
         case .failed: "Failed"
         case .closed: "Closed"

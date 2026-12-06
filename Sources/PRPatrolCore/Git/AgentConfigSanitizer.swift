@@ -22,7 +22,10 @@ public enum AgentConfigSanitizer {
                 return .other
             case ".cursor":
                 return rest.first == "rules" && rest.count > 1 ? .instructions : .other
-            case ".copilot", ".agents", ".codex", ".claude-plugin":
+            case ".grok":
+                // Grok Build, which the Cursor CLI has become, reads rules from here and config of every other kind.
+                return rest.first == "rules" && rest.count > 1 ? .instructions : .other
+            case ".copilot", ".agents", ".codex", ".claude-plugin", ".grok-plugin":
                 return .other
             case ".github":
                 if rest == ["copilot-instructions.md"] || (rest.first == "instructions" && rest.count > 1) {
@@ -40,8 +43,11 @@ public enum AgentConfigSanitizer {
                 break
             }
         }
+        // GitHub's own blog says Copilot reads a language-server file from the repository root as well as
+        // from `.github/`. Elsewhere in the tree such a file is ordinary content.
+        if parts == ["lsp.json"] { return .other }
         switch parts.last {
-        case "claude.md", "agents.md", "gemini.md", ".cursorrules": return .instructions
+        case "claude.md", "agents.md", "agent.md", "gemini.md", ".cursorrules": return .instructions
         case "claude.local.md", ".mcp.json": return .other
         default: return nil
         }

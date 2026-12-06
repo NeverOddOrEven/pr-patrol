@@ -76,6 +76,8 @@ private struct NotificationSettings: View {
             Toggle("New pull request", isOn: model.binding(\.notifications.events.newPR))
             Toggle("Pull request updated", isOn: model.binding(\.notifications.events.prUpdated))
             Toggle("Thread reply", isOn: model.binding(\.notifications.events.threadReply))
+            Toggle("Review submitted on my pull request", isOn: model.binding(\.notifications.events.notifiesOnReviewSubmitted))
+            Toggle("New feedback on my pull request", isOn: model.binding(\.notifications.events.notifiesOnNewFeedback))
             Toggle("Thread resolved", isOn: model.binding(\.notifications.events.threadResolved))
             Toggle("Mentioned", isOn: model.binding(\.notifications.events.mentioned))
             Toggle("Review finished", isOn: model.binding(\.notifications.events.reviewFinished))

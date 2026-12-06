@@ -3,10 +3,38 @@ import Foundation
 public struct NotificationPlan: Equatable, Sendable {
     public var title: String
     public var body: String
-    /// Where a click goes.
+    /// Where a click goes when the notification is about one PR.
     public var prKey: String
+    /// Every PR the notification covers, so a click can show all of them.
+    public var prKeys: [String]
     /// Whether "Review with default harness" makes sense: it is about one open PR.
     public var offersReview: Bool
+
+    public init(title: String, body: String, prKey: String, prKeys: [String]? = nil, offersReview: Bool) {
+        self.title = title
+        self.body = body
+        self.prKey = prKey
+        self.prKeys = prKeys ?? [prKey]
+        self.offersReview = offersReview
+    }
+}
+
+/// Where a notification click lands.
+public enum NotificationLanding: Equatable, Sendable {
+    case pr(String)
+    /// Several PRs, listed together. Nothing in the list is marked seen until it is selected.
+    case list([String])
+
+    /// The PRs a click can still show. Closed or vanished ones are left out.
+    public static func resolve(_ keys: [String], in overviews: [PROverview]) -> NotificationLanding? {
+        let open = Set(overviews.filter { $0.pr.state == .open }.map(\.id))
+        let live = keys.filter { open.contains($0) }
+        switch live.count {
+        case 0: return nil
+        case 1: return .pr(live[0])
+        default: return .list(live)
+        }
+    }
 }
 
 /// Turns events into pop-ups (SPEC §10): off unless asked for, and at most one per repository per poll.
@@ -15,7 +43,9 @@ public enum NotificationPlanner {
         switch type {
         case .newEligible: events.newPR
         case .updated: events.prUpdated
-        case .threadReply, .newFeedback, .reviewSubmitted: events.threadReply
+        case .threadReply: events.threadReply
+        case .newFeedback: events.notifiesOnNewFeedback
+        case .reviewSubmitted: events.notifiesOnReviewSubmitted
         case .threadResolved, .threadUnresolved: events.threadResolved
         case .mentioned: events.mentioned
         case .findingsReady: events.findingsReady
@@ -49,20 +79,35 @@ public enum NotificationPlanner {
         return byRepo.keys.sorted().compactMap { key -> NotificationPlan? in
             guard let group = byRepo[key], let first = group.first else { return nil }
             let numbers = Set(group.map(\.pr.number)).sorted()
+            let keys = numbers.compactMap { number in group.first { $0.pr.number == number }?.pr.key }
             let single = numbers.count == 1
             let body = group.count == 1
                 ? "\(headline(first.event))\n\(first.title)"
                 : "\(group.count) updates on \(numbers.map { "#\($0)" }.joined(separator: ", "))"
                     + (single ? "\n\(first.title)" : "")
             return NotificationPlan(
-                title: single ? first.pr.label : first.pr.repo.fullName, body: body, prKey: first.pr.key,
-                offersReview: single
+                title: single ? first.pr.label : first.pr.repo.fullName, body: body, prKey: keys.first ?? first.pr.key,
+                prKeys: keys, offersReview: single
             )
         }
     }
 
+    /// One notification for several repositories' worth, for when the Mac wakes to a lot at once.
+    public static func digest(_ plans: [NotificationPlan]) -> NotificationPlan? {
+        guard plans.count > 1 else { return plans.first }
+        var keys: [String] = []
+        for key in plans.flatMap(\.prKeys) where !keys.contains(key) { keys.append(key) }
+        return NotificationPlan(
+            title: "PR Patrol",
+            body: "News on \(keys.count) pull requests in \(plans.count) repositories",
+            prKey: keys[0], prKeys: keys, offersReview: false
+        )
+    }
+
     /// A repository's first sync shows what is there without interrupting.
-    public static func plan(_ polls: [RepoPollResult], config: NotificationConfig) -> [NotificationPlan] {
-        plan(polls.filter { !$0.isFirstSync }.flatMap(\.events), config: config)
+    /// - Parameter digest: Whether this poll follows an unlock or wake, where one notification beats one per repository.
+    public static func plan(_ polls: [RepoPollResult], config: NotificationConfig, digest: Bool = false) -> [NotificationPlan] {
+        let plans = plan(polls.filter { !$0.isFirstSync }.flatMap(\.events), config: config)
+        return digest ? Self.digest(plans).map { [$0] } ?? [] : plans
     }
 }

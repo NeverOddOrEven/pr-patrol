@@ -459,6 +459,37 @@ private func input(
         #expect(posted.map(\.reviewID) == [result.reviewID])
     }
 
+    @Test func postingMarksThePRReviewedAsTheRunSawIt() async throws {
+        let world = try await World()
+        let snapshot = try await world.review(.triage)
+        let run = try #require(try await world.run.state.run(snapshot.runID))
+        #expect(try await world.run.state.pr(world.run.key())?.lastReviewedSha == nil)
+        // The head moves before anything is posted; what was reviewed is still the run's head.
+        try await world.push("changed 1\nand more\n")
+        _ = try await world.posting.post(runID: snapshot.runID, options: PostingOptions(allowMovedHead: true))
+        let pr = try #require(try await world.run.state.pr(world.run.key()))
+        #expect(pr.lastReviewedSha == run.headSha)
+        #expect(pr.headSha != run.headSha)
+        #expect(pr.lastReviewedFingerprint == run.fingerprint)
+        #expect(try await world.run.state.run(snapshot.runID)?.closedAs == .posted)
+        let overview = try #require(try await world.run.state.overviews().first)
+        #expect(overview.pendingRun == nil)
+    }
+
+    @Test func closingWithNothingToPostCountsAsReviewedAndSendsNothing() async throws {
+        let world = try await World()
+        let snapshot = try await world.review(.triage)
+        try await world.posting.closeWithoutPosting(runID: snapshot.runID)
+        let run = try #require(try await world.run.state.run(snapshot.runID))
+        #expect(run.status == .finished)
+        #expect(run.closedAs == .nothingToPost)
+        #expect(try await world.run.state.pr(world.run.key())?.lastReviewedSha == run.headSha)
+        #expect(await world.run.github.reviews.isEmpty)
+        #expect(try await world.run.state.overviews().first?.pendingRun == nil)
+        // It was dealt with once; a second close, or a close of a run with nothing waiting, is refused.
+        await #expect(throws: PostingError.self) { try await world.posting.closeWithoutPosting(runID: snapshot.runID) }
+    }
+
     @Test func aReReviewSkipsTheDuplicateAndResolvesTheFixedThread() async throws {
         let world = try await World()
         _ = await world.posting.automatic(try await world.review())

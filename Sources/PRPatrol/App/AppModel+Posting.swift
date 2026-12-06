@@ -119,6 +119,21 @@ extension AppModel {
         }
     }
 
+    /// Closes a run whose findings aren't to be posted. Nothing is sent, and the PR counts as reviewed.
+    func closeWithoutPosting(_ runID: String) {
+        guard let posting = services?.posting, posts[runID]?.isBusy != true else { return }
+        Task {
+            do {
+                try await posting.closeWithoutPosting(runID: runID)
+                note("Closed without posting. The pull request counts as reviewed.", runID: runID)
+                runsRevision += 1
+                await reload()
+            } catch {
+                note(error.localizedDescription, runID: runID)
+            }
+        }
+    }
+
     func findingRecords(runID: String) async -> [FindingRecord] {
         (try? await services?.state.findings(runID: runID)) ?? []
     }

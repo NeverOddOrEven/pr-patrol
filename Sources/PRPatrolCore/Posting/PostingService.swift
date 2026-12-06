@@ -431,6 +431,18 @@ public actor PostingService {
             $0.status = .posted
             $0.error = nil
         }
+        // Only now has the PR been reviewed: the findings went out, or a pending review holds them.
+        try await state.markReviewed(runID: gathered.run.id, closedAs: .posted)
+    }
+
+    /// Closes a run whose findings aren't to be posted. The PR counts as reviewed, and nothing is sent.
+    public func closeWithoutPosting(runID: String) async throws {
+        guard let run = try await state.run(runID) else { throw PostingError.unavailable("That run is no longer known.") }
+        guard !busy.contains(run.prKey) else { throw PostingError.busy }
+        guard run.status == .findingsReady else {
+            throw PostingError.unavailable("Only a run with findings waiting can be closed this way.")
+        }
+        try await state.markReviewed(runID: runID, closedAs: .nothingToPost, status: .finished)
     }
 
     /// Finds the threads GitHub made for the inline comments.

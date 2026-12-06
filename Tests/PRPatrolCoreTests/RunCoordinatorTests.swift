@@ -142,12 +142,54 @@ private func contents(_ url: URL) -> String {
         #expect(!environment.contains("GH_TOKEN"))
         #expect(!environment.contains("LEAKY"))
 
+        // Findings waiting aren't a review: that takes posting them or closing the run.
         let pr = try #require(try await world.state.pr(world.key()))
-        #expect(pr.lastReviewedSha == run.headSha)
-        #expect(pr.lastReviewedFingerprint != nil)
+        #expect(pr.lastReviewedSha == nil)
+        #expect(pr.lastReviewedFingerprint == nil)
+        #expect(run.fingerprint != nil)
+        let overview = try #require(try await world.state.overviews().first)
+        #expect(overview.pendingRun?.id == id)
+        #expect(PRChip.of(overview) == .findingsReady)
         #expect(try await world.state.events(prKey: world.key()).map(\.type) == [.reviewFinished])
         #expect(await world.snapshots.count == 1)
         #expect(await world.coordinator.findings(runID: id)?.document?.findings.first?.id == "F1")
+    }
+
+    @Test func aHeadlessRunWithNothingToSayCountsAsReviewedWithoutAClick() async throws {
+        let world = try await RunWorld()
+        try await world.fake("clean")
+        let id = try await world.headless()
+        let run = try await world.wait(id)
+        try await world.idle()
+        let closed = try #require(try await world.state.run(id))
+        #expect(closed.status == .finished, "\(run.error ?? "")")
+        #expect(closed.closedAs == .noFindings)
+        let pr = try #require(try await world.state.pr(world.key()))
+        #expect(pr.lastReviewedSha == closed.headSha)
+        #expect(pr.lastReviewedFingerprint == closed.fingerprint)
+        let overview = try #require(try await world.state.overviews().first)
+        #expect(overview.pendingRun == nil)
+        #expect(PRChip.of(overview) == .reviewedWithoutFindings(sha: shortSHA(closed.headSha)))
+        #expect(try await world.state.events(prKey: world.key()).map(\.type) == [.reviewFinished])
+        // Nothing waiting means nothing to post for the app to offer.
+        #expect(await world.snapshots.isEmpty)
+    }
+
+    @Test func aLaterFailedRunDoesNotHideFindingsStillWaiting() async throws {
+        let world = try await RunWorld()
+        let first = try await world.headless()
+        _ = try await world.wait(first)
+        try await world.idle()
+        try await world.fake("error")
+        let second = try await world.headless()
+        let failed = try await world.wait(second)
+        try await world.idle()
+        #expect(failed.status == .failed)
+        let overview = try #require(try await world.state.overviews().first)
+        #expect(overview.latestRun?.id == second)
+        #expect(overview.pendingRun?.id == first)
+        #expect(PRChip.of(overview) == .findingsReady)
+        #expect(overview.pr.lastReviewedSha == nil)
     }
 
     @Test func reviewingAgainKeepsWhatTheRunUsed() async throws {
@@ -254,6 +296,7 @@ private func contents(_ url: URL) -> String {
         #expect(try await world.state.run(launch.runID)?.status == .findingsReady)
         #expect(await world.coordinator.openSessions().isEmpty)
         #expect(try await world.state.events(prKey: world.key()).map(\.type) == [.findingsReady])
+        #expect(try await world.state.pr(world.key())?.lastReviewedSha == nil)
     }
 
     @Test func aFinishedHeadlessRunContinuesInATerminal() async throws {
