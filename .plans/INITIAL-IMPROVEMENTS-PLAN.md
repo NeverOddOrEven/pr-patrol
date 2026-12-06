@@ -4,6 +4,12 @@ Status: **approved 2026-12-06; Phase 1 done (tests 203 → 224, 38 → 40 suites
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 
+## Scope changes after approval (2026-12-06)
+
+- **Run unattended through Phase 8**, then a single report of what needs the user's input. They weigh in, the remainder is completed, and they trigger the Fable 5.2 review themselves. **The review is never started from here.** The earlier "stop after each phase" rule is lifted for this round only; commit and record the report in the plan after each phase.
+- **First-class support for Cursor, Copilot and Claude.** Cursor's CLI is now Grok Build, which the adapter currently refuses. Work item **C** (below, before Phase 2) adds support for it, keeping `cursor-agent` as a legacy flavour. Neither CLI is installed, so both stay unverified-locally and every flag is sourced from documentation and recorded in `docs/agent-cli-notes.md`.
+- **Live repository:** `NeverOddOrEven/pr-patrol-sandbox` (private, "Throwaway test repository for PR Patrol") is the sandbox, authorised for live writes. Used for Phase 5 and anywhere a mock can't answer. Nothing is written to any other repository.
+
 ## 0. Contents
 
 1. Standing rules
