@@ -19,14 +19,21 @@ struct PRDetailView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(8)
+            if let notice = model.sessionNotice {
+                Banner(symbol: "info.circle", tint: .blue) {
+                    Text(notice)
+                } actions: {
+                    Button("Dismiss") { model.sessionNotice = nil }
+                }
+            }
             Divider()
             Group {
                 switch model.detailTab {
                 case .overview: OverviewTab(overview: overview)
-                case .terminal: PendingTab(title: "Terminal")
+                case .terminal: TerminalTab(overview: overview)
                 case .findings: PendingTab(title: "Findings")
                 case .threads: ThreadsTab(overview: overview)
-                case .runs: PendingTab(title: "Runs")
+                case .runs: RunsTab(overview: overview)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -56,7 +63,10 @@ private struct OverviewTab: View {
                 LabeledContent("Branch", value: "\(pr.headRef) → \(pr.baseRef)")
                 LabeledContent("Head", value: shortSHA(pr.headSha))
                 LabeledContent("Status") { ChipView(chip: .of(overview, sessionOpen: model.hasSession(pr.key))) }
-                Button("Open on GitHub", systemImage: "safari") { model.openWeb(pr.url) }
+                HStack {
+                    ReviewButton(pr: pr)
+                    Button("Open on GitHub", systemImage: "safari") { model.openWeb(pr.url) }
+                }
             }
             if pr.isMine {
                 let standing = ReviewStanding(pr)

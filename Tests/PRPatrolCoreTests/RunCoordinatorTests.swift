@@ -1,0 +1,248 @@
+import Foundation
+import Testing
+@testable import PRPatrolCore
+
+private struct FixedTokens: TokenProviding {
+    static let value = "ghp_FAKEFAKEFAKEFAKEFAKE1234567890"
+    func token(for host: GitHubHost) -> String { Self.value }
+    func invalidate(host: String) {}
+}
+
+private actor Received {
+    var snapshots: [FindingsSnapshot] = []
+    func add(_ snapshot: FindingsSnapshot) { snapshots.append(snapshot) }
+}
+
+let fakeAgent = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/fake-agent.sh")
+    .standardizedFileURL.path
+
+/// A coordinator over a fake remote, a mock GitHub and the fake agent.
+struct RunWorld {
+    let remote: FakeRemote
+    let github = MockGitHub()
+    let state: StateStore
+    let config: ConfigStore
+    let coordinator: RunCoordinator
+    fileprivate let received = Received()
+
+    init(prs: [Int] = [1]) async throws {
+        remote = try await FakeRemote()
+        try await remote.write(["a.txt": "one\n"])
+        try await remote.commit("base")
+        var heads: [Int: String] = [:]
+        for number in prs {
+            heads[number] = try await remote.openPR(number, files: ["a.txt": "changed \(number)\n"])
+        }
+        state = try StateStore()
+        config = ConfigStore(paths: remote.paths)
+        try await config.start()
+        let name = remote.repo.fullName
+        try await config.update {
+            $0.repositories = [RepositoryConfig(name: name)]
+            $0.agents.defaultAgent = .claude
+            $0.agents.claude.binary = fakeAgent
+        }
+        try HarnessStore(paths: remote.paths).seed()
+        for number in prs {
+            let ref = PRRef(repo: remote.repo, number: number)
+            let summary = PullRequestSummary(number: number, title: "t", author: "other", headOid: heads[number]!, baseRefName: "main")
+            try await state.save(PRRecord(ref: ref, summary: summary, eligibility: Eligibility(isMine: false, exclusion: nil)))
+        }
+        let shell = LoginShell(shell: "/usr/bin/false", fallback: [
+            "PATH": "/usr/bin:/bin", "GH_TOKEN": "x", "LEAKY": FixedTokens.value, "KEEP": "yes",
+        ])
+        coordinator = RunCoordinator(.init(
+            paths: remote.paths, state: state, config: config, clients: MockClients(mock: github),
+            tokens: FixedTokens(), shell: shell, mirrors: remote.mirrors, worktrees: remote.worktrees,
+            discovery: AgentDiscovery(shell: shell)
+        ))
+        await coordinator.onFindings { [received] in await received.add($0) }
+    }
+
+    func key(_ number: Int = 1) -> String { PRRef(repo: remote.repo, number: number).key }
+
+    func fake(_ mode: String) async throws {
+        try await config.update { $0.agents.claude.extraArgs = ["--fake=\(mode)"] }
+    }
+
+    func headless(_ number: Int = 1) async throws -> String {
+        try await coordinator.start(RunRequest(prKey: key(number), overrides: SettingsOverride(mode: .headless))).runID
+    }
+
+    func wait(_ runID: String, until done: @Sendable (RunRecord) -> Bool = { $0.endedAt != nil }) async throws -> RunRecord {
+        for _ in 0..<400 {
+            if let run = try await state.run(runID), done(run) { return run }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw RunError("Timed out waiting for the run: \(String(describing: try await state.run(runID)))")
+    }
+
+    func idle() async throws {
+        for _ in 0..<400 {
+            if await coordinator.openSessions().isEmpty { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw RunError("Sessions didn't end.")
+    }
+
+    func directory(_ runID: String, number: Int = 1) -> URL {
+        remote.paths.runDirectory(for: PRRef(repo: remote.repo, number: number), runID: runID)
+    }
+
+    var snapshots: [FindingsSnapshot] {
+        get async { await received.snapshots }
+    }
+}
+
+private func contents(_ url: URL) -> String {
+    (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+}
+
+@Suite(.serialized) struct RunCoordinatorTests {
+    @Test func aHeadlessRunProducesFindingsAndAFullRecord() async throws {
+        let world = try await RunWorld()
+        let id = try await world.headless()
+        let run = try await world.wait(id)
+        try await world.idle()
+        #expect(run.status == .findingsReady, "\(run.error ?? "")")
+        #expect(run.modelReported == "fake-model")
+        #expect(UUID(uuidString: run.sessionId ?? "") != nil)
+
+        let directory = world.directory(id)
+        for file in ["prompt.md", "context/pr.json", "context/diff.patch", "context/threads.json", "context/files.txt",
+                     "findings.json", "agent.jsonl", "meta.json"] {
+            #expect(FileManager.default.fileExists(atPath: directory.appending(path: file).path), "\(file)")
+        }
+        let meta = try #require(RunArtifacts(directory).meta)
+        #expect(meta.exitCode == 0)
+        #expect(meta.binaryVersion == "fake-agent 1.0")
+        #expect(meta.harnessSha256.count == 64)
+        #expect(meta.headSha == run.headSha)
+
+        let arguments = contents(directory.appending(path: "fake-args.txt"))
+        #expect(arguments.hasPrefix("Read .prpatrol/prompt.md and follow it exactly.\n-p\n"))
+        let environment = contents(directory.appending(path: "fake-env.txt"))
+        #expect(environment.contains("KEEP=yes"))
+        #expect(!environment.contains("GH_TOKEN"))
+        #expect(!environment.contains("LEAKY"))
+
+        let pr = try #require(try await world.state.pr(world.key()))
+        #expect(pr.lastReviewedSha == run.headSha)
+        #expect(pr.lastReviewedFingerprint != nil)
+        #expect(try await world.state.events(prKey: world.key()).map(\.type) == [.reviewFinished])
+        #expect(await world.snapshots.count == 1)
+        #expect(await world.coordinator.findings(runID: id)?.document?.findings.first?.id == "F1")
+    }
+
+    @Test func fallsBackToTheFencedBlock() async throws {
+        let world = try await RunWorld()
+        try await world.fake("fallback")
+        let id = try await world.headless()
+        let run = try await world.wait(id)
+        #expect(run.status == .findingsReady, "\(run.error ?? "")")
+    }
+
+    @Test(arguments: [("none", "without writing findings"), ("invalid", "missing \"summary\""), ("error", "The model is unavailable.")])
+    func failuresSayWhy(mode: String, reason: String) async throws {
+        let world = try await RunWorld()
+        try await world.fake(mode)
+        let id = try await world.headless()
+        let run = try await world.wait(id)
+        try await world.idle()
+        #expect(run.status == .failed)
+        #expect(run.error?.contains(reason) == true, "\(run.error ?? "nil")")
+        #expect(try await world.state.events(prKey: world.key()).map(\.type) == [.reviewFailed])
+        #expect(await world.snapshots.isEmpty)
+        #expect(try await world.state.pr(world.key())?.lastReviewedSha == nil)
+    }
+
+    @Test func oneSessionPerPRAndAQueueForTheRest() async throws {
+        let world = try await RunWorld(prs: [1, 2])
+        try await world.fake("slow")
+        try await world.config.update { $0.review.maxConcurrent = 1 }
+        let first = try await world.headless(1)
+        _ = try await world.wait(first) { $0.status == .running }
+        let error = await #expect(throws: RunError.self) { try await world.headless(1) }
+        #expect(error?.activeRunID == first)
+
+        let second = try await world.headless(2)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await world.state.run(second)?.status == .queued)
+
+        await world.coordinator.cancel(runID: first)
+        #expect(try await world.wait(first).status == .cancelled)
+        _ = try await world.wait(second) { $0.status == .running }
+        await world.coordinator.cancelAll()
+        #expect(try await world.wait(second).status == .cancelled)
+        try await world.idle()
+    }
+
+    @Test func aFailedStartIsRecordedAndFreesThePR() async throws {
+        let world = try await RunWorld()
+        try await world.config.update { $0.agents.claude.binary = "/nonexistent/claude" }
+        await #expect(throws: AgentError.self) { try await world.headless() }
+        #expect(await world.coordinator.openSessions().isEmpty)
+        let run = try #require(try await world.state.runs(prKey: world.key()).first)
+        #expect(run.status == .failed)
+        #expect(run.error?.contains("isn't an executable file") == true)
+    }
+
+    @Test func anInteractiveSessionReportsFindingsAsTheyLand() async throws {
+        let world = try await RunWorld()
+        guard case .terminal(let launch) = try await world.coordinator.start(RunRequest(prKey: world.key())) else {
+            Issue.record("expected a terminal launch")
+            return
+        }
+        #expect(await world.coordinator.openSessions().map(\.mode) == [.interactive])
+        let command = launch.guardedCommand
+        let result = try await SystemProcessRunner().run(ProcessSpec(
+            executable: command.executable, arguments: command.arguments, environment: launch.environment,
+            input: Data("steer\n".utf8)
+        ))
+        #expect(result.status == 0, "\(result.errorText)")
+        #expect(result.outputText.contains("written"))
+        let run = try await world.wait(launch.runID) { $0.status == .findingsReady }
+        #expect(run.endedAt == nil)
+        #expect(await world.snapshots.first?.document != nil)
+
+        await world.coordinator.terminalEnded(runID: launch.runID, exitStatus: 0)
+        #expect(try await world.state.run(launch.runID)?.status == .findingsReady)
+        #expect(await world.coordinator.openSessions().isEmpty)
+        #expect(try await world.state.events(prKey: world.key()).map(\.type) == [.findingsReady])
+    }
+
+    @Test func aFinishedHeadlessRunContinuesInATerminal() async throws {
+        let world = try await RunWorld()
+        let id = try await world.headless()
+        let first = try await world.wait(id)
+        try await world.idle()
+        // The PR moves on before the session is resumed.
+        try await world.remote.run("checkout", "--quiet", "pr-1")
+        try await world.remote.write(["a.txt": "newer\n"])
+        try await world.remote.commit("newer")
+        try await world.remote.publish(1)
+        try await world.remote.run("checkout", "--quiet", "main")
+
+        let launch = try await world.coordinator.resume(runID: id)
+        #expect(launch.arguments.prefix(2) == ["--resume", first.sessionId ?? ""])
+        #expect(try await world.remote.git.text(["rev-parse", "HEAD"], in: launch.directory) == first.headSha)
+        #expect(contents(launch.directory.appending(path: "a.txt")) == "changed 1\n")
+        #expect(FileManager.default.fileExists(atPath: launch.directory.appending(path: ".prpatrol/findings.json").path))
+        // Findings already seen aren't announced again.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await world.snapshots.count == 1)
+        #expect(await world.coordinator.findings(runID: id)?.document != nil)
+        await world.coordinator.terminalEnded(runID: id, exitStatus: 0)
+    }
+
+    @Test func theTerminalCommandRefusesToStartElsewhere() async throws {
+        let launch = TerminalLaunch(
+            runID: "r", prKey: "p", executable: "/bin/pwd", arguments: [], environment: [:],
+            directory: URL(filePath: "/nonexistent-dir"), transcript: URL(filePath: "/dev/null"), redactor: Redactor()
+        )
+        let command = launch.guardedCommand
+        let result = try await SystemProcessRunner().run(ProcessSpec(executable: command.executable, arguments: command.arguments))
+        #expect(result.status == 126)
+        #expect(result.outputText.isEmpty)
+    }
+}

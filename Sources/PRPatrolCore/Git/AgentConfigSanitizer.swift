@@ -41,7 +41,7 @@ public enum AgentConfigSanitizer {
             }
         }
         switch parts.last {
-        case "claude.md", "agents.md", ".cursorrules": return .instructions
+        case "claude.md", "agents.md", "gemini.md", ".cursorrules": return .instructions
         case "claude.local.md", ".mcp.json", ".claude-plugin": return .other
         default: return nil
         }

@@ -42,8 +42,9 @@ install: build
 	rm -rf "$(INSTALL_DIR)/$(APP_NAME).app"
 	cp -R "$(APP)" "$(INSTALL_DIR)/"
 
+# Runs two short real sessions per installed agent. ARGS="--no-sessions" or e.g. ARGS=claude to limit.
 verify-agents:
-	@echo "verify-agents is not implemented until Phase 5." >&2; exit 1
+	swift run -c $(CONFIG) VerifyAgents $(ARGS)
 
 clean:
 	rm -rf "$(BUILD_DIR)" .build

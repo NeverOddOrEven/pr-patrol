@@ -19,6 +19,12 @@ public enum ConfigValidator {
                 agent.binary == "auto" || agent.binary.hasPrefix("/") || agent.binary.hasPrefix("~/"),
                 "agents.\(kind.rawValue).binary must be \"auto\" or a full path."
             )
+            let values = [agent.orchestrator.model, agent.orchestrator.effort, agent.orchestrator.context]
+                .compactMap { $0 } + agent.modelSlugs.map(\.slug)
+            require(
+                !values.contains { $0.hasPrefix("-") },
+                "agents.\(kind.rawValue): models, efforts and contexts can't start with a hyphen."
+            )
         }
         require(
             config.agents.deniedCommands.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty },

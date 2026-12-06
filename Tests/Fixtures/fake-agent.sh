@@ -1,0 +1,73 @@
+#!/bin/bash
+# Stands in for an agent CLI in tests. Behaves like `claude`: interactive unless given -p.
+# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, fallback, none, invalid, slow, error.
+set -eu
+
+case "${1:-}" in
+--version) echo "fake-agent 1.0"; exit 0 ;;
+auth) echo '{"loggedIn": true}'; exit 0 ;;
+esac
+
+mode=ok
+headless=
+session=none
+resumed=
+previous=
+for argument in "$@"; do
+    case "$argument" in
+    -p) headless=1 ;;
+    --fake=*) mode="${argument#--fake=}" ;;
+    esac
+    [ "$previous" = --session-id ] && session="$argument"
+    [ "$previous" = --resume ] && session="$argument" && resumed=1
+    previous="$argument"
+done
+
+mkdir -p .prpatrol
+printf '%s\n' "$@" > .prpatrol/fake-args.txt
+env > .prpatrol/fake-env.txt
+
+thread=$(sed -n 's/.*"threadId" *: *"\([^"]*\)".*/\1/p' .prpatrol/context/threads.json | head -1)
+resolutions='[]'
+if [ -n "$thread" ]; then
+    resolutions="[{\"threadId\":\"$thread\",\"status\":\"fixed\",\"evidence\":\"The code changed.\"}]"
+fi
+file=$(head -1 .prpatrol/context/files.txt | cut -f2)
+quote=$(grep -m1 '^+[^+]' .prpatrol/context/diff.patch | cut -c2- || true)
+findings="{\"schemaVersion\":1,\"summary\":\"Looks mostly fine.\",\"findings\":[{\"id\":\"F1\",\"path\":\"$file\",\"line\":1,\"quote\":\"$quote\",\"severity\":\"high\",\"finding\":\"Something is wrong\",\"problem\":\"p\",\"consequence\":\"c\",\"recommendation\":\"r\",\"category\":\"correctness\"}],\"resolutions\":$resolutions}"
+
+write_findings() {
+    printf '%s' "$1" > .prpatrol/findings.tmp
+    mv .prpatrol/findings.tmp .prpatrol/findings.json
+}
+
+if [ -z "$headless" ]; then
+    echo "ready${resumed:+ (resumed $session)}"
+    read -r _ || exit 3
+    write_findings "$findings"
+    echo "written"
+    read -r _ || true
+    exit 0
+fi
+
+emit() { printf '%s\n' "$1"; }
+emit "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"model\":\"fake-model\"}"
+emit "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Reviewing\"}]}}"
+result="Done."
+case "$mode" in
+ok) write_findings "$findings" ;;
+fallback)
+    escaped=${findings//\\/\\\\}
+    escaped=${escaped//\"/\\\"}
+    result="Here they are.\\n\`\`\`prpatrol-findings\\n$escaped\\n\`\`\`"
+    ;;
+invalid) write_findings '{"schemaVersion":1}' ;;
+slow) exec sleep 30 ;;
+error)
+    echo "boom" >&2
+    emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"The model is unavailable.\",\"session_id\":\"$session\"}"
+    exit 1
+    ;;
+none) ;;
+esac
+emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$result\",\"session_id\":\"$session\"}"

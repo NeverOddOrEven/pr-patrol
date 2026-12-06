@@ -13,6 +13,8 @@ struct Services {
     let worktrees: WorktreeManager
     let janitor: Janitor
     let engine: SyncEngine
+    let discovery: AgentDiscovery
+    let runs: RunCoordinator
 
     init(paths: AppPaths, configStore: ConfigStore, logger: FileLogger) async throws {
         self.paths = paths
@@ -25,7 +27,18 @@ struct Services {
         let git = await GitRunner.configured(shell: shell)
         mirrors = MirrorManager(paths: paths, git: git, tokens: tokens)
         worktrees = WorktreeManager(paths: paths, git: git, mirrors: mirrors)
-        janitor = Janitor(store: state, worktrees: worktrees, report: { await logger.log(.error, $0) })
+        discovery = AgentDiscovery(shell: shell, secrets: { [tokens] in
+            await tokens.available(for: await configStore.current.config.github.hosts)
+        })
+        let runs = RunCoordinator(.init(
+            paths: paths, state: state, config: configStore, clients: clients, tokens: tokens, shell: shell,
+            mirrors: mirrors, worktrees: worktrees, discovery: discovery
+        ))
+        self.runs = runs
+        janitor = Janitor(
+            store: state, worktrees: worktrees, inUse: { await runs.busyPRs() },
+            report: { await logger.log(.error, $0) }
+        )
         engine = SyncEngine(store: state, clients: clients, fingerprinter: mirrors, closedHandler: janitor)
     }
 }

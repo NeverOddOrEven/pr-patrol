@@ -1,0 +1,68 @@
+import Foundation
+
+/// Claude Code. Flags verified against 2.1.337 (see docs/agent-cli-notes.md).
+public struct ClaudeAdapter: AgentAdapter {
+    public init() {}
+
+    public var kind: AgentKind { .claude }
+    public var executableNames: [String] { ["claude"] }
+    public var preassignsSessionID: Bool { true }
+    public var knownEfforts: [String] { ["low", "medium", "high", "xhigh", "max"] }
+    public var knownContexts: [String] { ["default", "1m"] }
+    public var fixedModels: [String] { ["fable", "opus", "sonnet", "haiku"] }
+    public var versionArguments: [String] { ["--version"] }
+    public var authArguments: [String]? { ["auth", "status"] }
+
+    public func authProblem(_ result: ProcessResult) -> String? {
+        let status = (try? JSONSerialization.jsonObject(with: result.standardOutput)) as? [String: Any]
+        return status?["loggedIn"] as? Bool == false ? "Claude Code isn't signed in. Run `claude auth login`." : nil
+    }
+
+    /// Claude Code selects the million-token context with a suffix on the model name.
+    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String? {
+        let model = model.flatMap { $0.isEmpty ? nil : $0 }
+        switch context {
+        case "", "default":
+            return model
+        case "1m":
+            guard let model else { throw AgentError("Choose a Claude model to use the 1m context.") }
+            return model.hasSuffix("[1m]") ? model : "\(model)[1m]"
+        default:
+            throw AgentError("Claude Code has no \"\(context)\" context; use default or 1m.")
+        }
+    }
+
+    private func options(_ request: LaunchRequest) throws -> [String] {
+        try validate([request.model, request.effort, request.sessionID])
+        var arguments: [String] = []
+        if let model = request.model { arguments += ["--model", model] }
+        if !["", "default"].contains(request.effort) { arguments += ["--effort", request.effort] }
+        arguments.append("--dangerously-skip-permissions")
+        if !request.deniedCommands.isEmpty {
+            arguments.append("--disallowedTools")
+            arguments += request.deniedCommands.map { "Bash(\($0):*)" }
+        }
+        return arguments + request.extraArgs
+    }
+
+    // The prompt comes first because `--disallowedTools` takes every value that follows it.
+    public func arguments(_ request: LaunchRequest) throws -> [String] {
+        var arguments = [request.prompt]
+        if request.mode == .headless {
+            arguments += ["-p", "--output-format", "stream-json", "--verbose"]
+        }
+        if let session = request.sessionID { arguments += ["--session-id", session] }
+        return arguments + (try options(request))
+    }
+
+    public func resumeArguments(sessionID: String, _ request: LaunchRequest) throws -> [String] {
+        try validate([sessionID])
+        var request = request
+        request.sessionID = nil
+        return ["--resume", sessionID] + (try options(request))
+    }
+
+    public func consume(_ line: Data, into outcome: inout HeadlessOutcome) -> String? {
+        StreamJSON.consume(line, into: &outcome)
+    }
+}

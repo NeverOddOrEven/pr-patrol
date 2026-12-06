@@ -14,6 +14,18 @@ final class AppModel {
     var detailTab: DetailTab = .overview
     /// A failed startup or user action, shown until dismissed.
     var failure: String?
+    let terminals = TerminalSessions()
+    var activeSessions: [SessionInfo] = []
+    /// PRs whose session is still being set up.
+    var preparing: Set<String> = []
+    var findings: [String: FindingsSnapshot] = [:]
+    var headlessOutput: [String: [String]] = [:]
+    /// Bumped whenever run records may have changed.
+    var runsRevision = 0
+    var sessionConflict: SessionConflict?
+    var sessionNotice: String?
+    @ObservationIgnored var askedAboutClosed: Set<String> = []
+    var listedModels: [AgentKind: [String]] = [:]
 
     @ObservationIgnored private(set) var services: Services?
     @ObservationIgnored private var scheduler: PollScheduler?
@@ -49,6 +61,7 @@ final class AppModel {
             self.services = services
             library.open(paths)
             try await services.state.failInterruptedRuns(at: Date())
+            await follow(services.runs)
         } catch {
             await fail("Couldn't open the PR Patrol home at \(paths.root.path): \(error.localizedDescription)")
             return
@@ -121,7 +134,15 @@ final class AppModel {
         selectedPR = nil
     }
 
+    func subscribe(_ task: Task<Void, Never>) {
+        subscriptions.append(task)
+    }
+
     func changeHome(to destination: URL, movingData: Bool) async {
+        guard activeSessions.isEmpty else {
+            await fail("End the running sessions before changing the PR Patrol home.")
+            return
+        }
         await stopServices()
         do {
             if movingData {
@@ -158,6 +179,7 @@ final class AppModel {
         }
         await reload()
         announce(results)
+        offerCleanup()
         return PollOutcome(
             failed: results.contains { $0.error != nil },
             rateLimit: results.compactMap(\.rateLimit).min { $0.remaining < $1.remaining }
@@ -196,10 +218,6 @@ final class AppModel {
     func overviews(in item: SidebarItem) -> [PROverview] {
         // The selected PR stays listed after reading it removes it from a filter.
         overviews.filter { item.filter.includes($0, hasSession: hasSession($0.id)) || ($0.id == selectedPR && item == sidebar) }
-    }
-
-    func hasSession(_ prKey: String) -> Bool {
-        false
     }
 
     func markSeen(_ prKey: String) {
@@ -298,15 +316,18 @@ extension AppModel {
 extension AppModel {
     func knownModels(for agent: AgentKind) -> [String] {
         let configured = [config.agents[agent].orchestrator.model].compactMap { $0 }
+            + config.agents[agent].modelSlugs.map(\.model)
         let fromHarnesses = library.entries.compactMap(\.harness).filter { $0.defaults.agent == agent }.compactMap(\.defaults.model)
-        return Set(configured + fromHarnesses).filter { !$0.isEmpty }.sorted()
+        let listed = listedModels[agent] ?? []
+        return Set(configured + fromHarnesses + AgentAdapters.adapter(for: agent).fixedModels + listed)
+            .filter { !$0.isEmpty }.sorted()
     }
 
     func knownEfforts(for agent: AgentKind) -> [String] {
-        ["low", "medium", "high"]
+        AgentAdapters.adapter(for: agent).knownEfforts
     }
 
     func knownContexts(for agent: AgentKind) -> [String] {
-        agent == .copilot ? ["default", "long_context"] : ["default"]
+        AgentAdapters.adapter(for: agent).knownContexts
     }
 }

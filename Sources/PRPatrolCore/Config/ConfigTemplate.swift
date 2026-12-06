@@ -47,6 +47,7 @@ enum ConfigTemplate {
         orchestrator: { effort: high, context: default }
         extraArgs: []
         timeoutMinutes: 60
+        modelSlugs: []                    # - { model: x, effort: high, context: default, slug: x-high }
       copilot:
         binary: auto
         orchestrator: { effort: high, context: default }

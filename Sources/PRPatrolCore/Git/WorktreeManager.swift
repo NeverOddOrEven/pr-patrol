@@ -20,12 +20,20 @@ public struct WorktreeManager: Sendable {
     }
 
     /// Fetches the PR and gives it a fresh detached worktree with `.prpatrol/context/` filled in.
+    /// - Parameter revision: An earlier head to return to; by default the current one.
     public func prepare(
-        _ pr: PRRef, host: GitHubHost, context: PRContext, threads: [ThreadContext]
+        _ pr: PRRef, host: GitHubHost, context: PRContext, threads: [ThreadContext], revision: String? = nil
     ) async throws -> PreparedWorktree {
         try await mirrors.exclusively(pr.repo) { [self] in
-            let fetched = try await mirrors.fetch(pr, host: host, baseRef: context.baseRef)
+            var fetched = try await mirrors.fetch(pr, host: host, baseRef: context.baseRef)
             let mirror = paths.mirror(for: pr.repo)
+            if let revision, revision != fetched.headSha {
+                guard revision.wholeMatch(of: /[0-9a-f]{40,64}/) != nil else {
+                    throw GitFailure(message: "\(revision) isn't a commit id.")
+                }
+                fetched.headSha = try await git.text(["--git-dir", mirror.path, "rev-parse", "--verify", "\(revision)^{commit}"])
+                fetched.mergeBase = try await git.text(["--git-dir", mirror.path, "merge-base", fetched.baseSha, fetched.headSha])
+            }
             let worktree = paths.worktree(for: pr)
             guard AppPaths.isContained(worktree, in: paths.worktrees) else {
                 throw GitFailure(message: "Refusing to check out into \(worktree.path): it isn't inside \(paths.worktrees.path).")

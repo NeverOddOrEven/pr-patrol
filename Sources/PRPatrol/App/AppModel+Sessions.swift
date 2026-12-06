@@ -1,0 +1,188 @@
+import AppKit
+import PRPatrolCore
+
+/// A request to review a PR that already has a session.
+struct SessionConflict: Identifiable {
+    var request: RunRequest
+    var activeRunID: String
+    var id: String { activeRunID }
+}
+
+extension AppModel {
+    func hasSession(_ prKey: String) -> Bool {
+        activeSessions.contains { $0.prKey == prKey }
+    }
+
+    func activeSession(_ prKey: String) -> SessionInfo? {
+        activeSessions.first { $0.prKey == prKey }
+    }
+
+    func follow(_ runs: RunCoordinator) async {
+        let updates = await runs.updates()
+        subscribe(Task { [weak self] in
+            for await update in updates {
+                guard let self else { return }
+                switch update {
+                case .changed:
+                    activeSessions = await runs.openSessions()
+                    runsRevision += 1
+                    await reload()
+                case .findings(let snapshot):
+                    received(snapshot)
+                case .output(let runID, let text):
+                    appendOutput(text, runID: runID)
+                }
+            }
+        })
+    }
+
+    private func received(_ snapshot: FindingsSnapshot) {
+        findings[snapshot.runID] = snapshot
+        runsRevision += 1
+        // Attended sessions get the Dock rather than a pop-up (SPEC §10).
+        if snapshot.document != nil, config.notifications.dockBounce {
+            NSApp.requestUserAttention(.informationalRequest)
+        }
+    }
+
+    private func appendOutput(_ text: String, runID: String) {
+        var lines = headlessOutput[runID] ?? []
+        lines.append(text)
+        if lines.count > 500 { lines.removeFirst(lines.count - 500) }
+        headlessOutput[runID] = lines
+    }
+
+    func review(_ prKey: String, harness: String? = nil, overrides: SettingsOverride = SettingsOverride()) {
+        start(RunRequest(prKey: prKey, harnessID: harness, overrides: overrides))
+    }
+
+    private func start(_ request: RunRequest) {
+        guard let runs = services?.runs else { return }
+        selectedPR = request.prKey
+        detailTab = .terminal
+        preparing.insert(request.prKey)
+        Task {
+            defer { preparing.remove(request.prKey) }
+            do {
+                switch try await runs.start(request) {
+                case .terminal(let launch):
+                    await host(launch)
+                case .background:
+                    terminals.close(request.prKey)
+                }
+            } catch let error as RunError where error.activeRunID != nil {
+                sessionConflict = SessionConflict(request: request, activeRunID: error.activeRunID ?? "")
+            } catch is CancellationError {
+            } catch {
+                await fail("Couldn't start the review: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func host(_ launch: TerminalLaunch) async {
+        guard let runs = services?.runs else { return }
+        do {
+            terminals.close(launch.prKey)
+            try terminals.start(launch) { status in
+                Task { await runs.terminalEnded(runID: launch.runID, exitStatus: status) }
+            }
+        } catch {
+            await runs.terminalEnded(runID: launch.runID, exitStatus: 126)
+            await fail(error.localizedDescription)
+            return
+        }
+        let interactive = terminals.running.count
+        if interactive > config.review.maxConcurrent {
+            sessionNotice = "\(interactive) interactive sessions are open, more than maxConcurrent (\(config.review.maxConcurrent))."
+        }
+    }
+
+    func continueInTerminal(runID: String, prKey: String) {
+        guard let runs = services?.runs else { return }
+        selectedPR = prKey
+        detailTab = .terminal
+        preparing.insert(prKey)
+        Task {
+            defer { preparing.remove(prKey) }
+            do {
+                await host(try await runs.resume(runID: runID))
+            } catch {
+                await fail("Couldn't continue the session: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func endSession(_ prKey: String) {
+        guard let session = activeSession(prKey) else { return }
+        Task {
+            await services?.runs.cancel(runID: session.runID)
+            terminals.byPR[prKey]?.end()
+        }
+    }
+
+    /// Ends the current session and starts the one that was refused.
+    func replaceSession(_ conflict: SessionConflict) {
+        let prKey = conflict.request.prKey
+        endSession(prKey)
+        Task {
+            for _ in 0..<150 where hasSession(prKey) {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !hasSession(prKey) else {
+                await fail("The earlier session hasn't ended yet. Try again in a moment.")
+                return
+            }
+            terminals.close(prKey)
+            start(conflict.request)
+        }
+    }
+
+    /// Asks about sessions whose PR has been closed or merged under them (SPEC §6).
+    func offerCleanup() {
+        for session in activeSessions where !askedAboutClosed.contains(session.runID) {
+            guard let pr = overviews.first(where: { $0.id == session.prKey })?.pr, pr.state != .open else { continue }
+            askedAboutClosed.insert(session.runID)
+            let alert = NSAlert()
+            alert.messageText = "\(pr.repo)#\(pr.number) was \(pr.state == .merged ? "merged" : "closed")"
+            alert.informativeText = "A session is still running on it. Ending it also removes the worktree."
+            alert.addButton(withTitle: "End Session")
+            alert.addButton(withTitle: "Keep Open")
+            if alert.runModal() == .alertFirstButtonReturn { endSession(session.prKey) }
+        }
+    }
+
+    /// Ends every session, for quitting. Returns once they have gone or the patience runs out.
+    func endAllSessions() async {
+        guard let runs = services?.runs else { return }
+        for session in activeSessions { await runs.cancel(runID: session.runID) }
+        for terminal in terminals.running { terminal.end(grace: .seconds(3)) }
+        for _ in 0..<60 {
+            if terminals.running.isEmpty, await runs.openSessions().isEmpty { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    // MARK: Runs
+
+    func runs(prKey: String) async -> [RunRecord] {
+        (try? await services?.state.runs(prKey: prKey)) ?? []
+    }
+
+    func cancelRun(_ run: RunRecord) {
+        if run.mode == .interactive {
+            endSession(run.prKey)
+        } else {
+            Task { await services?.runs.cancel(runID: run.id) }
+        }
+    }
+
+    func runDirectory(_ run: RunRecord) -> URL? {
+        guard let ref = overviews.first(where: { $0.id == run.prKey })?.pr.ref else { return nil }
+        return paths.runDirectory(for: ref, runID: run.id)
+    }
+
+    func loadFindings(runID: String) async {
+        guard findings[runID] == nil, let snapshot = await services?.runs.findings(runID: runID) else { return }
+        findings[runID] = snapshot
+    }
+}

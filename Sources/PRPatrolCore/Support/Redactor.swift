@@ -23,6 +23,12 @@ public struct Redactor: Sendable {
         secrets.insert(secret)
     }
 
+    /// Redacts bytes that may not be valid text, changing nothing else.
+    public func redact(_ data: Data) -> Data {
+        guard let text = String(data: data, encoding: .isoLatin1) else { return data }
+        return redact(text).data(using: .isoLatin1) ?? data
+    }
+
     public func redact(_ text: String) -> String {
         var result = text
         for secret in secrets {

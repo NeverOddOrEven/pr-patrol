@@ -1,0 +1,86 @@
+import PRPatrolCore
+import SwiftUI
+
+struct RunsTab: View {
+    @Environment(AppModel.self) private var model
+    let overview: PROverview
+    @State private var runs: [RunRecord] = []
+
+    var body: some View {
+        List(runs) { run in
+            RunRow(overview: overview, run: run, isActive: model.activeSessions.contains { $0.runID == run.id })
+        }
+        .overlay {
+            if runs.isEmpty {
+                ContentUnavailableView("No runs yet", systemImage: "play.circle")
+            }
+        }
+        .task(id: model.runsRevision) { runs = await model.runs(prKey: overview.id) }
+    }
+}
+
+private struct RunRow: View {
+    @Environment(AppModel.self) private var model
+    let overview: PROverview
+    let run: RunRecord
+    let isActive: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(run.harnessId).bold()
+                Tag(run.agent.rawValue)
+                Tag(run.mode.rawValue)
+                Tag(status)
+                Spacer()
+                Text(run.startedAt, format: .dateTime.month().day().hour().minute())
+                if let ended = run.endedAt {
+                    Text(Duration.seconds(ended.timeIntervalSince(run.startedAt)), format: .time(pattern: .minuteSecond))
+                        .monospacedDigit()
+                }
+            }
+            Text(details).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            if let error = run.error {
+                Text(error).font(.caption).foregroundStyle(.red).lineLimit(4).textSelection(.enabled).help(error)
+            }
+            HStack {
+                if isActive {
+                    Button("Show") { model.detailTab = .terminal }
+                    Button("Cancel") { model.cancelRun(run) }
+                } else {
+                    if run.sessionId != nil {
+                        Button("Continue in Terminal") { model.continueInTerminal(runID: run.id, prKey: run.prKey) }
+                            .disabled(overview.pr.state != .open)
+                    }
+                    if run.status == .failed || run.status == .cancelled {
+                        Button("Retry") {
+                            model.review(run.prKey, harness: run.harnessId, overrides: SettingsOverride(agent: run.agent, mode: run.mode))
+                        }
+                        .disabled(overview.pr.state != .open)
+                    }
+                }
+                if let directory = model.runDirectory(run) {
+                    Button("Reveal Files") { model.reveal(directory) }
+                }
+            }
+            .buttonStyle(.link)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var status: String {
+        switch run.status {
+        case .findingsReady: "findings ready"
+        default: run.status.rawValue
+        }
+    }
+
+    private var details: String {
+        var parts = ["@\(shortSHA(run.headSha))", "model \(run.modelRequested ?? "CLI default")"]
+        if let reported = run.modelReported { parts.append("reported \(reported)") }
+        parts.append("effort \(run.effort)")
+        parts.append("context \(run.context)")
+        parts.append("post \(run.postMode.rawValue)")
+        return parts.joined(separator: " · ")
+    }
+}

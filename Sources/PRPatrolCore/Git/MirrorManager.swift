@@ -34,7 +34,7 @@ public actor MirrorManager {
     }
 
     private static let excluded = [
-        ".prpatrol", ".prpatrol/", "CLAUDE.md", "AGENTS.md", ".cursorrules", ".cursor/", ".claude/",
+        ".prpatrol", ".prpatrol/", "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".cursor/", ".claude/",
         ".github/copilot-instructions.md", ".github/instructions/",
     ]
 
@@ -108,6 +108,14 @@ public actor MirrorManager {
         let mirror = paths.mirror(for: pr.repo)
         for ref in ["refs/prpatrol/pr/\(pr.number)", "refs/prpatrol/base/\(pr.number)"] {
             _ = try await git.run(["--git-dir", mirror.path, "update-ref", "-d", ref])
+        }
+    }
+
+    /// The fingerprint of a change already in the mirror.
+    public func fingerprint(of repo: RepoRef, from base: String, to head: String) async throws -> String {
+        try await exclusively(repo) { [self] in
+            try await restoreConfiguration(of: repo)
+            return try await DiffFingerprint.compute(git: git, gitDirectory: paths.mirror(for: repo), from: base, to: head)
         }
     }
 

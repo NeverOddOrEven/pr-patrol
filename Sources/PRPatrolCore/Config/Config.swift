@@ -233,11 +233,13 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var orchestrator = OrchestratorConfig()
     public var extraArgs: [String] = []
     public var timeoutMinutes = 60
+    /// Cursor only: the model slug that stands for a model at a given effort and context.
+    public var modelSlugs: [ModelSlug] = []
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case binary, orchestrator, extraArgs, timeoutMinutes
+        case binary, orchestrator, extraArgs, timeoutMinutes, modelSlugs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -246,6 +248,33 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         try values.read(.orchestrator, into: &orchestrator)
         try values.read(.extraArgs, into: &extraArgs)
         try values.read(.timeoutMinutes, into: &timeoutMinutes)
+        try values.read(.modelSlugs, into: &modelSlugs)
+    }
+}
+
+public struct ModelSlug: Codable, Equatable, Sendable {
+    public var model: String
+    public var effort = "default"
+    public var context = "default"
+    public var slug: String
+
+    public init(model: String, effort: String = "default", context: String = "default", slug: String) {
+        self.model = model
+        self.effort = effort
+        self.context = context
+        self.slug = slug
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case model, effort, context, slug
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        model = try values.decode(String.self, forKey: .model)
+        slug = try values.decode(String.self, forKey: .slug)
+        try values.read(.effort, into: &effort)
+        try values.read(.context, into: &context)
     }
 }
 

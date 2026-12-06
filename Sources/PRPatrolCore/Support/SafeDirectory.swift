@@ -87,6 +87,40 @@ public struct SafeDirectory: Sendable {
         return data
     }
 
+    /// Relative paths of the regular files at or under `path`. Links are neither listed nor followed.
+    public func files(under path: String, limit: Int = 2000) throws -> [String] {
+        guard let target = try parent(of: path, create: false) else { return [] }
+        defer { close(target.descriptor) }
+        var found: [String] = []
+        func visit(_ directory: Int32, _ name: String, _ relative: String) throws {
+            var info = stat()
+            guard found.count < limit, fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return }
+            if info.st_mode & S_IFMT == S_IFREG {
+                found.append(relative)
+            } else if info.st_mode & S_IFMT == S_IFDIR {
+                let child = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard child >= 0, let stream = fdopendir(child) else { return }
+                defer { closedir(stream) }
+                for entry in Self.names(in: stream) {
+                    try visit(child, entry, "\(relative)/\(entry)")
+                }
+            }
+        }
+        try visit(target.descriptor, target.name, path)
+        return found.sorted()
+    }
+
+    private static func names(in stream: UnsafeMutablePointer<DIR>) -> [String] {
+        var names: [String] = []
+        while let entry = readdir(stream) {
+            let name = withUnsafeBytes(of: entry.pointee.d_name) {
+                String(decoding: $0.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+            }
+            if name != ".", name != ".." { names.append(name) }
+        }
+        return names
+    }
+
     public func remove(_ path: String) throws {
         guard let target = try parent(of: path, create: false) else { return }
         defer { close(target.descriptor) }
@@ -105,15 +139,8 @@ public struct SafeDirectory: Sendable {
         }
         let child = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard child >= 0, let stream = fdopendir(child) else { throw fail("Could not open \(name)") }
-        var names: [String] = []
-        while let entry = readdir(stream) {
-            let entryName = withUnsafeBytes(of: entry.pointee.d_name) {
-                String(decoding: $0.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
-            }
-            if entryName != ".", entryName != ".." { names.append(entryName) }
-        }
         defer { closedir(stream) }
-        for entryName in names {
+        for entryName in Self.names(in: stream) {
             try removeTree(at: child, name: entryName)
         }
         guard unlinkat(directory, name, AT_REMOVEDIR) == 0 else { throw fail("Could not remove \(name)") }

@@ -1,0 +1,56 @@
+import PRPatrolCore
+import SwiftUI
+
+/// Click reviews with the repository's defaults; the menu picks a harness or a mode.
+struct ReviewButton: View {
+    @Environment(AppModel.self) private var model
+    let pr: PRRecord
+
+    var body: some View {
+        let repository = model.config.repositories.first { RepoRef($0).key == pr.repoKey }
+        let harnesses = model.library.entries.compactMap(\.harness).filter {
+            repository?.harnesses.isEmpty != false || repository?.harnesses.contains($0.id) == true
+        }
+        Menu("Review") {
+            Section("Harness") {
+                ForEach(harnesses, id: \.id) { harness in
+                    Button(harness.name) { model.review(pr.key, harness: harness.id) }
+                }
+            }
+            Section("With the default harness") {
+                Button("Interactive") { model.review(pr.key, overrides: SettingsOverride(mode: .interactive)) }
+                Button("Headless") { model.review(pr.key, overrides: SettingsOverride(mode: .headless)) }
+            }
+        } primaryAction: {
+            model.review(pr.key)
+        }
+        .fixedSize()
+        .disabled(pr.state != .open || repository == nil || model.preparing.contains(pr.key))
+    }
+}
+
+/// The "findings ready" banner on a session.
+struct FindingsBanner: View {
+    @Environment(AppModel.self) private var model
+    let snapshot: FindingsSnapshot
+
+    var body: some View {
+        if let document = snapshot.document {
+            Banner(symbol: "checkmark.seal.fill", tint: .orange) {
+                Text(title(document)).bold()
+            } actions: {
+                Button("Show Findings") { model.detailTab = .findings }
+            }
+        } else if let problem = snapshot.problem {
+            Banner(symbol: "exclamationmark.triangle.fill", tint: .yellow) {
+                Text("findings.json can't be used yet.").bold()
+                Text(problem).font(.callout).textSelection(.enabled)
+            } actions: {}
+        }
+    }
+
+    private func title(_ document: FindingsDocument) -> String {
+        let fixed = document.resolutions.count { $0.status == .fixed }
+        return "Findings ready: \(document.findings.count) found · \(fixed) fixed"
+    }
+}

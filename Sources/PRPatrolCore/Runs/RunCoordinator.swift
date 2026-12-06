@@ -1,0 +1,678 @@
+import CryptoKit
+import Foundation
+
+/// Prepares review runs, runs the headless ones, follows their findings, and keeps their records.
+public actor RunCoordinator {
+    public struct Dependencies: Sendable {
+        public var paths: AppPaths
+        public var state: StateStore
+        public var config: ConfigStore
+        public var clients: any GitHubClientProviding
+        public var tokens: any TokenProviding
+        public var shell: LoginShell
+        public var mirrors: MirrorManager
+        public var worktrees: WorktreeManager
+        public var discovery: AgentDiscovery
+        public var now: @Sendable () -> Date
+
+        public init(
+            paths: AppPaths, state: StateStore, config: ConfigStore, clients: any GitHubClientProviding,
+            tokens: any TokenProviding, shell: LoginShell, mirrors: MirrorManager, worktrees: WorktreeManager,
+            discovery: AgentDiscovery, now: @escaping @Sendable () -> Date = { Date() }
+        ) {
+            self.paths = paths
+            self.state = state
+            self.config = config
+            self.clients = clients
+            self.tokens = tokens
+            self.shell = shell
+            self.mirrors = mirrors
+            self.worktrees = worktrees
+            self.discovery = discovery
+            self.now = now
+        }
+    }
+
+    private struct Session {
+        var runID: String
+        var prKey: String
+        var mode: SessionMode
+        var cancelled = false
+        var timedOut = false
+        var started = false
+        var process: SpawnedProcess?
+        var monitor: FindingsMonitor?
+        var worktree: URL?
+        var fingerprint: String?
+        var redactor = Redactor()
+        var findings: FindingsSnapshot?
+    }
+
+    /// Everything a headless run needs once it has a slot.
+    private struct Launch: Sendable {
+        var spec: ProcessSpec
+        var adapter: any AgentAdapter
+        var timeout: Duration
+        var artifacts: RunArtifacts
+        var sessionID: String?
+    }
+
+    private let dependencies: Dependencies
+    /// Keyed by PR: there is one active session per PR (SPEC §7.4).
+    private var sessions: [String: Session] = [:]
+    private var slotsInUse = 0
+    private var slotLimit = 1
+    private var waiting: [(runID: String, resume: CheckedContinuation<Bool, Never>)] = []
+    private var subscribers: [UUID: AsyncStream<RunUpdate>.Continuation] = [:]
+    private var findingsHandler: (@Sendable (FindingsSnapshot) async -> Void)?
+
+    public init(_ dependencies: Dependencies) {
+        self.dependencies = dependencies
+    }
+
+    private var state: StateStore { dependencies.state }
+
+    public func updates() -> AsyncStream<RunUpdate> {
+        let (stream, continuation) = AsyncStream.makeStream(of: RunUpdate.self)
+        let id = UUID()
+        subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.unsubscribe(id) }
+        }
+        return stream
+    }
+
+    private func unsubscribe(_ id: UUID) {
+        subscribers[id] = nil
+    }
+
+    private func emit(_ update: RunUpdate) {
+        for continuation in subscribers.values { continuation.yield(update) }
+    }
+
+    /// Called with each valid set of findings that is due for posting.
+    public func onFindings(_ handler: @escaping @Sendable (FindingsSnapshot) async -> Void) {
+        findingsHandler = handler
+    }
+
+    public func openSessions() -> [SessionInfo] {
+        sessions.values.map { SessionInfo(runID: $0.runID, prKey: $0.prKey, mode: $0.mode) }
+            .sorted { $0.runID < $1.runID }
+    }
+
+    public func busyPRs() -> Set<String> {
+        Set(sessions.keys)
+    }
+
+    /// The findings of a run, live or from its saved copy.
+    public func findings(runID: String) async -> FindingsSnapshot? {
+        if let live = sessions.values.first(where: { $0.runID == runID })?.findings { return live }
+        guard let run = try? await state.run(runID), let ref = try? await state.pr(run.prKey)?.ref,
+              let data = RunArtifacts(dependencies.paths.runDirectory(for: ref, runID: runID)).findingsData
+        else { return nil }
+        return Self.snapshot(.success(data), runID: runID, prKey: run.prKey)
+    }
+
+    private static func snapshot(_ result: Result<Data, any Error>, runID: String, prKey: String) -> FindingsSnapshot {
+        do {
+            return FindingsSnapshot(runID: runID, prKey: prKey, document: try FindingsParser.parse(try result.get()))
+        } catch {
+            return FindingsSnapshot(runID: runID, prKey: prKey, problem: error.localizedDescription)
+        }
+    }
+
+    // MARK: Starting
+
+    private static func makeID(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return "\(formatter.string(from: date))-\(UUID().uuidString.prefix(6).lowercased())"
+    }
+
+    private func reserve(_ prKey: String, runID: String, mode: SessionMode) throws {
+        if let existing = sessions[prKey] {
+            throw RunError("This pull request already has a session.", activeRunID: existing.runID)
+        }
+        sessions[prKey] = Session(runID: runID, prKey: prKey, mode: mode)
+    }
+
+    private func checkNotCancelled(_ prKey: String) throws {
+        if sessions[prKey]?.cancelled == true { throw CancellationError() }
+    }
+
+    private struct Target {
+        var config: Config
+        var pr: PRRecord
+        var repository: RepositoryConfig
+        var host: GitHubHost
+    }
+
+    private func target(_ prKey: String) async throws -> Target {
+        let config = await dependencies.config.current.config
+        guard let pr = try await state.pr(prKey) else { throw RunError("That pull request is no longer known.") }
+        guard pr.state == .open else { throw RunError("That pull request is no longer open.") }
+        guard let repository = config.repositories.first(where: { RepoRef($0).key == pr.repoKey }) else {
+            throw RunError("\(pr.repo) is no longer configured.")
+        }
+        guard let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(pr.host) == .orderedSame }) else {
+            throw RunError("\(pr.host) isn't in github.hosts.")
+        }
+        return Target(config: config, pr: pr, repository: repository, host: host)
+    }
+
+    private func secrets(_ config: Config) async -> Set<String> {
+        var secrets: Set<String> = []
+        for host in config.github.hosts {
+            if let token = try? await dependencies.tokens.token(for: host) { secrets.insert(token) }
+        }
+        return secrets
+    }
+
+    public func start(_ request: RunRequest) async throws -> RunStart {
+        let runID = Self.makeID(dependencies.now())
+        // Reserved before the first suspension, so two starts can't both get through.
+        try reserve(request.prKey, runID: runID, mode: .interactive)
+        var record: RunRecord?
+        do {
+            return try await prepare(request, runID: runID, record: &record)
+        } catch {
+            await sessions[request.prKey]?.monitor?.stop()
+            sessions[request.prKey] = nil
+            if var failed = record {
+                failed.status = error is CancellationError ? .cancelled : .failed
+                failed.error = error is CancellationError ? nil : error.localizedDescription
+                failed.endedAt = dependencies.now()
+                try? await state.save(failed)
+            }
+            emit(.changed)
+            throw error
+        }
+    }
+
+    private func prepare(_ request: RunRequest, runID: String, record: inout RunRecord?) async throws -> RunStart {
+        let target = try await target(request.prKey)
+        let (config, pr, repository) = (target.config, target.pr, target.repository)
+        let harnesses = HarnessStore(paths: dependencies.paths)
+        let harnessID = request.harnessID ?? repository.defaultHarness
+        guard repository.harnesses.isEmpty || repository.harnesses.contains(harnessID) else {
+            throw RunError("The harness \(harnessID) isn't allowed for \(repository.name).")
+        }
+        let harness = try harnesses.load(harnessID)
+        let harnessSha = SHA256.hash(data: Data(try harnesses.text(of: harnessID).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let settings = SettingsResolver.resolve(
+            config: config, harness: harness.defaults.override,
+            repository: repository.agentOverrides, run: request.overrides
+        )
+        let kind = settings.agent.value
+        let agentConfig = config.agents[kind]
+        let mode = settings.mode.value
+        sessions[pr.key]?.mode = mode
+
+        var run = RunRecord(
+            id: runID, prKey: pr.key, harnessId: harnessID, harnessSha: harnessSha, agent: kind, mode: mode,
+            effort: settings.effort.value, context: settings.context.value, postMode: settings.postMode.value,
+            startedAt: dependencies.now(), headSha: pr.headSha
+        )
+        record = run
+        try await state.save(run)
+        emit(.changed)
+
+        let adapter = AgentAdapters.adapter(for: kind)
+        let location = try await dependencies.discovery.preflight(kind, config: agentConfig)
+        let requestedModel = settings.model.value
+        let available = requestedModel == nil ? [] : await dependencies.discovery.models(kind, location: location)
+        let model = try adapter.composeModel(
+            requestedModel, effort: run.effort, context: run.context, config: agentConfig, available: available
+        )
+        try checkNotCancelled(pr.key)
+
+        let client = await dependencies.clients.client(for: target.host)
+        let viewer = try await client.viewerLogin()
+        let detail = try await client.pullRequestDetails([pr.number], in: pr.ref.repo).first
+        let threads = ThreadContext.list(detail: detail, tracked: try await state.threads(prKey: pr.key), viewer: viewer)
+        let context = PRContext(
+            repository: pr.repo, number: pr.number, title: pr.title, author: pr.author, url: pr.url,
+            isDraft: pr.isDraft, labels: pr.labels, description: detail?.body ?? "", baseRef: pr.baseRef,
+            baseSha: pr.baseSha, mergeBase: "", headSha: pr.headSha
+        )
+        try checkNotCancelled(pr.key)
+        let prepared = try await dependencies.worktrees.prepare(pr.ref, host: target.host, context: context, threads: threads)
+        try checkNotCancelled(pr.key)
+
+        let worktree = SafeDirectory(prepared.url)
+        let prompt = PromptRenderer.render(harness, .init(
+            repository: pr.repo, number: pr.number, worktree: prepared.url.path,
+            baseSha: prepared.fetched.baseSha, mergeBase: prepared.fetched.mergeBase,
+            headSha: prepared.fetched.headSha, mode: mode
+        ))
+        try worktree.write(Data(prompt.utf8), to: RunArtifacts.promptPath)
+        for (path, data) in try adapter.worktreeFiles(deniedCommands: config.agents.deniedCommands) {
+            try worktree.write(data, to: path)
+        }
+
+        let artifacts = RunArtifacts(dependencies.paths.runDirectory(for: pr.ref, runID: runID))
+        try FileManager.default.createDirectory(
+            at: artifacts.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let secrets = await secrets(config)
+        var redactor = Redactor()
+        secrets.forEach { redactor.register(secret: $0) }
+        try artifacts.capture(worktree: prepared.url, redactor: redactor)
+
+        let sessionID = adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
+        let launch = LaunchRequest(
+            mode: mode, worktree: prepared.url.path, model: model, effort: run.effort, context: run.context,
+            deniedCommands: config.agents.deniedCommands, extraArgs: agentConfig.extraArgs, sessionID: sessionID
+        )
+        let arguments = try adapter.arguments(launch)
+        let environment = AgentEnvironment.make(
+            base: await dependencies.shell.environment(), secrets: secrets, terminal: mode == .interactive
+        )
+
+        run.headSha = prepared.fetched.headSha
+        run.modelRequested = model
+        run.sessionId = sessionID
+        run.status = mode == .interactive ? .running : .queued
+        record = run
+        try await state.save(run)
+        try artifacts.write(RunMeta(
+            runId: runID, repository: pr.repo, number: pr.number, agent: kind, binaryPath: location.path,
+            binaryVersion: location.version, mode: mode, modelRequested: model, modelReported: nil,
+            effort: run.effort, context: run.context, postMode: run.postMode, harnessId: harnessID,
+            harnessSha256: harnessSha, contractVersion: PromptRenderer.contractVersion,
+            headSha: run.headSha, baseSha: prepared.fetched.baseSha, mergeBase: prepared.fetched.mergeBase,
+            sessionId: sessionID, startedAt: run.startedAt, endedAt: nil, exitCode: nil
+        ), to: "meta.json")
+
+        let fingerprint = try? await dependencies.mirrors.fingerprint(
+            of: pr.ref.repo, from: prepared.fetched.mergeBase, to: prepared.fetched.headSha
+        )
+        try checkNotCancelled(pr.key)
+        sessions[pr.key]?.worktree = prepared.url
+        sessions[pr.key]?.fingerprint = fingerprint
+        sessions[pr.key]?.redactor = redactor
+        sessions[pr.key]?.started = true
+        await watch(prKey: pr.key, runID: runID, worktree: prepared.url)
+        emit(.changed)
+
+        if mode == .interactive {
+            return .terminal(TerminalLaunch(
+                runID: runID, prKey: pr.key, executable: location.path, arguments: arguments,
+                environment: environment, directory: prepared.url, transcript: artifacts.transcript, redactor: redactor
+            ))
+        }
+        slotLimit = config.review.maxConcurrent
+        let headless = Launch(
+            spec: ProcessSpec(executable: location.path, arguments: arguments, environment: environment, currentDirectory: prepared.url),
+            adapter: adapter, timeout: .seconds(agentConfig.timeoutMinutes * 60), artifacts: artifacts, sessionID: sessionID
+        )
+        Task { await self.runHeadless(headless, prKey: pr.key, runID: runID) }
+        return .background(runID: runID)
+    }
+
+    /// Reopens a finished run's agent session in a terminal, with the worktree as it was.
+    public func resume(runID: String) async throws -> TerminalLaunch {
+        guard var run = try await state.run(runID) else { throw RunError("That run is no longer known.") }
+        try reserve(run.prKey, runID: runID, mode: .interactive)
+        do {
+            guard let sessionID = run.sessionId else { throw RunError("That run has no session to continue.") }
+            let target = try await target(run.prKey)
+            let pr = target.pr
+            let artifacts = RunArtifacts(dependencies.paths.runDirectory(for: pr.ref, runID: runID))
+            guard let context = try artifacts.read(PRContext.self, from: "context/pr.json") else {
+                throw RunError("The saved copy of that run is gone.")
+            }
+            let adapter = AgentAdapters.adapter(for: run.agent)
+            let agentConfig = target.config.agents[run.agent]
+            let location = try await dependencies.discovery.preflight(run.agent, config: agentConfig)
+            let prepared = try await dependencies.worktrees.prepare(
+                pr.ref, host: target.host, context: context, threads: [], revision: run.headSha
+            )
+            try artifacts.restore(into: prepared.url)
+            for (path, data) in try adapter.worktreeFiles(deniedCommands: target.config.agents.deniedCommands) {
+                try SafeDirectory(prepared.url).write(data, to: path)
+            }
+            let secrets = await secrets(target.config)
+            var redactor = Redactor()
+            secrets.forEach { redactor.register(secret: $0) }
+            let arguments = try adapter.resumeArguments(sessionID: sessionID, LaunchRequest(
+                mode: .interactive, worktree: prepared.url.path, model: run.modelRequested, effort: run.effort,
+                context: run.context, deniedCommands: target.config.agents.deniedCommands, extraArgs: agentConfig.extraArgs
+            ))
+            let environment = AgentEnvironment.make(
+                base: await dependencies.shell.environment(), secrets: secrets, terminal: true
+            )
+            try checkNotCancelled(run.prKey)
+
+            run.status = .running
+            run.mode = .interactive
+            run.endedAt = nil
+            run.error = nil
+            try await state.save(run)
+            sessions[run.prKey]?.worktree = prepared.url
+            sessions[run.prKey]?.redactor = redactor
+            sessions[run.prKey]?.started = true
+            sessions[run.prKey]?.fingerprint = try? await dependencies.mirrors.fingerprint(
+                of: pr.ref.repo, from: prepared.fetched.mergeBase, to: prepared.fetched.headSha
+            )
+            sessions[run.prKey]?.findings = artifacts.findingsData.map { Self.snapshot(.success($0), runID: runID, prKey: run.prKey) }
+            await watch(prKey: run.prKey, runID: runID, worktree: prepared.url, ignoringCurrent: true)
+            emit(.changed)
+            return TerminalLaunch(
+                runID: runID, prKey: run.prKey, executable: location.path, arguments: arguments,
+                environment: environment, directory: prepared.url, transcript: artifacts.transcript, redactor: redactor
+            )
+        } catch {
+            sessions[run.prKey] = nil
+            emit(.changed)
+            throw error
+        }
+    }
+
+    // MARK: Findings
+
+    private func watch(prKey: String, runID: String, worktree: URL, ignoringCurrent: Bool = false) async {
+        let monitor = FindingsMonitor(worktree: worktree) { [weak self] result in
+            await self?.received(result, prKey: prKey, runID: runID)
+        }
+        sessions[prKey]?.monitor = monitor
+        if ignoringCurrent { await monitor.prime() }
+        await monitor.start()
+    }
+
+    private func received(_ result: Result<Data, any Error>, prKey: String, runID: String) async {
+        guard let session = sessions[prKey], session.runID == runID else { return }
+        let snapshot = Self.snapshot(result, runID: runID, prKey: prKey)
+        sessions[prKey]?.findings = snapshot
+        // A headless run is judged when it exits; the file may still be rewritten until then.
+        guard session.mode == .interactive else { return }
+        await save(prKey: prKey)
+        if snapshot.document != nil {
+            if var run = try? await state.run(runID) {
+                run.status = .findingsReady
+                try? await state.save(run)
+            }
+            await markReviewed(prKey: prKey, runID: runID, event: PatrolEvent(.findingsReady, summary: "Findings are ready"))
+        }
+        emit(.findings(snapshot))
+        emit(.changed)
+        if snapshot.document != nil { await findingsHandler?(snapshot) }
+    }
+
+    private func markReviewed(prKey: String, runID: String, event: PatrolEvent) async {
+        let fingerprint = sessions[prKey]?.fingerprint
+        guard let run = try? await state.run(runID) else { return }
+        _ = try? await state.modifyPR(prKey, adding: [event], at: dependencies.now()) {
+            $0.lastReviewedSha = run.headSha
+            $0.lastReviewedFingerprint = fingerprint
+        }
+    }
+
+    /// Copies the worktree's `.prpatrol/` into the run's folder.
+    private func save(prKey: String) async {
+        guard let session = sessions[prKey], let worktree = session.worktree,
+              let ref = try? await state.pr(prKey)?.ref
+        else { return }
+        try? RunArtifacts(dependencies.paths.runDirectory(for: ref, runID: session.runID))
+            .capture(worktree: worktree, redactor: session.redactor)
+    }
+
+    // MARK: Headless runs
+
+    private func acquireSlot(_ runID: String) async -> Bool {
+        if slotsInUse < slotLimit, waiting.isEmpty {
+            slotsInUse += 1
+            return true
+        }
+        return await withCheckedContinuation { waiting.append((runID, $0)) }
+    }
+
+    private func releaseSlot() {
+        slotsInUse -= 1
+        while slotsInUse < slotLimit, !waiting.isEmpty {
+            slotsInUse += 1
+            waiting.removeFirst().resume.resume(returning: true)
+        }
+    }
+
+    private func runHeadless(_ launch: Launch, prKey: String, runID: String) async {
+        guard sessions[prKey]?.cancelled == false, await acquireSlot(runID) else {
+            await finish(prKey: prKey, status: .cancelled)
+            return
+        }
+        defer { releaseSlot() }
+        guard sessions[prKey]?.cancelled == false else {
+            await finish(prKey: prKey, status: .cancelled)
+            return
+        }
+        let redactor = sessions[prKey]?.redactor ?? Redactor()
+        var outcome = HeadlessOutcome()
+        outcome.sessionID = launch.sessionID
+        do {
+            let transcript = try TranscriptWriter(launch.artifacts.stream, redactor: redactor)
+            let errors = try TranscriptWriter(launch.artifacts.errorOutput, redactor: redactor)
+            let (lines, continuation) = AsyncStream.makeStream(of: Data.self)
+            let splitter = LineSplitter { continuation.yield($0) }
+            let tail = Tail()
+            let process = try SystemProcessRunner().spawn(launch.spec) { stream, data in
+                if stream == .output {
+                    transcript.append(data)
+                    splitter.append(data)
+                } else {
+                    errors.append(data)
+                    tail.append(data)
+                }
+            }
+            sessions[prKey]?.process = process
+            if var run = try? await state.run(runID) {
+                run.status = .running
+                try? await state.save(run)
+                emit(.changed)
+            }
+            // Cancelled while the record was being written.
+            if sessions[prKey]?.cancelled == true { process.terminate() }
+            let timer = Task {
+                try await Task.sleep(for: launch.timeout)
+                self.timeOut(prKey)
+            }
+            let waiter = Task {
+                let status = await process.wait()
+                splitter.finish()
+                continuation.finish()
+                return status
+            }
+            for await line in lines {
+                if let text = launch.adapter.consume(line, into: &outcome) {
+                    emit(.output(runID: runID, text: redactor.redact(text)))
+                }
+            }
+            let status = await waiter.value
+            timer.cancel()
+            transcript.close()
+            errors.close()
+            await conclude(launch, prKey: prKey, runID: runID, outcome: outcome, status: status, errorOutput: tail.text)
+        } catch {
+            await finish(prKey: prKey, status: .failed, error: error.localizedDescription)
+        }
+    }
+
+    private func timeOut(_ prKey: String) {
+        sessions[prKey]?.timedOut = true
+        sessions[prKey]?.process?.terminate()
+    }
+
+    private func conclude(
+        _ launch: Launch, prKey: String, runID: String, outcome: HeadlessOutcome, status: Int32, errorOutput: String
+    ) async {
+        guard let session = sessions[prKey], let worktree = session.worktree else { return }
+        await session.monitor?.check()
+        if sessions[prKey]?.findings == nil, let message = outcome.finalMessage,
+           let block = FindingsParser.fencedBlock(in: message) {
+            try? SafeDirectory(worktree).write(Data(block.utf8), to: RunArtifacts.findingsPath)
+            await session.monitor?.check()
+        }
+        let findings = sessions[prKey]?.findings
+        let result: RunStatus
+        var reason: String?
+        if session.cancelled || sessions[prKey]?.cancelled == true {
+            result = .cancelled
+        } else if sessions[prKey]?.timedOut == true {
+            result = .failed
+            reason = "Timed out after \(launch.timeout.components.seconds / 60) minutes."
+        } else if findings?.document != nil {
+            result = .findingsReady
+        } else {
+            result = .failed
+            let said = [outcome.errorMessage, errorOutput.isEmpty ? nil : String(errorOutput.suffix(600))]
+                .compactMap { $0 }.joined(separator: "\n")
+            reason = launch.adapter.explain(errorOutput: said)
+                ?? findings?.problem
+                ?? (said.isEmpty ? "The agent exited with status \(status) without writing findings." : said)
+        }
+        await finish(
+            prKey: prKey, status: result, error: reason.map(session.redactor.redact), exitCode: status,
+            sessionID: outcome.sessionID, modelReported: outcome.modelReported
+        )
+    }
+
+    // MARK: Ending
+
+    /// The app calls this when a hosted terminal session has exited.
+    public func terminalEnded(runID: String, exitStatus: Int32?) async {
+        guard let session = sessions.values.first(where: { $0.runID == runID }) else { return }
+        await session.monitor?.check()
+        let prKey = session.prKey
+        let run = try? await state.run(runID)
+        var status: RunStatus
+        var reason: String?
+        if run?.status == .posted {
+            status = .posted
+        } else if sessions[prKey]?.findings?.document != nil {
+            status = .findingsReady
+        } else if sessions[prKey]?.cancelled == true {
+            status = .cancelled
+        } else if let exitStatus, exitStatus != 0 {
+            status = .failed
+            reason = exitStatus == 126
+                ? "The session couldn't enter its worktree."
+                : "The agent exited with status \(exitStatus) without writing findings."
+        } else {
+            status = .finished
+        }
+        await finish(prKey: prKey, status: status, error: reason, exitCode: exitStatus)
+    }
+
+    private func finish(
+        prKey: String, status: RunStatus, error: String? = nil, exitCode: Int32? = nil,
+        sessionID: String? = nil, modelReported: String? = nil
+    ) async {
+        guard let session = sessions[prKey] else { return }
+        await session.monitor?.stop()
+        await save(prKey: prKey)
+        let pr = try? await state.pr(prKey)
+        if var run = try? await state.run(session.runID) {
+            run.status = status
+            run.error = error
+            run.endedAt = dependencies.now()
+            run.sessionId = sessionID ?? run.sessionId
+            run.modelReported = modelReported ?? run.modelReported
+            try? await state.save(run)
+            if let ref = pr?.ref {
+                let artifacts = RunArtifacts(dependencies.paths.runDirectory(for: ref, runID: run.id))
+                if var meta = artifacts.meta {
+                    meta.endedAt = run.endedAt
+                    meta.exitCode = exitCode
+                    meta.sessionId = run.sessionId
+                    meta.modelReported = run.modelReported
+                    try? artifacts.write(meta, to: "meta.json")
+                }
+            }
+        }
+        if session.mode == .headless {
+            if status == .findingsReady {
+                await markReviewed(prKey: prKey, runID: session.runID, event: PatrolEvent(.reviewFinished, summary: "The review finished"))
+            } else if status == .failed {
+                try? await state.add(
+                    [PatrolEvent(.reviewFailed, summary: "The review failed")], prKey: prKey, at: dependencies.now()
+                )
+            }
+        }
+        let findings = sessions[prKey]?.findings
+        sessions[prKey] = nil
+        // Cleanup that waited for the session to end.
+        if let pr, pr.state != .open {
+            try? await dependencies.worktrees.remove(pr.ref)
+        }
+        if let findings, session.mode == .headless {
+            emit(.findings(findings))
+        }
+        emit(.changed)
+        if session.mode == .headless, status == .findingsReady, let findings {
+            await findingsHandler?(findings)
+        }
+    }
+
+    /// Stops a headless run. Terminal sessions are ended by their host, which then reports in.
+    public func cancel(runID: String) {
+        guard let session = sessions.values.first(where: { $0.runID == runID }) else { return }
+        sessions[session.prKey]?.cancelled = true
+        if let index = waiting.firstIndex(where: { $0.runID == runID }) {
+            waiting.remove(at: index).resume.resume(returning: false)
+        }
+        session.process?.terminate()
+    }
+
+    /// For quitting: ends every headless process.
+    public func cancelAll() async {
+        for session in sessions.values { cancel(runID: session.runID) }
+        for session in sessions.values {
+            if let process = session.process { _ = await process.wait() }
+        }
+    }
+}
+
+private final class LineSplitter: @unchecked Sendable {
+    // Guards `pending`.
+    private let lock = NSLock()
+    private var pending = Data()
+    private let onLine: @Sendable (Data) -> Void
+
+    init(onLine: @escaping @Sendable (Data) -> Void) {
+        self.onLine = onLine
+    }
+
+    func append(_ data: Data) {
+        lock.withLock {
+            pending.append(data)
+            while let newline = pending.firstIndex(of: 0x0a) {
+                let line = pending[pending.startIndex..<newline]
+                if !line.isEmpty { onLine(Data(line)) }
+                pending = Data(pending[pending.index(after: newline)...])
+            }
+        }
+    }
+
+    func finish() {
+        lock.withLock {
+            if !pending.isEmpty { onLine(pending) }
+            pending = Data()
+        }
+    }
+}
+
+/// The last few kilobytes of a stream.
+private final class Tail: @unchecked Sendable {
+    // Guards `data`.
+    private let lock = NSLock()
+    private var data = Data()
+
+    func append(_ more: Data) {
+        lock.withLock { data = Data((data + more).suffix(4000)) }
+    }
+
+    var text: String {
+        lock.withLock { String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+}

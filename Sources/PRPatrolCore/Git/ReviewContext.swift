@@ -36,12 +36,12 @@ public struct ThreadContext: Codable, Equatable, Sendable {
     public static func list(detail: PullRequestDetail?, tracked: [ThreadRecord], viewer: String?) -> [ThreadContext] {
         let origins = Dictionary(tracked.map { ($0.threadId, $0.origin) }, uniquingKeysWith: { first, _ in first })
         return (detail?.threads ?? []).compactMap { thread in
-            guard let origin = origins[thread.id] else { return nil }
+            // Read from the thread itself too, so one posted since the last poll isn't missed.
             var findingID: String?
-            if origin == .prpatrol, let first = thread.comments.first,
-               let viewer, first.author.caseInsensitiveCompare(viewer) == .orderedSame {
+            if let first = thread.comments.first, let viewer, first.author.caseInsensitiveCompare(viewer) == .orderedSame {
                 findingID = Marker.parse(first.body)?.findingID
             }
+            guard let origin = findingID != nil ? .prpatrol : origins[thread.id] else { return nil }
             return ThreadContext(
                 threadId: thread.id, origin: origin, findingId: findingID, path: thread.path, line: thread.line,
                 isResolved: thread.isResolved, isOutdated: thread.isOutdated,

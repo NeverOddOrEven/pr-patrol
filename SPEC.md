@@ -117,6 +117,7 @@ agents:
     orchestrator: { model: <slug>, effort: high, context: default }
     extraArgs: []
     timeoutMinutes: 60                # headless only
+    modelSlugs: []                    # (model, effort, context) → slug, §7.4
   copilot:
     binary: auto
     orchestrator: { model: <id>, effort: high, context: default }
@@ -207,7 +208,7 @@ Each event creates an unseen item. Dock badge = number of PRs with unseen items.
 - Review start:
   - `git fetch origin +refs/pull/<n>/head:refs/prpatrol/pr/<n>` and the base branch. This works for fork PRs.
   - If no worktree exists: `git worktree add --detach <path> <headSha>`. If one exists, remove it and add it again at the same path (this clears the previous `.prpatrol/` and any stale index flags).
-- Replace repo-level agent configuration in the worktree. Allow only instruction and rule files, taken from the base branch (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, `.cursorrules`, Copilot instruction files; VERIFY the list per agent). Remove everything else: hooks, MCP servers, settings, skills, commands, and subagent definitions, since those can run scripts from the worktree. Match paths at any depth with full Unicode case folding and normalization, as APFS does (`.curſor` opens `.cursor`). The PR's changes stay in the diff. Keep the replacements from showing as changes.
+- Replace repo-level agent configuration in the worktree. Allow only instruction and rule files, taken from the base branch (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursor/rules`, `.cursorrules`, Copilot instruction files; VERIFY the list per agent). Remove everything else: hooks, MCP servers, settings, skills, commands, and subagent definitions, since those can run scripts from the worktree. Match paths at any depth with full Unicode case folding and normalization, as APFS does (`.curſor` opens `.cursor`). The PR's changes stay in the diff. Keep the replacements from showing as changes.
 - PR-controlled symlinks must never redirect a write or delete outside the worktree, including writes to `.prpatrol/`.
 - Write `.prpatrol/context/`: diff against the merge base, changed-file list, PR metadata and description, and the PR's tracked threads (with PR Patrol finding IDs) so the orchestrator can check whether earlier findings are fixed.
 - After each run, copy `.prpatrol/` contents into `runs/.../<runId>/`.

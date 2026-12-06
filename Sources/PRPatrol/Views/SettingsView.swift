@@ -57,18 +57,6 @@ private struct GeneralSettings: View {
     }
 }
 
-private struct AgentSettings: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Section {
-            EnumPicker("Default agent", selection: model.binding(\.agents.defaultAgent))
-            LabeledContent("Denied commands", value: model.config.agents.deniedCommands.joined(separator: ", "))
-        }
-        EditInFileSection()
-    }
-}
-
 private struct NotificationSettings: View {
     @Environment(AppModel.self) private var model
 
@@ -124,18 +112,6 @@ private struct StorageSettings: View {
                 "Keep run history for \(model.config.storage.runRetentionDays) days",
                 value: model.binding(\.storage.runRetentionDays), in: 0...3650
             )
-        }
-    }
-}
-
-private struct EditInFileSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Section {
-            Button("Open config.yaml") { model.openConfigFile() }
-        } footer: {
-            Text("These settings are edited in config.yaml for now.")
         }
     }
 }

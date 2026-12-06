@@ -58,6 +58,15 @@ struct MainView: View {
                 ContentUnavailableView("No pull request selected", systemImage: "arrow.triangle.pull")
             }
         }
+        .confirmationDialog(
+            "This pull request already has a session.",
+            isPresented: .init(get: { model.sessionConflict != nil }, set: { if !$0 { model.sessionConflict = nil } }),
+            presenting: model.sessionConflict
+        ) { conflict in
+            Button("Switch to It") { model.detailTab = .terminal }
+            Button("End It and Start Fresh", role: .destructive) { model.replaceSession(conflict) }
+            Button("Cancel", role: .cancel) {}
+        }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}
         } message: {
