@@ -8,6 +8,14 @@ struct SessionConflict: Identifiable {
     var id: String { activeRunID }
 }
 
+/// A session whose PR has been closed or merged under it.
+struct ClosedSession: Identifiable {
+    var runID: String
+    var prKey: String
+    var title: String
+    var id: String { runID }
+}
+
 extension AppModel {
     func hasSession(_ prKey: String) -> Bool {
         activeSessions.contains { $0.prKey == prKey }
@@ -152,18 +160,22 @@ extension AppModel {
         }
     }
 
-    /// Asks about sessions whose PR has been closed or merged under them (SPEC §6).
-    func offerCleanup() {
-        for session in activeSessions where !askedAboutClosed.contains(session.runID) {
+    /// The next session to ask about, its PR having been closed or merged under it (SPEC §6).
+    /// The window asks: a modal alert from here would hold up the poll that found it.
+    var closedSession: ClosedSession? {
+        for session in activeSessions where !answeredAboutClosed.contains(session.runID) {
             guard let pr = overviews.first(where: { $0.id == session.prKey })?.pr, pr.state != .open else { continue }
-            askedAboutClosed.insert(session.runID)
-            let alert = NSAlert()
-            alert.messageText = "\(pr.repo)#\(pr.number) was \(pr.state == .merged ? "merged" : "closed")"
-            alert.informativeText = "A session is still running on it. Ending it also removes the worktree."
-            alert.addButton(withTitle: "End Session")
-            alert.addButton(withTitle: "Keep Open")
-            if alert.runModal() == .alertFirstButtonReturn { endSession(session.prKey) }
+            return ClosedSession(
+                runID: session.runID, prKey: session.prKey,
+                title: "\(pr.repo)#\(pr.number) was \(pr.state == .merged ? "merged" : "closed")"
+            )
         }
+        return nil
+    }
+
+    func answer(_ closed: ClosedSession, ending: Bool) {
+        answeredAboutClosed.insert(closed.runID)
+        if ending { endSession(closed.prKey) }
     }
 
     /// Ends every session, for quitting. Returns once they have gone or the patience runs out.
@@ -187,7 +199,8 @@ extension AppModel {
     }
 
     func cancelRun(_ run: RunRecord) {
-        if run.mode == .interactive {
+        // Asked of the session: a headless run continued in a terminal is in one too.
+        if activeSession(run.prKey)?.mode == .interactive {
             endSession(run.prKey)
         } else {
             Task { await services?.runs.cancel(runID: run.id) }

@@ -208,6 +208,15 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         #expect(await process.wait() == 128 + SIGKILL)
     }
 
+    // `killAll` itself isn't called here: it would take other tests' processes with it.
+    @Test func aSpawnedProcessIsKnownForAsLongAsItRuns() async throws {
+        let process = try SystemProcessRunner().spawn(ProcessSpec(executable: "/bin/sleep", arguments: ["30"])) { _, _ in }
+        #expect(ProcessGroup.isRunning(process.pid))
+        process.terminate()
+        _ = await process.wait()
+        #expect(!ProcessGroup.isRunning(process.pid))
+    }
+
     @Test func refusesToRunWhenTheDirectoryIsMissing() async {
         await #expect(throws: ProcessFailure.self) {
             try await runner.run(ProcessSpec(executable: "/bin/pwd", currentDirectory: URL(filePath: "/nonexistent-dir")))

@@ -8,7 +8,9 @@ public struct GitHubEndpoints: Equatable, Sendable {
 
     /// Host names are validated by `ConfigValidator` before they reach here.
     public init(host: String) {
-        isEnterprise = host.lowercased() != "github.com"
+        // Lowercased, as a credential's host is: git asks for a password by the URL's spelling.
+        let host = host.lowercased()
+        isEnterprise = host != "github.com"
         web = URL(string: "https://\(host)")!
         if isEnterprise {
             rest = URL(string: "https://\(host)/api/v3")!

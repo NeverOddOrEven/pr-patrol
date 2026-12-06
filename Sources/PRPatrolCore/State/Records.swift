@@ -151,6 +151,27 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var error: String?
     /// What was chosen for this run in particular.
     public var overrides: SettingsOverride?
+    /// How the run stood before it was last continued in a terminal, which is where it returns if
+    /// nothing new comes of that session. Kept afterwards as the sign that someone was present
+    /// for what the run wrote last.
+    public var beforeResume: Standing?
+
+    public struct Standing: Codable, Equatable, Sendable {
+        public var status: RunStatus
+        public var endedAt: Date?
+        public var error: String?
+
+        public init(status: RunStatus, endedAt: Date? = nil, error: String? = nil) {
+            self.status = status
+            self.endedAt = endedAt
+            self.error = error
+        }
+    }
+
+    /// Whether the run is in a terminal at the moment, having finished once already.
+    public var isResumed: Bool { status.isActive && beforeResume != nil }
+    /// Whether someone was at a terminal for the findings the run wrote last.
+    public var wasAttended: Bool { mode == .interactive || beforeResume != nil }
 
     public init(
         id: String, prKey: String, harnessId: String, harnessSha: String = "", agent: AgentKind,

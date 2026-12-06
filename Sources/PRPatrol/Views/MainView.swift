@@ -45,6 +45,7 @@ struct MainView: View {
 
     var body: some View {
         @Bindable var model = model
+        let closed = model.closedSession
         NavigationSplitView {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220)
@@ -89,6 +90,17 @@ struct MainView: View {
             Button("Keep Running", role: .cancel) {}
         } message: { _ in
             Text("The agent is stopped. Its transcript and any findings are kept.")
+        }
+        .confirmationDialog(
+            closed?.title ?? "",
+            // Answered by run, so that dismissing one can't answer for the next.
+            isPresented: .init(get: { closed != nil }, set: { if !$0, let closed { model.answer(closed, ending: false) } }),
+            presenting: closed
+        ) { closed in
+            Button("End Session", role: .destructive) { model.answer(closed, ending: true) }
+            Button("Keep Open", role: .cancel) {}
+        } message: { _ in
+            Text("A session is still running on it. Ending it also removes the worktree.")
         }
         .sheet(item: $model.runOptions) { RunOptionsSheet(request: $0) }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {

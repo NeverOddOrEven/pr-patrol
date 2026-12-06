@@ -52,8 +52,13 @@ public struct RunArtifacts: Sendable {
     public func capture(worktree: URL, redactor: Redactor, beforeLaunch: Bool = false) throws {
         let source = SafeDirectory(worktree)
         let destination = SafeDirectory(directory)
+        // Copied by name: the listing below stops at a limit, which the agent's own files can use up.
+        if let findings = try? source.read(Self.findingsPath, limit: Self.fileLimit) {
+            try destination.write(redactor.redact(findings), to: "findings.json", permissions: 0o600)
+        }
         for path in try source.files(under: WorktreeManager.scratch) {
             let name = String(path.dropFirst(WorktreeManager.scratch.count + 1))
+            if name == "findings.json" { continue }
             let isOurs = name == "prompt.md" || name.hasPrefix("context/")
             if isOurs, !beforeLaunch { continue }
             let data: Data
@@ -65,7 +70,7 @@ public struct RunArtifacts: Sendable {
                 guard let read = try? source.read(path, limit: Self.fileLimit) else { continue }
                 data = read
             }
-            let target = isOurs || name == "findings.json" ? name : "agent-files/\(name)"
+            let target = isOurs ? name : "agent-files/\(name)"
             try destination.write(redactor.redact(data), to: target, permissions: 0o600)
         }
     }

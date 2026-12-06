@@ -43,6 +43,20 @@ public struct ProcessFailure: LocalizedError {
 
 public enum ProcessGroup {
     private static let unfinished = Mutex<Set<pid_t>>([])
+    /// The leaders of spawned processes that haven't exited.
+    private static let running = Mutex<Set<pid_t>>([])
+
+    fileprivate static func started(_ leader: pid_t) {
+        running.withLock { _ = $0.insert(leader) }
+    }
+
+    fileprivate static func exited(_ leader: pid_t) {
+        running.withLock { _ = $0.remove(leader) }
+    }
+
+    static func isRunning(_ leader: pid_t) -> Bool {
+        running.withLock { $0.contains(leader) }
+    }
 
     /// SIGTERM to the group, then SIGKILL to whatever is left of it after the grace period.
     /// The leader going isn't enough: something it started may ignore SIGTERM.
@@ -66,6 +80,13 @@ public enum ProcessGroup {
     public static func killUnfinished() {
         unfinished.withLock { for leader in $0 { kill(-leader, SIGKILL) } }
     }
+
+    /// For the moment of quitting: nothing spawned may outlive the app, and a first clone can
+    /// run for an hour with nobody left to wait for it.
+    public static func killAll() {
+        killUnfinished()
+        running.withLock { for leader in $0 { kill(-leader, SIGKILL) } }
+    }
 }
 
 /// A child process that leads its own process group.
@@ -82,6 +103,7 @@ public final class SpawnedProcess: @unchecked Sendable {
 
     fileprivate init(pid: pid_t, output: Int32, error: Int32, onData: @escaping @Sendable (Stream, Data) -> Void) {
         self.pid = pid
+        ProcessGroup.started(pid)
         queue.sync {
             watch(output, .output, onData)
             watch(error, .error, onData)
@@ -89,6 +111,8 @@ public final class SpawnedProcess: @unchecked Sendable {
         Thread.detachNewThread { [self] in
             var status: Int32 = 0
             while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+            // Once reaped, the id can be given to another process.
+            ProcessGroup.exited(pid)
             let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
             queue.async { [self] in
                 exitStatus = code

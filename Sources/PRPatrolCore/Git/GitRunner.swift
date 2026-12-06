@@ -10,7 +10,9 @@ public struct GitCredential: Sendable {
     public var token: String
 
     public init(host: String, token: String) {
-        self.host = host
+        // Lowercased, as `GitHubEndpoints` spells it in the URLs git is given: the helper
+        // compares git's prompt with this exactly.
+        self.host = host.lowercased()
         self.token = token
     }
 }

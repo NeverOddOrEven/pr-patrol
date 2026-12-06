@@ -89,6 +89,20 @@ struct FakeRemote {
     }
 }
 
+/// Runs what it is given, keeping note of the arguments.
+private final class RecordingRunner: ProcessRunning, @unchecked Sendable {
+    // Guards `seen`.
+    private let lock = NSLock()
+    private var seen: [[String]] = []
+
+    func run(_ spec: ProcessSpec, timeout: Duration?) async throws -> ProcessResult {
+        lock.withLock { seen.append(spec.arguments) }
+        return try await SystemProcessRunner().run(spec, timeout: timeout)
+    }
+
+    var commands: [[String]] { lock.withLock { seen } }
+}
+
 private let base = "a\nb\nc\nif x:\n    one()\n    two()\ne\nf\ng\n"
 private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
 
@@ -442,6 +456,61 @@ private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
             try await remote.mirrors.lines(of: "b", at: String(repeating: "0", count: 40), in: remote.repo)
         }
     }
+
+    @Test func aFileTooLargeIsRefusedWithoutBeingRead() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["big.txt": String(repeating: "0123456789abcde\n", count: MirrorManager.lineLimit / 16 + 1)])
+        try await remote.commit("base")
+        let head = try await remote.openPR(1, files: ["b": "x\n"])
+        _ = try await remote.prepare(1)
+        let runner = RecordingRunner()
+        let source = remote.source.path
+        let mirrors = MirrorManager(
+            paths: remote.paths, git: GitRunner(runner: runner), tokens: NoTokens(), cloneURL: { _ in source }
+        )
+        await #expect(throws: FileTooLarge.self) { try await mirrors.lines(of: "big.txt", at: head, in: remote.repo) }
+        #expect(!runner.commands.contains { $0.contains("cat-file") })
+        #expect(try await mirrors.lines(of: "b", at: head, in: remote.repo) == ["x"])
+    }
+
+    @Test func clonesCutShortAreClearedAwayButNothingElse() async throws {
+        let remote = try await FakeRemote()
+        try await remote.commit("base")
+        try await remote.openPR(1, files: ["b": "x\n"])
+        _ = try await remote.prepare(1)
+        let mirror = remote.paths.mirror(for: remote.repo)
+        let enterprise = remote.paths.mirror(for: RepoRef(host: "ghe.example.com", owner: "org", name: "repo"))
+        let abandoned = [mirror, enterprise].map { $0.deletingLastPathComponent().appending(path: ".cloning-\(UUID().uuidString)") }
+        // Neither is where a clone is made, so neither is PR Patrol's to delete.
+        let others = [mirror.appending(path: ".cloning-inside"), remote.paths.mirrors.appending(path: ".cloning-above")]
+        for directory in abandoned + others {
+            try FileManager.default.createDirectory(at: directory.appending(path: "objects"), withIntermediateDirectories: true)
+        }
+        let removed = await remote.mirrors.removeAbandonedClones()
+        #expect(Set(removed.map(\.lastPathComponent)) == Set(abandoned.map(\.lastPathComponent)))
+        for directory in abandoned { #expect(!FileManager.default.fileExists(atPath: directory.path)) }
+        for directory in others { #expect(FileManager.default.fileExists(atPath: directory.path)) }
+        #expect(FileManager.default.fileExists(atPath: mirror.appending(path: "HEAD").path))
+    }
+
+    @Test func theCredentialAnswersForAHostHoweverItsNameIsCapitalized() async throws {
+        let temporary = try TemporaryDirectory()
+        // Stands in for git: asks the helper the way git does, for the URL it was given.
+        let script = try temporary.write("""
+        #!/bin/sh
+        for url; do :; done
+        "$GIT_ASKPASS" "Username for '$url': " && "$GIT_ASKPASS" "Password for 'https://x-access-token@${url#https://}': "
+
+        """, to: "git")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let repo = RepoRef(host: "GitHub.Example.com", owner: "o", name: "r")
+        let url = GitHubEndpoints(host: repo.host).cloneURL(for: repo)
+        #expect(url == "https://github.example.com/o/r.git")
+        let answers = try await GitRunner(executable: script.path).run(
+            [String(url.dropLast("/o/r.git".count))], credential: GitCredential(host: "GITHUB.example.com", token: "secret")
+        )
+        #expect(String(decoding: answers, as: UTF8.self) == "x-access-token\nsecret\n")
+    }
 }
 
 @Suite struct RunArtifactTests {
@@ -467,11 +536,25 @@ private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
         #expect(read("posted.json") == nil)
         #expect(read("agent-files/posted.json") == "forged")
         #expect(read("findings.json") == "{}")
+        #expect(read("agent-files/findings.json") == nil)
 
         let restored = temporary.path("restored")
         try FileManager.default.createDirectory(at: restored, withIntermediateDirectories: true)
         try artifacts.restore(into: restored)
         #expect(try String(contentsOf: restored.appending(path: ".prpatrol/context/diff.patch"), encoding: .utf8) == diff)
+    }
+}
+
+extension RunArtifactTests {
+    @Test func findingsAreKeptHoweverManyFilesTheAgentLeaves() throws {
+        let temporary = try TemporaryDirectory()
+        let artifacts = RunArtifacts(temporary.path("run"))
+        try FileManager.default.createDirectory(at: artifacts.directory, withIntermediateDirectories: true)
+        // More than a listing returns, in a folder that may well be listed first.
+        for number in 0..<2100 { try temporary.write("", to: "worktree/.prpatrol/a/\(number)") }
+        try temporary.write("{}", to: "worktree/.prpatrol/findings.json")
+        try artifacts.capture(worktree: temporary.path("worktree"), redactor: Redactor())
+        #expect(artifacts.findingsData == Data("{}".utf8))
     }
 }
 
@@ -484,6 +567,8 @@ private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
         (".claude/commands/x.md", .other), ("pkg/.mcp.json", .other), (".vscode/mcp.json", .other),
         (".github/hooks/h.json", .other), ("CLAUDE.local.md", .other), (".claude/skills/CLAUDE.md", .other),
         (".cur\u{17F}or/mcp.json", .other), (".mcp.j\u{17F}on", .other),
+        (".claude-plugin", .other), (".claude-plugin/plugin.json", .other), ("pkg/.claude-plugin/hooks/hooks.json", .other),
+        (".github/lsp.json", .other), ("pkg/.GitHub/LSP.json", .other),
     ])
     func classifies(path: String, kind: AgentConfigSanitizer.Kind) {
         #expect(AgentConfigSanitizer.classify(path) == kind)

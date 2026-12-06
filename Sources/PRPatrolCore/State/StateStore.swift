@@ -115,6 +115,9 @@ public actor StateStore {
         migrator.registerMigration("v3") { db in
             try db.alter(table: "runs") { $0.add(column: "overrides", .text) }
         }
+        migrator.registerMigration("v4") { db in
+            try db.alter(table: "runs") { $0.add(column: "beforeResume", .text) }
+        }
         return migrator
     }
 
@@ -300,13 +303,23 @@ public actor StateStore {
         try database.read { try FindingRecord.filter(Column("runId") == runID).fetchAll($0) }
     }
 
-    /// Runs left active by a quit or crash can't still be running.
+    /// Runs left active by a quit or crash can't still be running. One that had finished and was
+    /// only being continued in a terminal goes back to how it stood, rather than failing.
     public func failInterruptedRuns(at date: Date) throws {
         try database.write { db in
-            try db.execute(
-                sql: "UPDATE runs SET status = 'failed', endedAt = ?, error = 'PR Patrol quit during this run.' WHERE status IN ('preparing', 'queued', 'running')",
-                arguments: [date]
-            )
+            let active = [RunStatus.preparing, .queued, .running].map(\.rawValue)
+            for var run in try RunRecord.filter(active.contains(Column("status"))).fetchAll(db) {
+                if let before = run.beforeResume, !before.status.isActive {
+                    run.status = before.status
+                    run.endedAt = before.endedAt ?? date
+                    run.error = before.error
+                } else {
+                    run.status = .failed
+                    run.endedAt = date
+                    run.error = "PR Patrol quit during this run."
+                }
+                try run.update(db)
+            }
         }
     }
 }

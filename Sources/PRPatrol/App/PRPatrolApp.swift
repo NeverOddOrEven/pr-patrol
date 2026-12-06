@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.releaseSleep()
-        ProcessGroup.killUnfinished()
+        ProcessGroup.killAll()
     }
 
     // PR Patrol keeps watching repositories with its window closed.

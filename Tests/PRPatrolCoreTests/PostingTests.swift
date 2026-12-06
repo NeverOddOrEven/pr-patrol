@@ -588,6 +588,23 @@ private func input(
         #expect(await world.run.github.reviews.last?.event == nil)
     }
 
+    @Test func findingsFromAContinuedRunWaitToBeConfirmed() async throws {
+        let world = try await World()
+        let snapshot = try await world.review()
+        _ = try await world.run.coordinator.resume(runID: snapshot.runID)
+        guard case .held = await world.posting.automatic(snapshot) else {
+            Issue.record("posted without being confirmed")
+            return
+        }
+        // Still so once the session is over, for findings that were on their way.
+        await world.run.coordinator.terminalEnded(runID: snapshot.runID, exitStatus: 0)
+        guard case .held = await world.posting.automatic(snapshot) else {
+            Issue.record("posted without being confirmed")
+            return
+        }
+        #expect(await world.run.github.reviews.isEmpty)
+    }
+
     @Test func aStalePreviewIsNotSent() async throws {
         let world = try await World()
         let snapshot = try await world.review()

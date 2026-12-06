@@ -492,7 +492,7 @@ public actor PostingService {
         }
         let interactivePost = await config.current.config.review.interactivePost
         if run.postMode == .triage { return .held("Triage mode: choose what to post in the Findings tab.") }
-        if run.mode == .interactive, interactivePost == .confirm { return .held("Waiting for you to post.") }
+        if run.wasAttended, interactivePost == .confirm { return .held("Waiting for you to post.") }
         do {
             while true {
                 do {

@@ -13,6 +13,22 @@ private actor Received {
     func add(_ snapshot: FindingsSnapshot) { snapshots.append(snapshot) }
 }
 
+/// Holds back whoever waits at it until it is opened.
+private actor Gate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func pass() async {
+        if !isOpen { await withCheckedContinuation { waiting.append($0) } }
+    }
+
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+}
+
 let fakeAgent = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/fake-agent.sh")
     .standardizedFileURL.path
 
@@ -192,6 +208,20 @@ private func contents(_ url: URL) -> String {
         try await world.idle()
     }
 
+    @Test func aFinishedRunGivesUpItsSlotBeforeItsFindingsAreDealtWith() async throws {
+        let world = try await RunWorld(prs: [1, 2])
+        try await world.config.update { $0.review.maxConcurrent = 1 }
+        // Stands in for posting that takes its time.
+        let gate = Gate()
+        await world.coordinator.onFindings { _ in await gate.pass() }
+        let first = try await world.headless(1)
+        let second = try await world.headless(2)
+        #expect(try await world.wait(first).status == .findingsReady)
+        #expect(try await world.wait(second).status == .findingsReady)
+        await gate.open()
+        try await world.idle()
+    }
+
     @Test func aFailedStartIsRecordedAndFreesThePR() async throws {
         let world = try await RunWorld()
         try await world.config.update { $0.agents.claude.binary = "/nonexistent/claude" }
@@ -247,7 +277,47 @@ private func contents(_ url: URL) -> String {
         try await Task.sleep(for: .milliseconds(500))
         #expect(await world.snapshots.count == 1)
         #expect(await world.coordinator.findings(runID: id)?.document != nil)
+
+        // It is still the headless review it was, only with someone at it now.
+        let resumed = try #require(try await world.state.run(id))
+        #expect(resumed.status == .running)
+        #expect(resumed.mode == .headless)
+        #expect(resumed.isResumed)
+        #expect(resumed.wasAttended)
+        let overview = try #require(try await world.state.overviews().first)
+        #expect(PRChip.of(overview, sessionOpen: true) == .sessionOpen)
+
         await world.coordinator.terminalEnded(runID: id, exitStatus: 0)
+        let ended = try #require(try await world.state.run(id))
+        #expect(ended.status == .findingsReady)
+        #expect(RunRequest(repeating: ended).overrides.mode == .headless)
+    }
+
+    @Test func quittingDuringAContinuedSessionLeavesTheRunAsItStood() async throws {
+        let world = try await RunWorld(prs: [1, 2])
+        let id = try await world.headless(1)
+        _ = try await world.wait(id)
+        try await world.idle()
+        let posted = try #require(try await world.state.modifyRun(id) { $0.status = .posted })
+        _ = try await world.coordinator.resume(runID: id)
+        try await world.fake("slow")
+        let interrupted = try await world.headless(2)
+        _ = try await world.wait(interrupted) { $0.status == .running }
+
+        // What the next launch does.
+        try await world.state.failInterruptedRuns(at: Date())
+        let run = try #require(try await world.state.run(id))
+        #expect(run.status == .posted)
+        #expect(run.endedAt == posted.endedAt)
+        #expect(run.error == nil)
+        #expect(run.mode == .headless)
+        let other = try #require(try await world.state.run(interrupted))
+        #expect(other.status == .failed)
+        #expect(other.error == "PR Patrol quit during this run.")
+
+        await world.coordinator.terminalEnded(runID: id, exitStatus: 0)
+        await world.coordinator.cancelAll()
+        try await world.idle()
     }
 
     @Test func theTerminalCommandRefusesToStartElsewhere() async throws {

@@ -143,7 +143,13 @@ struct FindingsTab: View {
         let files = Dictionary(grouping: shown, by: \.path)
         return List {
             if !document.summary.isEmpty {
-                Section("Summary") { Text(LocalizedStringKey(document.summary)).textSelection(.enabled) }
+                Section("Summary") {
+                    Text(SafeMarkdown.attributed(document.summary)).textSelection(.enabled)
+                        .environment(\.openURL, OpenURLAction { url in
+                            model.openWeb(url.absoluteString)
+                            return .handled
+                        })
+                }
             }
             ForEach(files.keys.sorted(), id: \.self) { path in
                 Section(path) {

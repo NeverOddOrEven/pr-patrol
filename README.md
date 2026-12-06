@@ -168,7 +168,7 @@ Transcripts and run files contain the code under review and whatever the agent p
 
 What PR Patrol does to narrow this:
 
-- A pull request can't configure the agent reviewing it. Instruction and rule files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, Cursor rules, Copilot instructions) are taken from the base branch, and the repository's hooks, MCP servers, settings, skills, commands, and subagent definitions are removed from the worktree.
+- A pull request can't configure the agent reviewing it. Instruction and rule files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, Cursor rules, Copilot instructions) are taken from the base branch, and the repository's hooks, MCP and language servers, settings, skills, commands, and subagent definitions are removed from the worktree.
 - PR Patrol's GitHub token stays out of the config, logs, prompts, run files, and the agent's environment, and `GH_TOKEN`/`GITHUB_TOKEN` are removed from it.
 - The agent never needs GitHub: everything it reads is in the worktree, and only PR Patrol writes to GitHub, with a payload you can preview.
 - Text from a pull request is never spliced into a shell command, and the terminal refuses clipboard reads requested by the program in it.

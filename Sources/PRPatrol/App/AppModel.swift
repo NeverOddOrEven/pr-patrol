@@ -31,7 +31,8 @@ final class AppModel {
     var movedHead: MovedHead?
     /// The run whose findings were asked for; otherwise the newest with any.
     var shownRun: String?
-    @ObservationIgnored var askedAboutClosed: Set<String> = []
+    /// Sessions on a closed or merged PR that someone has answered for, by run.
+    var answeredAboutClosed: Set<String> = []
     var listedModels: [AgentKind: [String]] = [:]
     /// Copilot has no model list to ask for, so what has been used is offered again.
     private(set) var usedCopilotModels: Set<String> = []
@@ -103,9 +104,12 @@ final class AppModel {
         })
     }
 
-    /// Repairs worktrees after a move of the home, then removes orphans.
+    /// Clears interrupted clones, repairs worktrees after a move of the home, then removes orphans.
     private func tidyWorktrees() async {
         guard let services else { return }
+        for clone in await services.mirrors.removeAbandonedClones() {
+            await logger.log(.info, "Removed the interrupted clone at \(clone.path).")
+        }
         for repository in config.repositories {
             do {
                 try await services.worktrees.repair(repo: RepoRef(repository))
@@ -239,7 +243,6 @@ final class AppModel {
         }
         await reload()
         announce(results)
-        offerCleanup()
         await expireRuns()
         return PollOutcome(
             failed: results.contains { $0.error != nil },

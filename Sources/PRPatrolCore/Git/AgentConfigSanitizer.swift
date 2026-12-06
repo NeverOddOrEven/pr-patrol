@@ -22,14 +22,14 @@ public enum AgentConfigSanitizer {
                 return .other
             case ".cursor":
                 return rest.first == "rules" && rest.count > 1 ? .instructions : .other
-            case ".copilot", ".agents", ".codex":
+            case ".copilot", ".agents", ".codex", ".claude-plugin":
                 return .other
             case ".github":
                 if rest == ["copilot-instructions.md"] || (rest.first == "instructions" && rest.count > 1) {
                     return .instructions
                 }
                 if let next = rest.first,
-                   ["hooks", "agents", "skills", "prompts", "copilot", "chatmodes", "extensions", "mcp.json"].contains(next) {
+                   ["hooks", "agents", "skills", "prompts", "copilot", "chatmodes", "extensions", "mcp.json", "lsp.json"].contains(next) {
                     return .other
                 }
                 // A linked parent folder could smuggle any of the above in under another name.
@@ -42,7 +42,7 @@ public enum AgentConfigSanitizer {
         }
         switch parts.last {
         case "claude.md", "agents.md", "gemini.md", ".cursorrules": return .instructions
-        case "claude.local.md", ".mcp.json", ".claude-plugin": return .other
+        case "claude.local.md", ".mcp.json": return .other
         default: return nil
         }
     }

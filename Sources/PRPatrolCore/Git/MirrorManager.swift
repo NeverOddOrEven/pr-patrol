@@ -18,6 +18,9 @@ public actor MirrorManager {
     private let tokens: any TokenProviding
     private let cloneURL: @Sendable (RepoRef) -> String
     private let lock = KeyedLock()
+    private static let partialPrefix = ".cloning-"
+    /// The names of the partial clones in progress.
+    private var cloning: Set<String> = []
 
     public init(
         paths: AppPaths,
@@ -74,8 +77,12 @@ public actor MirrorManager {
         }
         try files.createDirectory(at: mirror.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Cloned beside the destination and renamed, so an interrupted clone isn't mistaken for a mirror.
-        let partial = mirror.deletingLastPathComponent().appending(path: ".cloning-\(UUID().uuidString)")
-        defer { try? files.removeItem(at: partial) }
+        let partial = mirror.deletingLastPathComponent().appending(path: "\(Self.partialPrefix)\(UUID().uuidString)")
+        cloning.insert(partial.lastPathComponent)
+        defer {
+            try? files.removeItem(at: partial)
+            cloning.remove(partial.lastPathComponent)
+        }
         _ = try await git.run(
             ["clone", "--bare", "--quiet", "--", cloneURL(repo), partial.path],
             credential: try await credential(for: host), timeout: .seconds(3600)
@@ -84,6 +91,31 @@ public actor MirrorManager {
         try files.moveItem(at: partial, to: mirror)
         try restoreConfiguration(of: repo)
         return mirror
+    }
+
+    /// Deletes what clones cut short by a quit or crash left behind, which their own cleanup never got to.
+    /// - Returns: The folders deleted.
+    @discardableResult
+    public func removeAbandonedClones() -> [URL] {
+        let files = FileManager.default
+        var removed: [URL] = []
+        // Owner folders are directly under `mirrors/`, or one level down for hosts other than github.com.
+        func visit(_ directory: URL, depth: Int) {
+            let entries = (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+            for entry in entries where (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                let name = entry.lastPathComponent
+                if name.hasPrefix(Self.partialPrefix) {
+                    guard depth > 0, !cloning.contains(name), AppPaths.isContained(entry, in: paths.mirrors),
+                          (try? files.removeItem(at: entry)) != nil
+                    else { continue }
+                    removed.append(entry)
+                } else if depth < 2, !name.hasSuffix(".git") {
+                    visit(entry, depth: depth + 1)
+                }
+            }
+        }
+        visit(paths.mirrors, depth: 0)
+        return removed
     }
 
     private func credential(for host: GitHubHost) async throws -> GitCredential {
@@ -129,6 +161,8 @@ public actor MirrorManager {
         }
     }
 
+    static let lineLimit = 10_000_000
+
     /// The lines of a file at a commit, or nil if there is no such file there.
     public func lines(of path: String, at revision: String, in repo: RepoRef) async throws -> [String]? {
         guard revision.wholeMatch(of: /[0-9a-f]{40,64}/) != nil else {
@@ -137,15 +171,17 @@ public actor MirrorManager {
         return try await exclusively(repo) { [self] in
             try await restoreConfiguration(of: repo)
             let mirror = paths.mirror(for: repo)
-            // Asked first, so that a failure to read isn't taken for a missing file.
+            // Asked first, so that a failure to read isn't taken for a missing file, and with the
+            // size, so that a file too large is refused before any of it is read.
             let entry = try await git.run(
-                ["--git-dir", mirror.path, "--literal-pathspecs", "ls-tree", "-z", revision, "--", path]
+                ["--git-dir", mirror.path, "--literal-pathspecs", "ls-tree", "-l", "-z", revision, "--", path]
             )
-            guard let header = String(decoding: entry, as: UTF8.self).split(separator: "\t").first,
-                  header.split(separator: " ").dropFirst().first == "blob"
-            else { return nil }
+            guard let header = String(decoding: entry, as: UTF8.self).split(separator: "\t").first else { return nil }
+            let fields = header.split(separator: " ")
+            guard fields.count == 4, fields[1] == "blob" else { return nil }
+            if let size = Int(fields[3]), size > Self.lineLimit { throw FileTooLarge() }
             let data = try await git.run(["--git-dir", mirror.path, "cat-file", "blob", "\(revision):\(path)"])
-            guard data.count <= 10_000_000 else { throw FileTooLarge() }
+            guard data.count <= Self.lineLimit else { throw FileTooLarge() }
             var lines = data.split(separator: 0x0a, omittingEmptySubsequences: false)
                 .map { String(decoding: $0, as: UTF8.self) }
             if lines.last?.isEmpty == true { lines.removeLast() }

@@ -350,9 +350,11 @@ public actor RunCoordinator {
             )
             try checkNotCancelled(run.prKey)
 
+            // Kept with the run, so that quitting during the session doesn't cost it what it had
+            // come to. Its mode stays what the review was: reviewing again repeats that.
             let restoredStatus = run.status
+            run.beforeResume = RunRecord.Standing(status: run.status, endedAt: run.endedAt, error: run.error)
             run.status = .running
-            run.mode = .interactive
             run.endedAt = nil
             run.error = nil
             try await state.save(run)
@@ -447,7 +449,8 @@ public actor RunCoordinator {
             await finish(prKey: prKey, status: .cancelled)
             return
         }
-        defer { releaseSlot() }
+        var holdsSlot = true
+        defer { if holdsSlot { releaseSlot() } }
         guard sessions[prKey]?.cancelled == false else {
             await finish(prKey: prKey, status: .cancelled)
             return
@@ -495,6 +498,10 @@ public actor RunCoordinator {
             }
             let status = await waiter.value
             timer.cancel()
+            // Given back now that the agent has gone: what follows can include posting, and a
+            // queued review shouldn't wait on that.
+            holdsSlot = false
+            releaseSlot()
             transcript.close()
             errors.close()
             await conclude(launch, prKey: prKey, runID: runID, outcome: outcome, status: status, errorOutput: tail.text)
@@ -556,6 +563,7 @@ public actor RunCoordinator {
             status = .posted
         } else if let restored = sessions[prKey]?.restoredStatus {
             status = restored
+            reason = run?.beforeResume?.error
         } else if sessions[prKey]?.findings?.document != nil {
             status = .findingsReady
         } else if sessions[prKey]?.cancelled == true {

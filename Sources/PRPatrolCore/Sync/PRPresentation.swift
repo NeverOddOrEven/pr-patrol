@@ -32,7 +32,7 @@ public enum PRChip: Equatable, Sendable {
         if pr.state == .merged { return .merged }
         if pr.state == .closed { return .closed }
         let run = overview.latestRun
-        if let run, run.status.isActive, run.mode == .headless { return .reviewing(since: run.startedAt) }
+        if let run, run.status.isActive, run.mode == .headless, !run.isResumed { return .reviewing(since: run.startedAt) }
         if run?.status == .findingsReady { return .findingsReady }
         if sessionOpen { return .sessionOpen }
         if run?.status == .failed { return .failed }

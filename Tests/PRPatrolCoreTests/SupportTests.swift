@@ -142,3 +142,23 @@ import Testing
         }
     }
 }
+
+@Suite struct SafeMarkdownTests {
+    private func links(_ text: String) -> [String] {
+        SafeMarkdown.attributed(text).runs.compactMap { $0.link?.absoluteString }
+    }
+
+    @Test func keepsOnlyLinksToHTTPS() {
+        let text = "See [the docs](https://example.com/a), [report](file:///tmp/report.command), "
+            + "[app](x-apple.systempreferences:com.apple.preference), [plain](http://example.com), "
+            + "[relative](docs/a.md) and <FILE:///tmp/b>."
+        #expect(links(text) == ["https://example.com/a"])
+        #expect(String(SafeMarkdown.attributed(text).characters).contains("report"))
+    }
+
+    @Test func keepsStylingAndLineBreaks() {
+        let result = SafeMarkdown.attributed("one **two**\n\nthree")
+        #expect(String(result.characters) == "one two\n\nthree")
+        #expect(result.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
+    }
+}
