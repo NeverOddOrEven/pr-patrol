@@ -102,6 +102,13 @@ public actor RunCoordinator {
             .sorted { $0.runID < $1.runID }
     }
 
+    /// The headless runs waiting for a place, next first.
+    public func queue() -> [QueuedRun] {
+        waiting.enumerated().compactMap { index, waiter in
+            sessions.values.first { $0.runID == waiter.runID }.map { QueuedRun(runID: waiter.runID, prKey: $0.prKey, position: index + 1) }
+        }
+    }
+
     public func busyPRs() -> Set<String> {
         Set(sessions.keys)
     }
@@ -449,7 +456,10 @@ public actor RunCoordinator {
             slotsInUse += 1
             return true
         }
-        return await withCheckedContinuation { waiting.append((runID, $0)) }
+        return await withCheckedContinuation {
+            waiting.append((runID, $0))
+            emit(.changed)
+        }
     }
 
     private func releaseSlot() {
@@ -458,6 +468,7 @@ public actor RunCoordinator {
             slotsInUse += 1
             waiting.removeFirst().resume.resume(returning: true)
         }
+        emit(.changed)
     }
 
     private func runHeadless(_ launch: Launch, prKey: String, runID: String) async {
@@ -668,6 +679,7 @@ public actor RunCoordinator {
         sessions[session.prKey]?.cancelled = true
         if let index = waiting.firstIndex(where: { $0.runID == runID }) {
             waiting.remove(at: index).resume.resume(returning: false)
+            emit(.changed)
         }
         return session.process?.terminate(grace: grace)
     }

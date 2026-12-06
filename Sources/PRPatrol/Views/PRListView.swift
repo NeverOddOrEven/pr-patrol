@@ -11,7 +11,8 @@ struct PRListView: View {
             if let error = model.configState.error {
                 ConfigErrorBanner(message: error)
             }
-            List(items, selection: Binding(get: { model.selectedPR }, set: { select($0) })) { overview in
+            if case .sessions = model.sidebar { QueuePanel() }
+            List(items, selection: Binding(get: { selection }, set: { select($0) })) { overview in
                 PRRow(overview: overview, sessionOpen: model.hasSession(overview.id), attention: model.attention(overview))
                     .tag(overview.id)
                     .contextMenu { PRMenu(overview: overview) }
@@ -46,6 +47,11 @@ struct PRListView: View {
             ToolbarItem {
                 Button("Mark All Seen", systemImage: "eye") { model.markAllSeen() }
             }
+            if model.batchCandidates.count > 1 {
+                ToolbarItem {
+                    Button("Review \(model.batchCandidates.count) Selected…", systemImage: "play.circle") { model.showBatch() }
+                }
+            }
         }
     }
 
@@ -55,7 +61,18 @@ struct PRListView: View {
         return "Nothing here."
     }
 
-    private func select(_ key: String?) {
+    private var selection: Set<String> {
+        model.multiSelection.isEmpty ? Set(model.selectedPR.map { [$0] } ?? []) : model.multiSelection
+    }
+
+    private func select(_ keys: Set<String>) {
+        if keys.count > 1 {
+            model.toggleSelected(keys)
+            model.selectedPR = nil
+            return
+        }
+        model.toggleSelected([])
+        let key = keys.first
         model.selectedPR = key
         if let key { model.markSeen(key) }
     }
@@ -68,6 +85,10 @@ struct PRMenu: View {
 
     var body: some View {
         let preferences = overview.preferences
+        if model.batchCandidates.count > 1, model.multiSelection.contains(overview.id) {
+            Button("Review \(model.batchCandidates.count) Selected…") { model.showBatch() }
+            Divider()
+        }
         if preferences.snoozeSha != nil || preferences.snoozeUntil != nil {
             Button("Stop Snoozing") { model.clearSnooze(overview.id) }
         } else {

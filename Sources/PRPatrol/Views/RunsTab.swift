@@ -56,7 +56,9 @@ private struct RunRow: View {
                     }
                     if run.status == .failed || run.status == .cancelled {
                         Button("Retry") { model.reviewAgain(run.id) }
-                        .disabled(overview.pr.state != .open)
+                            .disabled(overview.pr.state != .open)
+                        Button("Retry with…") { model.retryWithOptions(run) }
+                            .disabled(overview.pr.state != .open)
                     }
                 }
                 if let directory = model.runDirectory(run) {
@@ -66,6 +68,9 @@ private struct RunRow: View {
             }
             .buttonStyle(.link)
             if showsRecord {
+                let logs = model.runLogs(run)
+                if let errors = logs.errors { LogExcerpt(title: "End of the error output", text: errors) }
+                if let transcript = logs.transcript { LogExcerpt(title: "End of the transcript", text: transcript) }
                 let record = model.runRecord(run)
                 if record.launch == nil && record.instructions == nil {
                     Text("This run was made before its setup was kept.").font(.caption).foregroundStyle(.secondary)
@@ -93,5 +98,22 @@ private struct RunRow: View {
         parts.append("context \(run.context)")
         parts.append("post \(run.postMode.rawValue)")
         return parts.joined(separator: " · ")
+    }
+}
+
+
+/// The last of a log, as plain text.
+private struct LogExcerpt: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        DisclosureGroup(title) {
+            ScrollView {
+                Text(text).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 160)
+        }
+        .font(.caption)
     }
 }

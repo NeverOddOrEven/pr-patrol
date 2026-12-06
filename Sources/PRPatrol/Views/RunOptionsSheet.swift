@@ -3,6 +3,8 @@ import SwiftUI
 
 struct RunOptionsRequest: Identifiable {
     var prKey: String
+    /// A run to fill the sheet in from, as for "Retry with…".
+    var seed: RunRequest?
     var id: String { prKey }
 }
 
@@ -103,6 +105,7 @@ struct RunOptionsSheet: View {
         }
         .formStyle(.grouped)
         .frame(width: 560, height: 620)
+        .onAppear(perform: applySeed)
         .task(id: BriefingKey(harness: chosenHarness, settings: settings)) {
             guard let harness = harnesses.first(where: { $0.id == chosenHarness }) else { briefing = nil; return }
             briefing = await model.briefing(prKey: request.prKey, harness: harness, settings: settings)
@@ -110,13 +113,24 @@ struct RunOptionsSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Review") {
+                Button(request.seed == nil ? "Review" : "Retry") {
                     dismiss()
                     model.review(request.prKey, harness: harnessID, overrides: overrides)
                 }
                 .disabled(problem != nil)
             }
         }
+    }
+
+    private func applySeed() {
+        guard let seed = request.seed, harnessID == nil, agent == nil else { return }
+        harnessID = seed.harnessID
+        agent = seed.overrides.agent
+        mode = seed.overrides.mode
+        postMode = seed.overrides.postMode
+        modelName = seed.overrides.orchestrator?.model
+        effort = seed.overrides.orchestrator?.effort
+        context = seed.overrides.orchestrator?.context
     }
 
     private struct BriefingKey: Equatable {

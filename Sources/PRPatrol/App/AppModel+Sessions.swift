@@ -33,6 +33,7 @@ extension AppModel {
                 switch update {
                 case .changed:
                     activeSessions = await runs.openSessions()
+                    queuedRuns = await runs.queue()
                     applySleepPolicy()
                     runsRevision += 1
                     await reload()
@@ -93,6 +94,7 @@ extension AppModel {
                 case .background:
                     terminals.close(request.prKey)
                 }
+                checkPendingReview(request.prKey)
             } catch let error as RunError where error.activeRunID != nil {
                 sessionConflict = SessionConflict(request: request, activeRunID: error.activeRunID ?? "")
             } catch is CancellationError {

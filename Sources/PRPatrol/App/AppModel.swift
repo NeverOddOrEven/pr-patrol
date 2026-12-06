@@ -50,6 +50,13 @@ final class AppModel {
     /// Copilot has no model list to ask for, so what has been used is offered again.
     private(set) var usedCopilotModels: Set<String> = []
     var runOptions: RunOptionsRequest?
+    /// Pull requests picked together in the list, when there is more than one.
+    var multiSelection: Set<String> = []
+    var batchRequest: BatchRequest?
+    var queuedRuns: [QueuedRun] = []
+    /// Pull requests found to have a pending review of mine when a review started.
+    var pendingReviewWarnings: Set<String> = []
+    var fixItRequest: FixItRequest?
     /// The PR whose session someone asked to end, until they confirm.
     var endingSession: String?
     private(set) var preventingSleep = false

@@ -497,6 +497,12 @@ public actor PostingService {
         if let pr = try await state.pr(run.prKey) { await pin(pr.ref, sha: run.headSha) }
     }
 
+    /// Whether the viewer already has a pending review on the pull request, for a warning that must never hold anything up.
+    public func hasPendingReview(prKey: String) async -> Bool {
+        guard let (pr, client) = try? await target(prKey), let viewer = try? await client.viewerLogin() else { return false }
+        return ((try? await client.pendingReviewID(on: pr.ref, by: viewer)) ?? nil) != nil
+    }
+
     // MARK: Replying to and resolving threads, one explicit click at a time
 
     /// What a reply would send, exactly. Only one of these can be sent, so the text shown is the text sent.

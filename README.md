@@ -81,6 +81,8 @@ open build/PRPatrol.app --args -prpatrolHome /path/to/scratch/home
 - If the findings don't all fit in one review, it says how many were left out; post again to send them.
 - **After a push:** a pull request updated since your review lists the files changed since the commit you reviewed (kept even through a force-push), links GitHub's comparison, and says for each open thread of yours whether its quoted code changed. **Re-check Earlier Findings** runs a short review that only says whether those were fixed.
 - **Threads:** an open thread can be replied to or resolved from the Threads tab. A reply is shown exactly as it will be posted and only goes after you press Send; known secrets are removed from it.
+- **Batches:** select several pull requests and choose **Review N Selected**. They run in the background, a few at a time (waiting runs are listed under Sessions, where each can be cancelled), and by default hold their findings for you to pick.
+- **When something goes wrong:** the Runs tab shows the end of a run's error output and transcript, **Retry with…** opens Run Options filled in from the run, and for unusable findings **Ask the Agent to Fix It** shows what it will type into the session and sends it only when you confirm. A banner appears if the pull request is pushed to during a review, and Overview warns when you already have a pending review.
 - **Retry** and **Start a Fresh Session** reuse the earlier run's agent, mode, post mode, and overrides.
 - You aren't notified of your own merging or closing, or of changes pushed to your own pull requests (including a teammate's push).
 - PR Patrol stops rather than posting if you already have a pending review on the pull request, and asks first if the head has moved since the review.

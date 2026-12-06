@@ -57,7 +57,10 @@ struct FindingsBanner: View {
             Banner(symbol: "exclamationmark.triangle.fill", tint: .yellow) {
                 Text("findings.json can't be used yet.").bold()
                 Text(problem).font(.callout).textSelection(.enabled)
-            } actions: {}
+            } actions: {
+                Button("Ask the Agent to Fix It…") { model.askToFix(snapshot) }
+                    .help("Shows exactly what would be sent to the agent. Nothing is typed until you confirm.")
+            }
         }
     }
 

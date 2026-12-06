@@ -1,0 +1,129 @@
+import PRPatrolCore
+import SwiftUI
+
+/// Shows what would be typed into the agent's session. It goes only when asked.
+struct FixItSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let request: FixItRequest
+
+    var body: some View {
+        let live = model.hasLiveSession(runID: request.runID)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(live ? "This will be typed into the agent's session:" : "This session has ended.").font(.headline)
+            if live {
+                ScrollView { Text(request.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(minHeight: 80, maxHeight: 200)
+                    .padding(6)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                Text("It is typed as a single line and sent with Return, as if you had written it. The agent may then rewrite findings.json.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("Continue the run in a terminal first, then ask again from the banner.").foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                if live {
+                    Button("Send to Agent") {
+                        model.sendFix(request)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Continue in Terminal") {
+                        dismiss()
+                        model.continueInTerminal(runID: request.runID, prKey: request.prKey)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding()
+        .frame(width: 520)
+    }
+}
+
+/// Confirms a batch: how many, which harness and agent, and what happens to the findings.
+struct BatchSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let request: BatchRequest
+    @State private var harnessID = ""
+    @State private var agent: AgentKind?
+    @State private var postMode: PostMode = .triage
+
+    private var harnesses: [Harness] { model.library.entries.compactMap(\.harness) }
+
+    var body: some View {
+        let defaultAgent = model.config.agents.defaultAgent
+        Form {
+            Section {
+                Text("\(request.prKeys.count) pull requests will be reviewed in the background, a few at a time.")
+                Picker("Harness", selection: $harnessID) {
+                    Text("Each repository's default").tag("")
+                    ForEach(harnesses, id: \.id) { Text($0.name).tag($0.id) }
+                }
+                Picker("Agent", selection: Binding(get: { agent ?? defaultAgent }, set: { agent = $0 })) {
+                    ForEach(AgentKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("When they finish", selection: $postMode) {
+                    Text("Hold findings for me to pick (triage)").tag(PostMode.triage)
+                    Text("Create a pending review (pending)").tag(PostMode.pending)
+                    Text("Post a review straight away (comment)").tag(PostMode.comment)
+                }
+            }
+            if postMode == .comment {
+                Text("Findings will be posted to GitHub without you reading them first.").foregroundStyle(.orange)
+            }
+            Section("Pull requests") {
+                ForEach(request.prKeys, id: \.self) { key in
+                    Text(model.overviews.first { $0.id == key }.map { "\($0.pr.repo)#\($0.pr.number)  \($0.pr.title)" } ?? key)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520, height: 460)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Review \(request.prKeys.count)") {
+                    dismiss()
+                    model.reviewBatch(BatchReview(
+                        prKeys: request.prKeys, harnessID: harnessID.isEmpty ? nil : harnessID, agent: agent, postMode: postMode
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/// The headless runs waiting for a free place, in order.
+struct QueuePanel: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if !model.queuedRuns.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Waiting for a free place").font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(model.queuedRuns) { run in
+                    HStack {
+                        Text("\(run.position)").monospacedDigit().foregroundStyle(.secondary)
+                        Text(title(run.prKey)).lineLimit(1)
+                        Spacer()
+                        Button("Cancel") { model.cancelQueued(run) }.buttonStyle(.link)
+                    }
+                    .font(.callout)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+        }
+    }
+
+    private func title(_ key: String) -> String {
+        model.overviews.first { $0.id == key }.map { "\($0.pr.repo)#\($0.pr.number)  \($0.pr.title)" } ?? key
+    }
+}

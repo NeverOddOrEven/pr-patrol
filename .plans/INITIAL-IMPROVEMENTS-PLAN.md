@@ -1,6 +1,6 @@
 # PR Patrol — Improvements Plan
 
-Status: **approved 2026-12-06; Phases 1–5 and work item C done (tests 203 → 312, 38 → 60 suites); running Phases 6–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
+Status: **approved 2026-12-06; Phases 1–6 and work item C done; running Phases 7–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 
@@ -357,3 +357,9 @@ Plain language, each phase:
 - **Compiled only:** the "Since your review" Overview section, Reply…/Resolve… on the Threads tab with the preview sheet and confirmation, the "Re-check earlier findings" notification action.
 - **Changed from the plan:** the pin is set at the three "reviewed" triggers, but failing to pin never fails the post. The re-check harness is offered from the Overview section and the notification, not from the list chip. The notification action shows only when a push is all that happened.
 - **Not done:** reply/resolve are offered only when the thread has a first comment with a database id and the PR is open.
+
+### Phase 6 (2026-12-06)
+- **Works, checked by tests:** head-drift detection (only for an active run on an open PR whose head differs); the fix-it message is one plain line, control characters removed, length-capped; log tails are the last bytes, redacted, without control characters and with the cut first line dropped; batch requests are headless and `triage` by default, deduplicated, and a batch run's findings are held by the posting service; queue positions in order, cancelling a middle run renumbers the rest and it never starts; pending-review check is quiet on failure or for an unknown PR.
+- **Compiled only:** the inspector's log excerpts, Retry with… (Run Options seeded from the run, button reads "Retry"), the Ask the Agent to Fix It banner button and its sheet, typing into the live session (a line, then Return 200 ms later), the head-drift banner on Terminal, the pending-review banner on Overview, multi-select in the list with Review N Selected, the batch sheet, the queue panel under Sessions.
+- **Changed from the plan:** the queue is a view over the coordinator's existing waiting list (it now announces changes), and cancelling a queued run already worked, so only tests were added for it. A batch skips a pull request that already has a session and says how many.
+- **Open:** Return after the typed line is sent as a separate keystroke because a TUI may treat text and newline arriving together as a paste; not verified against any real agent.

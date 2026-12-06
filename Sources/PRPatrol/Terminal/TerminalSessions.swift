@@ -61,6 +61,17 @@ final class TerminalSession: Identifiable {
         return ProcessGroup.end(pid, grace: grace)
     }
 
+    /// Types a line into the session, then presses Return a moment later so a terminal program takes it as typed.
+    func type(line: String) {
+        guard isRunning else { return }
+        view.process.send(data: ArraySlice(Array(line.utf8)))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let self, isRunning else { return }
+            view.process.send(data: ArraySlice([0x0D]))
+        }
+    }
+
     func find() {
         let item = NSMenuItem()
         item.tag = NSTextFinder.Action.showFindInterface.rawValue

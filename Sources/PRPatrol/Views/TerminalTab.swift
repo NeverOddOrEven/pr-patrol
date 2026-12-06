@@ -12,6 +12,17 @@ struct TerminalTab: View {
         let terminal = model.terminals.byPR[prKey]
         let session = model.activeSession(prKey)
         VStack(spacing: 0) {
+            if let latest, let drift = HeadDrift.of(run: latest, pr: overview.pr) {
+                Banner(symbol: "arrow.triangle.2.circlepath", tint: .orange) {
+                    Text("The pull request was pushed to after this review started.").bold()
+                    Text("Reviewing @\(shortSHA(drift.reviewing)); the pull request is now at @\(shortSHA(drift.current)). Findings may not fit the new code.")
+                        .font(.callout)
+                } actions: {
+                    if let compare = FindingLinks.compare(prURL: overview.pr.url, from: drift.reviewing, to: drift.current) {
+                        Button("Compare on GitHub") { model.openWeb(compare.absoluteString) }
+                    }
+                }
+            }
             if let runID = terminal?.runID ?? session?.runID ?? latest?.id, let snapshot = model.findings[runID] {
                 FindingsBanner(snapshot: snapshot)
             }

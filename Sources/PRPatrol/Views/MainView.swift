@@ -70,6 +70,12 @@ struct MainView: View {
             if let overview = model.selectedOverview {
                 PRDetailView(overview: overview)
                     .id(overview.id)
+            } else if model.batchCandidates.count > 1 {
+                ContentUnavailableView {
+                    Label("\(model.batchCandidates.count) pull requests selected", systemImage: "square.stack")
+                } actions: {
+                    Button("Review Them…") { model.showBatch() }
+                }
             } else {
                 ContentUnavailableView("No pull request selected", systemImage: "arrow.triangle.pull")
             }
@@ -128,6 +134,8 @@ struct MainView: View {
             Text("A session is still running on it. Ending it also removes the worktree.")
         }
         .sheet(item: $model.runOptions) { RunOptionsSheet(request: $0) }
+        .sheet(item: $model.batchRequest) { BatchSheet(request: $0) }
+        .sheet(item: $model.fixItRequest) { FixItSheet(request: $0) }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}
         } message: {

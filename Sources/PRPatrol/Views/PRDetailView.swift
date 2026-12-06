@@ -26,6 +26,15 @@ struct PRDetailView: View {
                     Button("Dismiss") { model.sessionNotice = nil }
                 }
             }
+            if model.detailTab == .overview, model.pendingReviewWarnings.contains(overview.id) {
+                Banner(symbol: "exclamationmark.triangle.fill", tint: .yellow) {
+                    Text("You already have a pending review on this pull request.").bold()
+                    Text("Posting stops until you submit or discard it on GitHub.").font(.callout)
+                } actions: {
+                    Button("Open on GitHub") { model.openWeb(overview.pr.url) }
+                    Button("Dismiss") { model.pendingReviewWarnings.remove(overview.id) }
+                }
+            }
             Divider()
             Group {
                 switch model.detailTab {
