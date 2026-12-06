@@ -8,11 +8,13 @@ struct SettingsView: View {
             Tab("GitHub", systemImage: "network") { SettingsPane { GitHubSettings() } }
             Tab("Agents", systemImage: "cpu") { SettingsPane { AgentSettings() } }
             Tab("Repositories", systemImage: "folder") { SettingsPane { RepositorySettings() } }
-            Tab("Harnesses", systemImage: "doc.text") { HarnessSettings() }
+            Tab("Harnesses", systemImage: "doc.text") {
+                HarnessSettings()
+            }
             Tab("Notifications", systemImage: "bell") { SettingsPane { NotificationSettings() } }
             Tab("Storage", systemImage: "internaldrive") { SettingsPane { StorageSettings() } }
         }
-        .frame(width: 640, height: 480)
+        .frame(width: 780, height: 580)
     }
 }
 
@@ -64,16 +66,6 @@ private struct AgentSettings: View {
             LabeledContent("Denied commands", value: model.config.agents.deniedCommands.joined(separator: ", "))
         }
         EditInFileSection()
-    }
-}
-
-private struct HarnessSettings: View {
-    var body: some View {
-        ContentUnavailableView(
-            "Harnesses",
-            systemImage: "doc.text",
-            description: Text("Harness management isn't built yet.")
-        )
     }
 }
 

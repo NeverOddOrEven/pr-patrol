@@ -10,6 +10,9 @@ struct PRPatrolApp: App {
                 .environment(delegate.model)
         }
         .defaultSize(width: 1100, height: 700)
+        .commands {
+            TextEditingCommands()
+        }
 
         Settings {
             SettingsView()

@@ -8,6 +8,7 @@ final class AppModel {
     private(set) var overviews: [PROverview] = []
     private(set) var repoRecords: [RepoRecord] = []
     private(set) var pollStatus = PollStatus()
+    let library: HarnessLibrary
     var sidebar: SidebarItem = .needsAttention
     var selectedPR: String?
     var detailTab: DetailTab = .overview
@@ -31,6 +32,7 @@ final class AppModel {
             .map { URL(filePath: $0, directoryHint: .isDirectory) } ?? AppPaths.defaultRoot
         let paths = AppPaths(root: root)
         self.paths = paths
+        library = HarnessLibrary(paths: paths)
         store = ConfigStore(paths: paths)
         logger = FileLogger(directory: paths.logs)
     }
@@ -45,6 +47,7 @@ final class AppModel {
             await report(state)
             let services = try await Services(paths: paths, configStore: store, logger: logger)
             self.services = services
+            library.open(paths)
             try await services.state.failInterruptedRuns(at: Date())
         } catch {
             await fail("Couldn't open the PR Patrol home at \(paths.root.path): \(error.localizedDescription)")
@@ -287,5 +290,23 @@ extension AppModel {
         } catch {
             return error.localizedDescription
         }
+    }
+}
+
+// MARK: - Suggestions for agent settings
+
+extension AppModel {
+    func knownModels(for agent: AgentKind) -> [String] {
+        let configured = [config.agents[agent].orchestrator.model].compactMap { $0 }
+        let fromHarnesses = library.entries.compactMap(\.harness).filter { $0.defaults.agent == agent }.compactMap(\.defaults.model)
+        return Set(configured + fromHarnesses).filter { !$0.isEmpty }.sorted()
+    }
+
+    func knownEfforts(for agent: AgentKind) -> [String] {
+        ["low", "medium", "high"]
+    }
+
+    func knownContexts(for agent: AgentKind) -> [String] {
+        agent == .copilot ? ["default", "long_context"] : ["default"]
     }
 }
