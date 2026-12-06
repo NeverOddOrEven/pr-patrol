@@ -15,6 +15,7 @@ It never approves, requests changes, labels, commits, or pushes.
 | Cursor CLI (now Grok Build, or the older `cursor-agent`), Copilot CLI | **Unverified.** Built from documentation; neither was available. PR Patrol tells the two Cursor forms apart by version. See [`docs/agent-cli-notes.md`](docs/agent-cli-notes.md) |
 | GitHub Enterprise Server | **Unverified.** Tested against mocks only |
 | Keychain token authentication | Not exercised against a live host |
+| The app's screens added in the improvements round (briefing, findings checking, Your move, after-a-push, recovery, batches, instruction switches) | Compiled and covered through the logic they call; **not driven by hand in the running app**. Replying to and resolving a thread was exercised against the sandbox repository |
 
 ## Setting up
 
@@ -171,7 +172,8 @@ The token needs to read contents and metadata and to read and write pull request
   mirrors/       one bare clone per repository
   worktrees/     one per pull request under review
   runs/          each run's prompt, context, findings, transcript, payload.json, posted.json, meta.json,
-                 and agent-files/ for anything else the agent left
+                 launch.json and instructions.json (what the agent was given), and agent-files/ for anything
+                 else the agent left
 ```
 
 Transcripts and run files contain the code under review and whatever the agent printed. Known token patterns are redacted, in posted findings too.
@@ -192,6 +194,7 @@ What it does **not** do:
 - **Stop prompt injection.** Code, comments, and descriptions are all read by the agent. Base-branch instruction files that import other files can pull in files from the pull request; the briefing in Run Options flags an import of a file the pull request changes.
 - **Isolate your own settings.** Your user-level hooks, MCP servers, and permissions apply to review sessions. For Claude Code, `agents.claude.extraArgs: ["--strict-mcp-config"]` is the flag for leaving MCP servers out (its effect hasn't been tested here).
 - **Enforce `deniedCommands`.** Deny rules are friction. The same thing can be done another way, from a script or by spelling the command differently.
+- **Guard what you switch off.** Leaving a base-branch instruction file out of a run (a switch, or `instructionExcludes`) also leaves out any guardrails in it; the agent still has full shell access.
 - **Filter what gets posted.** Apart from blanking known token patterns, the agent's text is posted as written, under your name, including any `@mentions` and links. Use `triage` or `pending`, or the preview, where that matters.
 
 Claude Code asks whether you trust a folder the first time it opens it interactively, and each pull request's worktree is new. The highlighted answer is "No, exit". PR Patrol doesn't answer for you.
@@ -209,6 +212,12 @@ PRPATROL_LIVE_REPO=owner/repo swift test --filter LiveReadTests     # reads a re
 PRPATROL_LIVE_WRITE_REPO=owner/sandbox PRPATROL_LIVE_PR=1 swift test --filter LiveWriteTests
 ```
 
-It uses a fake agent unless `PRPATROL_LIVE_AGENT=claude`. `PRPATROL_LIVE_HOME` keeps state between runs, `PRPATROL_LIVE_POSTMODE` picks the post mode, and `PRPATROL_LIVE_BAD_ANCHOR_PR` also checks how GitHub rejects a misplaced comment.
+`LiveSandboxWriteTests` also writes (one comment thread, which it replies to and resolves). It runs only when `PRPATROL_LIVE_SANDBOX_REPO` ends in `-sandbox`:
+
+```sh
+PRPATROL_LIVE_SANDBOX_REPO=owner/x-sandbox PRPATROL_LIVE_SANDBOX_PR=2 PRPATROL_LIVE_SANDBOX_PATH=src/file.ts swift test --filter LiveSandboxWriteTests
+```
+
+`LiveWriteTests` uses a fake agent unless `PRPATROL_LIVE_AGENT=claude`. `PRPATROL_LIVE_HOME` keeps state between runs, `PRPATROL_LIVE_POSTMODE` picks the post mode, and `PRPATROL_LIVE_BAD_ANCHOR_PR` also checks how GitHub rejects a misplaced comment.
 
 Logic is in `Sources/PRPatrolCore`, the app in `Sources/PRPatrol`, and each agent CLI's flags in its adapter under `Sources/PRPatrolCore/Agents`.

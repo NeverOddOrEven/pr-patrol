@@ -1,6 +1,6 @@
 # PR Patrol — Improvements Plan
 
-Status: **approved 2026-12-06; Phases 1–7 and work item C done; running Phase 8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
+Status: **approved 2026-12-06; Phases 1–8 and work item C done (tests 203 → 332, 38 → 68 suites). Waiting on the owner's weigh-in on the open items in the Phase 8 report, then the owner triggers the review.** Written 2026-12-06 against `dd9ae40` on `build`.
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 
@@ -368,3 +368,15 @@ Plain language, each phase:
 - **Works, checked by tests:** a switched-off base file is absent from the worktree and `git status` stays clean even when the PR changed it; the PR's version of an instruction file never reaches the worktree with or without switches; a path that isn't in the base tree (new, `..`, absolute, `~`, empty, an ordinary source file) changes nothing, and the resulting report equals the plain one; repository globs match case-folded, at any depth when they have no `/`; an import of a switched-off file reads as "not in the worktree"; the briefing counts only what the agent gets and says how many are off; the choice is kept on the run, in `instructions.json`, through Continue in Terminal and `RunRequest(repeating:)`; a repository pattern applies to every run but isn't recorded as a choice; old `instructions.json` and config files still decode.
 - **Compiled only:** the per-file switches in Run Options, the guardrails note, "off by repository setting" rows, seeding the switches from a retried run.
 - **Changed from the plan:** exclusion is decided inside the sanitizer's plan (before links are followed or prefixes marked altered) rather than as a filter on writes, so an excluded file can't cause an unrelated PR file to be treated as replaced. The excluded set is never used to build a path: only paths read from the base tree are written. Migration `v9` is `runs.excludedInstructions`.
+
+### Phase 8 (2026-12-06)
+- **Done:** read `SPEC.md` and `README.md` against everything above. Added what had drifted: the per-run record files in the layout, the re-check harness, instruction switches and `instructionExcludes`, batches and the queue, recovery tools, and a Status row saying which screens have not been driven by hand. `docs/agent-cli-notes.md` needed nothing new: no phase after the Grok section made a claim about a CLI, and every claim there carries its source and date. `SPEC.md` is now 514 lines (it was 502 when moved to the root).
+- **Open, needs your decision:**
+  1. **Grok Build and folder trust in headless mode.** The docs describe a trust gate; I deliberately don't pass `--trust`, so a headless Grok review may ignore the base branch's `AGENTS.md`. Either accept that, or say you want `--trust` (it would also trust the worktree's other files).
+  2. **Grok `--sandbox strict`, `--no-memory`, and denying reads of its `auth.json`** are not applied: nothing was runnable here to check their effect.
+  3. **Whether to condense `SPEC.md`.** It is still more detailed than the rule I set in D8 in places (§4 and §7 predate it).
+  4. **"Review requested from me" badge (D5)** is still out.
+- **Open, will be settled by use:** every Cursor and Copilot flag is documentation-only; "Ask the Agent to Fix It" types a line and then Return 200 ms later, unproven against a real TUI; Open on GitHub is offered for right-side findings only; a thread jump scrolls to the thread but doesn't expand it; the default sidebar entry is still Needs Attention.
+- **Not run by hand:** the whole of the new UI (compiled and driven through its Core logic only). The launch smoke test was refused by the auto-mode check in Phase 2 and I did not work around it, so `make run` has not been done for any phase.
+- **Live:** one write to `NeverOddOrEven/pr-patrol-sandbox` PR #2 (a comment thread, replied to and resolved). Nothing else was written outside this repository.
+- **Next:** you weigh in on the open items; I finish what remains; you trigger the Fable 5.2 review. I have not started it.

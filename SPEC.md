@@ -59,6 +59,7 @@ All app data lives under one configurable root ("PR Patrol home"), default `~/PR
       transcript.log                      terminal output (interactive) or agent.jsonl (headless)
       payload.json                        exact review payload sent (or previewed)
       posted.json                         GitHub response ids
+      launch.json, instructions.json      what the agent was given: launch line, instruction files (secrets removed)
       meta.json                           agent, binary path + version, model requested/reported,
                                           effort, context, harness id + sha256, head sha,
                                           session id, timings, exit code
