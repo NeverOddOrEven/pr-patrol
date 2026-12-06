@@ -141,13 +141,17 @@ public actor StateStore {
         try database.write { try pr.save($0) }
     }
 
-    /// Changes only the named fields' owner: reads, applies, and writes in one transaction.
+    /// Reads, changes, and writes a PR in one transaction.
     @discardableResult
-    public func modifyPR(_ key: String, _ change: @Sendable (inout PRRecord) -> Void) throws -> PRRecord? {
+    public func modifyPR(
+        _ key: String, adding events: [PatrolEvent] = [], at date: Date = Date(),
+        _ change: @Sendable (inout PRRecord) -> Void
+    ) throws -> PRRecord? {
         try database.write { db in
             guard var record = try PRRecord.fetchOne(db, key: key) else { return nil }
             change(&record)
             try record.update(db)
+            try Self.insert(events, prKey: key, at: date, db)
             return record
         }
     }

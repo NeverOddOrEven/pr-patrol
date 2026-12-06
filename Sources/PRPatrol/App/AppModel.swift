@@ -43,7 +43,7 @@ final class AppModel {
             configState = state
             await logger.log(.info, "PR Patrol started. Home: \(paths.root.path)")
             await report(state)
-            let services = try Services(paths: paths, configStore: store, logger: logger)
+            let services = try await Services(paths: paths, configStore: store, logger: logger)
             self.services = services
             try await services.state.failInterruptedRuns(at: Date())
         } catch {
@@ -51,6 +51,7 @@ final class AppModel {
             return
         }
         await reload()
+        await tidyWorktrees()
         await startPolling()
         let states = await store.states()
         subscriptions.append(Task { [weak self] in
@@ -62,6 +63,21 @@ final class AppModel {
                 await reload()
             }
         })
+    }
+
+    /// Repairs worktrees after a move of the home, then removes orphans.
+    private func tidyWorktrees() async {
+        guard let services else { return }
+        for repository in config.repositories {
+            do {
+                try await services.worktrees.repair(repo: RepoRef(repository))
+            } catch {
+                await logger.log(.warning, "Couldn't repair worktrees of \(repository.name): \(error.localizedDescription)")
+            }
+        }
+        let report = await services.janitor.sweep(config: config)
+        for pr in report.removed { await logger.log(.info, "Removed the leftover worktree of \(pr.label).") }
+        for error in report.errors { await logger.log(.warning, "Cleanup failed for \(error)") }
     }
 
     private func startPolling() async {
@@ -128,10 +144,13 @@ final class AppModel {
     private func performPoll() async -> PollOutcome {
         guard let services else { return PollOutcome(failed: false) }
         let config = await services.configStore.current.config
-        let results = await services.engine.poll(config: config)
+        let results = await services.engine.poll(config: config, listed: { [weak self] in await self?.reload() })
         for result in results {
             if let error = result.error {
                 await services.logger.log(.error, "Polling \(result.repo.fullName) failed: \(error)")
+            }
+            if let warning = result.warning {
+                await services.logger.log(.warning, warning)
             }
         }
         await reload()

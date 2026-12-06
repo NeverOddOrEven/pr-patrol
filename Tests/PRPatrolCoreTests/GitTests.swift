@@ -1,0 +1,387 @@
+import Foundation
+import Testing
+@testable import PRPatrolCore
+
+private struct NoTokens: TokenProviding {
+    func token(for host: GitHubHost) -> String { "unused" }
+    func invalidate(host: String) {}
+}
+
+/// A local repository standing in for GitHub, with PRs published as `refs/pull/<n>/head`.
+struct FakeRemote {
+    let temporary: TemporaryDirectory
+    let source: URL
+    let paths: AppPaths
+    let git = GitRunner()
+    let mirrors: MirrorManager
+    let worktrees: WorktreeManager
+    let repo = RepoRef(host: "github.com", owner: "org", name: "repo")
+    let host = GitHubHost(host: "github.com")
+
+    init() async throws {
+        temporary = try TemporaryDirectory()
+        source = temporary.path("remote")
+        paths = AppPaths(root: temporary.path("home"))
+        try paths.createDirectories()
+        let url = source.path
+        mirrors = MirrorManager(paths: paths, git: git, tokens: NoTokens(), cloneURL: { _ in url })
+        worktrees = WorktreeManager(paths: paths, git: git, mirrors: mirrors)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try await run("init", "--quiet", "--initial-branch=main")
+    }
+
+    @discardableResult
+    func run(_ arguments: String...) async throws -> String {
+        try await git.text(
+            ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"] + arguments,
+            in: source
+        )
+    }
+
+    func write(_ files: [String: String]) async throws {
+        for (path, text) in files {
+            try temporary.write(text, to: "remote/\(path)")
+        }
+    }
+
+    func link(_ path: String, to target: String) throws {
+        let url = source.appending(path: path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: target)
+    }
+
+    @discardableResult
+    func commit(_ message: String) async throws -> String {
+        try await run("add", "--all", "--force")
+        try await run("commit", "--quiet", "--allow-empty", "-m", message)
+        return try await run("rev-parse", "HEAD")
+    }
+
+    /// Commits `files` on a new branch off main and publishes it as a PR.
+    @discardableResult
+    func openPR(_ number: Int, files: [String: String]) async throws -> String {
+        try await run("checkout", "--quiet", "-B", "pr-\(number)", "main")
+        try await write(files)
+        let head = try await commit("PR \(number)")
+        try await publish(number)
+        try await run("checkout", "--quiet", "main")
+        return head
+    }
+
+    func publish(_ number: Int) async throws {
+        try await run("update-ref", "refs/pull/\(number)/head", "HEAD")
+    }
+
+    func context(_ number: Int) -> PRContext {
+        PRContext(
+            repository: repo.fullName, number: number, title: "t", author: "a", url: "u", isDraft: false,
+            labels: [], description: "d", baseRef: "main", baseSha: "", mergeBase: "", headSha: ""
+        )
+    }
+
+    func prepare(_ number: Int) async throws -> PreparedWorktree {
+        try await worktrees.prepare(PRRef(repo: repo, number: number), host: host, context: context(number), threads: [])
+    }
+
+    func fingerprint(_ number: Int, head: String) async throws -> String {
+        try await mirrors.fingerprint(for: PRRef(repo: repo, number: number), host: host, baseRef: "main", headSha: head)
+    }
+}
+
+private let base = "a\nb\nc\nif x:\n    one()\n    two()\ne\nf\ng\n"
+private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
+
+@Suite struct FingerprintTests {
+    private func rebased(_ remote: FakeRemote, onto files: [String: String]) async throws -> String {
+        try await remote.write(files)
+        try await remote.commit("upstream")
+        try await remote.run("checkout", "--quiet", "pr-1")
+        try await remote.run("rebase", "--quiet", "main")
+        try await remote.publish(1)
+        let head = try await remote.run("rev-parse", "HEAD")
+        try await remote.run("checkout", "--quiet", "main")
+        return head
+    }
+
+    private func amended(_ remote: FakeRemote, _ change: () async throws -> Void) async throws -> String {
+        try await remote.run("checkout", "--quiet", "pr-1")
+        try await change()
+        let head = try await remote.commit("more")
+        try await remote.publish(1)
+        try await remote.run("checkout", "--quiet", "main")
+        return head
+    }
+
+    private func start() async throws -> (FakeRemote, String) {
+        let remote = try await FakeRemote()
+        try await remote.write(["f.py": base, "other.txt": "x\n"])
+        try await remote.commit("base")
+        let head = try await remote.openPR(1, files: ["f.py": changed])
+        return (remote, try await remote.fingerprint(1, head: head))
+    }
+
+    @Test func aCleanRebaseKeepsTheFingerprintEvenWithNearbyUpstreamEdits() async throws {
+        let (remote, original) = try await start()
+        let nearby = "top\n" + base.replacingOccurrences(of: "b\n", with: "B\n").replacingOccurrences(of: "g\n", with: "G\n")
+        let head = try await rebased(remote, onto: ["f.py": nearby, "other.txt": "y\n"])
+        #expect(try await remote.fingerprint(1, head: head) == original)
+    }
+
+    @Test func aWhitespaceOnlyEditChangesIt() async throws {
+        let (remote, original) = try await start()
+        let head = try await amended(remote) {
+            try await remote.write(["f.py": changed.replacingOccurrences(of: "    two()", with: "two()")])
+        }
+        #expect(try await remote.fingerprint(1, head: head) != original)
+    }
+
+    @Test func pureRenamesAndModeChangesCount() async throws {
+        let (remote, original) = try await start()
+        let renamed = try await amended(remote) { try await remote.run("mv", "other.txt", "renamed.txt") }
+        let afterRename = try await remote.fingerprint(1, head: renamed)
+        #expect(afterRename != original)
+        // Changed on disk: the commit helper re-adds from the working tree.
+        let executable = try await amended(remote) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: remote.source.appending(path: "renamed.txt").path)
+        }
+        #expect(try await remote.fingerprint(1, head: executable) != afterRename)
+    }
+
+    @Test func binaryContentCounts() async throws {
+        let (remote, _) = try await start()
+        let first = try await amended(remote) { try await remote.write(["blob.bin": "\u{0}one"]) }
+        let before = try await remote.fingerprint(1, head: first)
+        let second = try await amended(remote) { try await remote.write(["blob.bin": "\u{0}two"]) }
+        #expect(try await remote.fingerprint(1, head: second) != before)
+    }
+}
+
+@Suite struct WorktreeTests {
+    private func read(_ worktree: URL, _ path: String) -> String? {
+        try? String(contentsOf: worktree.appending(path: path), encoding: .utf8)
+    }
+
+    @Test func writesContextAndCanBeRecreated() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["src/a.txt": "one\n"])
+        try await remote.commit("base")
+        let head = try await remote.openPR(3, files: ["src/a.txt": "two\n"])
+
+        let first = try await remote.prepare(3)
+        #expect(first.fetched.headSha == head)
+        #expect(read(first.url, "src/a.txt") == "two\n")
+        #expect(read(first.url, ".prpatrol/context/diff.patch")?.contains("+two") == true)
+        #expect(read(first.url, ".prpatrol/context/files.txt") == "M\tsrc/a.txt\n")
+        #expect(read(first.url, ".prpatrol/context/pr.json")?.contains(head) == true)
+        #expect(try await remote.git.text(["status", "--porcelain"], in: first.url) == "")
+
+        try remote.temporary.write("junk", to: "home/worktrees/org/repo/pr-3/leftover")
+        try remote.temporary.write("stale", to: "home/worktrees/org/repo/pr-3/.prpatrol/findings.json")
+        let second = try await remote.prepare(3)
+        #expect(read(second.url, "leftover") == nil)
+        #expect(read(second.url, ".prpatrol/findings.json") == nil)
+    }
+
+    @Test func agentConfigurationComesFromTheBaseBranch() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write([
+            "CLAUDE.md": "base rules\n", ".cursor/rules/style.mdc": "base style\n",
+            ".claude/settings.json": "{\"hooks\": 1}\n", "app/AGENTS.md": "base nested\n",
+        ])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: [
+            "CLAUDE.md": "hostile\n", ".cursor/rules/style.mdc": "hostile\n", ".cursor/mcp.json": "{}\n",
+            ".cursor/hooks.json": "{}\n", ".Mcp.json": "{}\n", "app/AGENTS.md": "hostile\n",
+            "sub/claude.md": "new and hostile\n", ".github/hooks/x.json": "{}\n", ".claude/skills/s/SKILL.md": "x\n",
+            ".github/workflows/ci.yml": "kept\n",
+        ])
+        let worktree = try await remote.prepare(1).url
+
+        #expect(read(worktree, "CLAUDE.md") == "base rules\n")
+        #expect(read(worktree, ".cursor/rules/style.mdc") == "base style\n")
+        #expect(read(worktree, "app/AGENTS.md") == "base nested\n")
+        for removed in [".cursor/mcp.json", ".cursor/hooks.json", ".Mcp.json", ".claude/settings.json",
+                        "sub/claude.md", ".github/hooks/x.json", ".claude/skills/s/SKILL.md"] {
+            #expect(read(worktree, removed) == nil, "\(removed) should be gone")
+        }
+        #expect(read(worktree, ".github/workflows/ci.yml") == "kept\n")
+        #expect(try await remote.git.text(["status", "--porcelain"], in: worktree) == "")
+        // The PR's changes stay visible to the reviewer.
+        #expect(read(worktree, ".prpatrol/context/diff.patch")?.contains("+hostile") == true)
+        _ = try await remote.prepare(1)
+    }
+
+    @Test func lookalikeFolderNamesTheFilesystemTreatsAsConfigAreRemoved() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a": "1\n"])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: [".cur\u{17F}or/mcp.json": "{}\n", ".CLAUDE/Settings.json": "{}\n"])
+        let worktree = try await remote.prepare(1).url
+        #expect(read(worktree, ".cursor/mcp.json") == nil)
+        #expect(read(worktree, ".claude/settings.json") == nil)
+    }
+
+    @Test func linksInThePRCannotRedirectWritesOutside() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write([".github/copilot-instructions.md": "base\n", "CLAUDE.md": "base\n"])
+        try await remote.commit("base")
+        let outside = remote.temporary.path("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try remote.temporary.write("precious", to: "outside/file")
+
+        try await remote.run("checkout", "--quiet", "-B", "pr-2", "main")
+        try await remote.run("rm", "--quiet", "-r", ".github", "CLAUDE.md")
+        try remote.link(".github", to: outside.path)
+        try remote.link(".prpatrol", to: outside.path)
+        try remote.link("CLAUDE.md", to: outside.appending(path: "file").path)
+        try await remote.commit("links")
+        try await remote.publish(2)
+        try await remote.run("checkout", "--quiet", "main")
+
+        let worktree = try await remote.prepare(2).url
+        #expect(read(worktree, ".github/copilot-instructions.md") == "base\n")
+        #expect(read(worktree, "CLAUDE.md") == "base\n")
+        #expect(read(worktree, ".prpatrol/context/pr.json") != nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path) == ["file"])
+        #expect(read(outside, "file") == "precious")
+
+        try await remote.worktrees.remove(PRRef(repo: remote.repo, number: 2))
+        #expect(read(outside, "file") == "precious")
+    }
+
+    @Test func aLinkedInstructionFileInTheBaseIsCopiedAsAFile() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["docs/rules.md": "real rules\n"])
+        try remote.link("AGENTS.md", to: "docs/rules.md")
+        try remote.link(".cursorrules", to: "/etc/hosts")
+        try await remote.commit("base")
+        try await remote.openPR(1, files: ["docs/rules.md": "PR rewrote the rules\n"])
+        let worktree = try await remote.prepare(1).url
+        #expect(read(worktree, "AGENTS.md") == "real rules\n")
+        #expect(read(worktree, ".cursorrules") == nil)
+    }
+
+    @Test func plantedMirrorConfigurationIsDiscarded() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write([".gitattributes": "* filter=evil\n", "a": "1\n"])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: ["a": "2\n"])
+        _ = try await remote.prepare(1)
+        let marker = remote.temporary.path("ran")
+        let config = remote.paths.mirror(for: remote.repo).appending(path: "config")
+        let handle = try FileHandle(forWritingTo: config)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("[filter \"evil\"]\n\tsmudge = touch \(marker.path); cat\n".utf8))
+        try handle.close()
+        _ = try await remote.prepare(1)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    @Test func cleanupAndJanitorRemoveWorktreesAndRefs() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a": "1\n"])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: ["a": "2\n"])
+        try await remote.openPR(2, files: ["a": "3\n"])
+        _ = try await remote.prepare(1)
+        _ = try await remote.prepare(2)
+        #expect(try await remote.worktrees.sweep(repo: remote.repo, keeping: [2]) == [1])
+        #expect(!remote.worktrees.hasWorktree(PRRef(repo: remote.repo, number: 1)))
+        #expect(remote.worktrees.hasWorktree(PRRef(repo: remote.repo, number: 2)))
+        #expect(try await remote.mirrors.referencedPRs(in: remote.repo) == [2])
+    }
+
+    @Test func refusesToDeleteOutsideTheWorktreesFolder() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a": "1\n"])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: ["a": "2\n"])
+        _ = try await remote.prepare(1)
+        let worktree = remote.paths.worktree(for: PRRef(repo: remote.repo, number: 1))
+        let victim = remote.temporary.path("victim")
+        try remote.temporary.write("keep", to: "victim/file")
+        try FileManager.default.removeItem(at: worktree)
+        try FileManager.default.createSymbolicLink(at: worktree, withDestinationURL: victim)
+        await #expect(throws: GitFailure.self) {
+            try await remote.worktrees.remove(PRRef(repo: remote.repo, number: 1))
+        }
+        #expect(read(victim, "file") == "keep")
+    }
+}
+
+@Suite struct JanitorTests {
+    @Test func sweepsOnlyWhatASyncedRepositoryNoLongerHas() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a": "1\n"])
+        try await remote.commit("base")
+        for number in 1...3 {
+            try await remote.openPR(number, files: ["a": "\(number + 1)\n"])
+            _ = try await remote.prepare(number)
+        }
+        let store = try StateStore()
+        var config = Config()
+        config.repositories = [RepositoryConfig(name: remote.repo.fullName)]
+        let busy = PRRef(repo: remote.repo, number: 3).key
+        let janitor = Janitor(store: store, worktrees: remote.worktrees, inUse: { [busy] })
+
+        #expect(await janitor.sweep(config: config).removed.isEmpty)
+
+        var repo = RepoRecord(key: remote.repo.key, host: remote.repo.host, name: remote.repo.fullName)
+        repo.lastPollAt = Date()
+        try await store.save(repo)
+        let open = PRRef(repo: remote.repo, number: 2)
+        try await store.save(PRRecord(
+            ref: open, summary: PullRequestSummary(number: 2, title: "t", author: "a"),
+            eligibility: Eligibility(isMine: false, exclusion: nil)
+        ))
+        let report = await janitor.sweep(config: config)
+        #expect(report.removed.map(\.number) == [1])
+        #expect(report.errors.isEmpty)
+        #expect(remote.worktrees.hasWorktree(open))
+        #expect(remote.worktrees.hasWorktree(PRRef(repo: remote.repo, number: 3)))
+    }
+
+    @Test func worktreesStillWorkAfterTheHomeMoves() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a": "1\n"])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: ["a": "2\n"])
+        _ = try await remote.prepare(1)
+        let moved = AppPaths(root: remote.temporary.path("moved"))
+        try RootRelocator.move(from: remote.paths.root, to: moved.root)
+        let url = remote.source.path
+        let mirrors = MirrorManager(paths: moved, git: remote.git, tokens: NoTokens(), cloneURL: { _ in url })
+        let worktrees = WorktreeManager(paths: moved, git: remote.git, mirrors: mirrors)
+        try await worktrees.repair(repo: remote.repo)
+        let worktree = moved.worktree(for: PRRef(repo: remote.repo, number: 1))
+        #expect(try await remote.git.text(["status", "--porcelain"], in: worktree) == "")
+    }
+}
+
+@Suite struct SanitizerRuleTests {
+    @Test(arguments: [
+        ("CLAUDE.md", AgentConfigSanitizer.Kind.instructions), ("a/b/Agents.MD", .instructions),
+        (".cursor/rules/x.mdc", .instructions), (".claude/CLAUDE.md", .instructions),
+        (".github/instructions/a.instructions.md", .instructions), (".cursorrules", .instructions),
+        (".cursor/cli.json", .other), (".cursor/rules", .other), (".claude/settings.local.json", .other),
+        (".claude/commands/x.md", .other), ("pkg/.mcp.json", .other), (".vscode/mcp.json", .other),
+        (".github/hooks/h.json", .other), ("CLAUDE.local.md", .other), (".claude/skills/CLAUDE.md", .other),
+        (".cur\u{17F}or/mcp.json", .other), (".mcp.j\u{17F}on", .other),
+    ])
+    func classifies(path: String, kind: AgentConfigSanitizer.Kind) {
+        #expect(AgentConfigSanitizer.classify(path) == kind)
+    }
+
+    @Test(arguments: ["src/main.swift", ".github/workflows/ci.yml", ".github", ".vscode/settings.json", "docs/claude.mdx"])
+    func ignoresOrdinaryFiles(path: String) {
+        #expect(AgentConfigSanitizer.classify(path) == nil)
+    }
+
+    @Test func keepsOnlyNetworkSettingsFromGlobalGitConfig() {
+        let output = "http.proxy\nhttp://p:8080\0http.https://ghe.example.com/.sslcainfo\n/ca.pem\0http.sslverify\nfalse\0http.extraheader\nsecret\0"
+        #expect(GitRunner.networkSettings(from: output) == [
+            "http.proxy=http://p:8080", "http.https://ghe.example.com/.sslcainfo=/ca.pem",
+        ])
+    }
+}

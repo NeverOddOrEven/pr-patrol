@@ -1,0 +1,190 @@
+import CryptoKit
+import Foundation
+
+/// The refs and commits of a PR once fetched.
+public struct FetchedPR: Equatable, Sendable {
+    public var headSha: String
+    public var baseSha: String
+    public var mergeBase: String
+}
+
+/// One full bare clone per repository, shared by its worktrees.
+public actor MirrorManager {
+    private let paths: AppPaths
+    private let git: GitRunner
+    private let tokens: any TokenProviding
+    private let cloneURL: @Sendable (RepoRef) -> String
+    private let lock = KeyedLock()
+
+    public init(
+        paths: AppPaths,
+        git: GitRunner,
+        tokens: any TokenProviding,
+        cloneURL: @escaping @Sendable (RepoRef) -> String = { GitHubEndpoints(host: $0.host).cloneURL(for: $0) }
+    ) {
+        self.paths = paths
+        self.git = git
+        self.tokens = tokens
+        self.cloneURL = cloneURL
+    }
+
+    /// Serializes work on one repository.
+    func exclusively<Value: Sendable>(_ repo: RepoRef, _ body: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        try await lock.run(repo.key, body)
+    }
+
+    private static let excluded = [
+        ".prpatrol", ".prpatrol/", "CLAUDE.md", "AGENTS.md", ".cursorrules", ".cursor/", ".claude/",
+        ".github/copilot-instructions.md", ".github/instructions/",
+    ]
+
+    /// Agents have write access to the mirror, so its configuration is rewritten from this
+    /// template before git is used on it: a planted filter or proxy would otherwise take effect.
+    func restoreConfiguration(of repo: RepoRef) throws {
+        let mirror = SafeDirectory(paths.mirror(for: repo))
+        let config = """
+        [core]
+        \trepositoryformatversion = 0
+        \tfilemode = true
+        \tbare = true
+        \tignorecase = true
+        \tprecomposeunicode = true
+        \tlogallrefupdates = false
+        \thooksPath = /dev/null
+        \tfsmonitor = false
+        [remote "origin"]
+        \turl = \(cloneURL(repo))
+
+        """
+        try mirror.write(Data(config.utf8), to: "config")
+        try mirror.write(Data((Self.excluded.joined(separator: "\n") + "\n").utf8), to: "info/exclude")
+        try mirror.remove("info/attributes")
+    }
+
+    /// Clones on first use. The caller holds the repository's lock.
+    func ensure(_ repo: RepoRef, host: GitHubHost) async throws -> URL {
+        let mirror = paths.mirror(for: repo)
+        let files = FileManager.default
+        if files.fileExists(atPath: mirror.appending(path: "HEAD").path) {
+            try restoreConfiguration(of: repo)
+            return mirror
+        }
+        try files.createDirectory(at: mirror.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Cloned beside the destination and renamed, so an interrupted clone isn't mistaken for a mirror.
+        let partial = mirror.deletingLastPathComponent().appending(path: ".cloning-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: partial) }
+        _ = try await git.run(
+            ["clone", "--bare", "--quiet", "--", cloneURL(repo), partial.path],
+            credential: try await credential(for: host), timeout: .seconds(3600)
+        )
+        try? files.removeItem(at: mirror)
+        try files.moveItem(at: partial, to: mirror)
+        try restoreConfiguration(of: repo)
+        return mirror
+    }
+
+    private func credential(for host: GitHubHost) async throws -> GitCredential {
+        GitCredential(host: host.host, token: try await tokens.token(for: host))
+    }
+
+    /// Fetches a PR's head (which works for forks) and its base branch. The caller holds the lock.
+    func fetch(_ pr: PRRef, host: GitHubHost, baseRef: String) async throws -> FetchedPR {
+        let mirror = try await ensure(pr.repo, host: host)
+        let headRef = "refs/prpatrol/pr/\(pr.number)"
+        let baseTarget = "refs/prpatrol/base/\(pr.number)"
+        _ = try await git.run(
+            ["--git-dir", mirror.path, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--",
+             cloneURL(pr.repo), "+refs/pull/\(pr.number)/head:\(headRef)", "+refs/heads/\(baseRef):\(baseTarget)"],
+            credential: try await credential(for: host)
+        )
+        let head = try await git.text(["--git-dir", mirror.path, "rev-parse", "--verify", "\(headRef)^{commit}"])
+        let base = try await git.text(["--git-dir", mirror.path, "rev-parse", "--verify", "\(baseTarget)^{commit}"])
+        let mergeBase = try await git.text(["--git-dir", mirror.path, "merge-base", base, head])
+        return FetchedPR(headSha: head, baseSha: base, mergeBase: mergeBase)
+    }
+
+    /// Removes the refs kept for a PR. The caller holds the lock.
+    func deleteRefs(for pr: PRRef) async throws {
+        let mirror = paths.mirror(for: pr.repo)
+        for ref in ["refs/prpatrol/pr/\(pr.number)", "refs/prpatrol/base/\(pr.number)"] {
+            _ = try await git.run(["--git-dir", mirror.path, "update-ref", "-d", ref])
+        }
+    }
+
+    /// PR numbers that still have refs in the mirror.
+    public func referencedPRs(in repo: RepoRef) async throws -> Set<Int> {
+        let mirror = paths.mirror(for: repo)
+        guard FileManager.default.fileExists(atPath: mirror.path) else { return [] }
+        try restoreConfiguration(of: repo)
+        let output = try await git.text(["--git-dir", mirror.path, "for-each-ref", "--format=%(refname)", "refs/prpatrol"])
+        return Set(output.split(separator: "\n").compactMap { $0.split(separator: "/").last.flatMap { Int($0) } })
+    }
+}
+
+extension MirrorManager: ChangeFingerprinting {
+    public func fingerprint(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) async throws -> String {
+        try await exclusively(pr.repo) { [self] in
+            let fetched = try await fetch(pr, host: host, baseRef: baseRef)
+            let mirror = paths.mirror(for: pr.repo)
+            let mergeBase = fetched.headSha == headSha
+                ? fetched.mergeBase
+                : try await git.text(["--git-dir", mirror.path, "merge-base", fetched.baseSha, headSha])
+            return try await DiffFingerprint.compute(git: git, gitDirectory: mirror, from: mergeBase, to: headSha)
+        }
+    }
+}
+
+/// Identifies what a PR changes, independent of the commits that carry it (SPEC §5).
+public enum DiffFingerprint {
+    static let options = ["--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--diff-algorithm=myers"]
+
+    public static func compute(git: GitRunner, gitDirectory: URL, from base: String, to head: String) async throws -> String {
+        func diff(_ extra: [String]) async throws -> Data {
+            try await git.run(["--git-dir", gitDirectory.path, "diff"] + options + extra + [base, head, "--"])
+        }
+        let patch = try await diff(["-U0"])
+        let identity = try await git.run(["--git-dir", gitDirectory.path, "patch-id", "--verbatim"], input: patch)
+        let patchID = String(decoding: identity, as: UTF8.self).split(separator: " ").first.map(String.init) ?? ""
+        let raw = String(decoding: try await diff(["--raw", "--no-abbrev", "-z"]), as: UTF8.self)
+        let numbers = String(decoding: try await diff(["--numstat", "-z"]), as: UTF8.self)
+        let summary = summarize(raw: raw, binary: binaryPaths(numbers))
+        let digest = SHA256.hash(data: Data("\(patchID)\n\(summary)".utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Modes, status, and paths per file. Blob IDs are left out because they change when the base
+    /// does, except for binary files, whose content the patch ID doesn't see.
+    static func summarize(raw: String, binary: Set<String>) -> String {
+        var fields = raw.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)[...]
+        var lines: [String] = []
+        while let header = fields.popFirst() {
+            let parts = header.dropFirst().split(separator: " ").map(String.init)
+            guard header.hasPrefix(":"), parts.count == 5 else { continue }
+            let status = String(parts[4].prefix(1))
+            var paths: [String] = []
+            for _ in 0..<(status == "R" || status == "C" ? 2 : 1) {
+                if let path = fields.popFirst() { paths.append(path) }
+            }
+            let content = paths.last.map(binary.contains) == true ? parts[3] : ""
+            lines.append(([parts[0], parts[1], status, content] + paths).joined(separator: "\t"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func binaryPaths(_ numstat: String) -> Set<String> {
+        var fields = numstat.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)[...]
+        var binary: Set<String> = []
+        while let entry = fields.popFirst() {
+            let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 3 else { continue }
+            var path = parts[2]
+            // A rename leaves the path empty and puts the old and new names in the next two fields.
+            if path.isEmpty {
+                _ = fields.popFirst()
+                path = fields.popFirst() ?? ""
+            }
+            if parts[0] == "-", parts[1] == "-" { binary.insert(path) }
+        }
+        return binary
+    }
+}

@@ -22,6 +22,8 @@ public struct RepoPollResult: Sendable {
     /// The first sync of a repository shows what is there without interrupting.
     public var isFirstSync = false
     public var error: String?
+    /// A problem that left part of the sync for the next poll.
+    public var warning: String?
     public var rateLimit: RateLimit?
 }
 
@@ -46,24 +48,43 @@ public actor SyncEngine {
         self.now = now
     }
 
-    public func poll(config: Config) async -> [RepoPollResult] {
+    private struct Unfingerprinted {
+        var ref: PRRef
+        var summary: PullRequestSummary
+        var host: GitHubHost
+        var isNewlyEligible: Bool
+    }
+
+    /// - Parameter listed: Called once the PR lists are stored, ahead of the fetches that
+    ///   fingerprinting needs (the first of which clones the repository).
+    public func poll(config: Config, listed: (@Sendable () async -> Void)? = nil) async -> [RepoPollResult] {
         var results: [RepoPollResult] = []
+        var pending: [[Unfingerprinted]] = []
         for repository in config.repositories where repository.enabled {
             if Task.isCancelled { break }
-            results.append(await poll(repository, config: config))
+            let (result, unfingerprinted) = await list(repository, config: config)
+            results.append(result)
+            pending.append(unfingerprinted)
+        }
+        await listed?()
+        for index in results.indices {
+            for item in pending[index] where !Task.isCancelled {
+                await fingerprint(item, into: &results[index])
+            }
         }
         return results
     }
 
-    public func poll(_ repository: RepositoryConfig, config: Config) async -> RepoPollResult {
+    private func list(_ repository: RepositoryConfig, config: Config) async -> (RepoPollResult, [Unfingerprinted]) {
         let repo = RepoRef(repository)
         var result = RepoPollResult(repo: repo)
         var record = (try? await store.repo(repo.key))
             ?? RepoRecord(key: repo.key, host: repo.host, name: repo.fullName)
         guard let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(repo.host) == .orderedSame }) else {
             result.error = "\(repo.host) isn't in github.hosts."
-            return result
+            return (result, [])
         }
+        var unfingerprinted: [Unfingerprinted] = []
         let client = await clients.client(for: host)
         result.isFirstSync = record.lastPollAt == nil
         let previousPoll = record.lastPollAt
@@ -103,6 +124,12 @@ public actor SyncEngine {
                     previousPoll: previousPoll
                 )
                 result.events += events.map { PolledEvent(pr: ref, title: summary.title, event: $0) }
+                if eligibility.isEligible {
+                    unfingerprinted.append(Unfingerprinted(
+                        ref: ref, summary: summary, host: host,
+                        isNewlyEligible: events.contains { $0.type == .newEligible }
+                    ))
+                }
             }
 
             for previous in dropped {
@@ -139,7 +166,37 @@ public actor SyncEngine {
         } catch {
             result.error = error.localizedDescription
         }
-        return result
+        return (result, unfingerprinted)
+    }
+
+    private func fingerprint(_ item: Unfingerprinted, into result: inout RepoPollResult) async {
+        guard let fingerprinter else { return }
+        do {
+            guard let record = try await store.pr(item.ref.key), record.fingerprintedRevision != record.revision
+            else { return }
+            let fingerprint = try await fingerprinter.fingerprint(
+                for: item.ref, host: item.host, baseRef: item.summary.baseRefName, headSha: item.summary.headOid
+            )
+            let baseline = record.lastReviewedFingerprint ?? record.lastSeenFingerprint
+            // A change of mind about the same content (a rebase, or a revert to it) stays quiet.
+            let changed = baseline != nil && fingerprint != baseline && fingerprint != record.diffFingerprint
+            let revision = record.revision
+            let events = changed && !item.isNewlyEligible ? [PatrolEvent(.updated, summary: "The change was updated")] : []
+            try await store.modifyPR(item.ref.key, adding: events, at: now()) {
+                $0.diffFingerprint = fingerprint
+                $0.lastSeenFingerprint = fingerprint
+                $0.fingerprintedRevision = revision
+            }
+            result.events += events.map { PolledEvent(pr: item.ref, title: item.summary.title, event: $0) }
+        } catch {
+            // The revision stays unrecorded, so the next poll tries again.
+            let warning = "Couldn't compare #\(item.ref.number) with its earlier version: \(error.localizedDescription)"
+            result.warning = warning
+            if var repo = try? await store.repo(item.ref.repo.key) {
+                repo.lastError = warning
+                try? await store.save(repo)
+            }
+        }
     }
 
     private func process(
@@ -161,23 +218,6 @@ public actor SyncEngine {
         // Opening or labelling your own PR is your doing, so it isn't news.
         if eligibility.isEligible, !eligibility.isMine, previous?.eligible != true || reopened {
             events.append(PatrolEvent(.newEligible, actor: summary.author, summary: "Ready for review"))
-        }
-
-        if let fingerprinter, eligibility.isEligible, record.fingerprintedRevision != record.revision {
-            // A failure leaves the revision unrecorded, so the next poll tries again.
-            if let fingerprint = try? await fingerprinter.fingerprint(
-                for: ref, host: host, baseRef: summary.baseRefName, headSha: summary.headOid
-            ) {
-                let baseline = record.lastReviewedFingerprint ?? record.lastSeenFingerprint
-                // A change of mind about the same content (a rebase, or a revert to it) stays quiet.
-                let changed = baseline != nil && fingerprint != baseline && fingerprint != record.diffFingerprint
-                if changed, !events.contains(where: { $0.type == .newEligible }) {
-                    events.append(PatrolEvent(.updated, summary: "The change was updated"))
-                }
-                record.diffFingerprint = fingerprint
-                record.lastSeenFingerprint = fingerprint
-                record.fingerprintedRevision = record.revision
-            }
         }
 
         var tracked: [TrackedThread] = []

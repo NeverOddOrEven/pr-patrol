@@ -184,7 +184,7 @@ Eligibility:
 Events, computed by diffing each poll against `state.sqlite`:
 - `newEligible`: a PR became eligible (new PR, or the required label added).
 - `updated`: the PR's **change content** differs from what was last reviewed (or last seen, if never reviewed). Rebases must not alert:
-  - When `headRefOid` or `baseRefName` changes, fetch the new head into the mirror and compute a diff fingerprint: `git diff -U0 <merge-base>..<head> | git patch-id --verbatim`. Whitespace changes count, and upstream edits to nearby lines don't. Combine it with a hash of `git diff --raw` status, mode, and path (no blob IDs) so renames and mode changes count (VERIFY). (Accepted limit: moving identical lines within a file may go unnoticed.)
+  - When `headRefOid` or `baseRefName` changes, fetch the new head into the mirror and compute a diff fingerprint: `git diff -U0 <merge-base>..<head> | git patch-id --verbatim`. Whitespace changes count, and upstream edits to nearby lines don't. Combine it with a hash of `git diff --raw` status, mode, and path (blob IDs only for binary files) so that renames and mode changes count regardless of git version (verified: git 2.54's `patch-id` already notices them). (Accepted limit: moving identical lines within a file may go unnoticed.)
   - If the fingerprint is unchanged (a clean rebase), silently record the new SHA. No event.
   - If it changed (new commits, conflict resolutions that changed code, retargeted base), raise `updated`.
 - `threadReply`: a new comment from someone other than me in a **tracked thread**.
@@ -207,7 +207,7 @@ Each event creates an unseen item. Dock badge = number of PRs with unseen items.
 - Review start:
   - `git fetch origin +refs/pull/<n>/head:refs/prpatrol/pr/<n>` and the base branch. This works for fork PRs.
   - If no worktree exists: `git worktree add --detach <path> <headSha>`. If one exists, remove it and add it again at the same path (this clears the previous `.prpatrol/` and any stale index flags).
-- Replace repo-level agent configuration in the worktree. Allow only instruction and rule files, taken from the base branch (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, `.cursorrules`, Copilot instruction files; VERIFY the list per agent). Remove everything else: hooks, MCP servers, settings, skills, commands, and subagent definitions, since those can run scripts from the worktree. Match paths case- and Unicode-insensitively at any depth. The PR's changes stay in the diff. Keep the replacements from showing as changes.
+- Replace repo-level agent configuration in the worktree. Allow only instruction and rule files, taken from the base branch (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules`, `.cursorrules`, Copilot instruction files; VERIFY the list per agent). Remove everything else: hooks, MCP servers, settings, skills, commands, and subagent definitions, since those can run scripts from the worktree. Match paths at any depth with full Unicode case folding and normalization, as APFS does (`.curſor` opens `.cursor`). The PR's changes stay in the diff. Keep the replacements from showing as changes.
 - PR-controlled symlinks must never redirect a write or delete outside the worktree, including writes to `.prpatrol/`.
 - Write `.prpatrol/context/`: diff against the merge base, changed-file list, PR metadata and description, and the PR's tracked threads (with PR Patrol finding IDs) so the orchestrator can check whether earlier findings are fixed.
 - After each run, copy `.prpatrol/` contents into `runs/.../<runId>/`.
