@@ -46,6 +46,8 @@ public actor RunCoordinator {
         var fingerprint: String?
         var redactor = Redactor()
         var findings: FindingsSnapshot?
+        /// How a resumed run stood, which it returns to if nothing new comes of it.
+        var restoredStatus: RunStatus?
     }
 
     /// Everything a headless run needs once it has a slot.
@@ -346,6 +348,7 @@ public actor RunCoordinator {
             )
             try checkNotCancelled(run.prKey)
 
+            let restoredStatus = run.status
             run.status = .running
             run.mode = .interactive
             run.endedAt = nil
@@ -354,6 +357,7 @@ public actor RunCoordinator {
             sessions[run.prKey]?.worktree = prepared.url
             sessions[run.prKey]?.redactor = redactor
             sessions[run.prKey]?.started = true
+            sessions[run.prKey]?.restoredStatus = restoredStatus
             sessions[run.prKey]?.fingerprint = try? await dependencies.mirrors.fingerprint(
                 of: pr.ref.repo, from: prepared.fetched.mergeBase, to: prepared.fetched.headSha
             )
@@ -386,14 +390,12 @@ public actor RunCoordinator {
         guard let session = sessions[prKey], session.runID == runID else { return }
         let snapshot = Self.snapshot(result, runID: runID, prKey: prKey)
         sessions[prKey]?.findings = snapshot
+        sessions[prKey]?.restoredStatus = nil
         // A headless run is judged when it exits; the file may still be rewritten until then.
         guard session.mode == .interactive else { return }
         await save(prKey: prKey)
         if snapshot.document != nil {
-            if var run = try? await state.run(runID) {
-                run.status = .findingsReady
-                try? await state.save(run)
-            }
+            _ = try? await state.modifyRun(runID) { $0.status = .findingsReady }
             await markReviewed(prKey: prKey, runID: runID, event: PatrolEvent(.findingsReady, summary: "Findings are ready"))
         }
         emit(.findings(snapshot))
@@ -549,6 +551,8 @@ public actor RunCoordinator {
         var reason: String?
         if run?.status == .posted {
             status = .posted
+        } else if let restored = sessions[prKey]?.restoredStatus {
+            status = restored
         } else if sessions[prKey]?.findings?.document != nil {
             status = .findingsReady
         } else if sessions[prKey]?.cancelled == true {
@@ -572,13 +576,16 @@ public actor RunCoordinator {
         await session.monitor?.stop()
         await save(prKey: prKey)
         let pr = try? await state.pr(prKey)
-        if var run = try? await state.run(session.runID) {
-            run.status = status
+        let endedAt = dependencies.now()
+        let updated = try? await state.modifyRun(session.runID) { run in
+            // Posted since the latest findings arrived, which any ending but a failure leaves true.
+            run.status = run.status == .posted && status != .failed ? .posted : status
             run.error = error
-            run.endedAt = dependencies.now()
+            run.endedAt = endedAt
             run.sessionId = sessionID ?? run.sessionId
             run.modelReported = modelReported ?? run.modelReported
-            try? await state.save(run)
+        }
+        if let run = updated {
             if let ref = pr?.ref {
                 let artifacts = RunArtifacts(dependencies.paths.runDirectory(for: ref, runID: run.id))
                 if var meta = artifacts.meta {

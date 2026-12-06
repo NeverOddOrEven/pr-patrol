@@ -1,0 +1,421 @@
+import Foundation
+
+public enum PostingError: LocalizedError, Equatable {
+    case headMoved(current: String)
+    case pendingReview
+    case changed
+    case busy
+    case unavailable(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .headMoved(let current):
+            "The pull request has moved to \(shortSHA(current)) since this review. Post anyway, anchored to the reviewed commit, or start a new session."
+        case .pendingReview:
+            "You already have a pending review on this pull request. Submit or delete it on GitHub, then try again."
+        case .changed: "Something changed on GitHub since the preview. Look at the new preview before posting."
+        case .busy: "Posting for this pull request is already under way."
+        case .unavailable(let reason): reason
+        }
+    }
+}
+
+public struct PostingPreview: Sendable {
+    public var runID: String
+    public var prKey: String
+    public var postMode: PostMode
+    public var reviewedHead: String
+    public var currentHead: String
+    public var hasPendingReview: Bool
+    public var input: PostingInput
+    public var plan: PostingPlan
+
+    public var headMoved: Bool { reviewedHead != currentHead }
+
+    /// The same review with different triage choices, without asking GitHub again.
+    public func triaged(_ triage: Triage) -> PostingPreview {
+        var copy = self
+        copy.input.triage = triage
+        copy.plan = PostingPlanner.plan(copy.input)
+        return copy
+    }
+
+    /// Exactly what would be sent, as JSON.
+    public var payload: String { Self.payload(plan) }
+
+    static func payload(_ plan: PostingPlan) -> String {
+        struct Reply: Encodable {
+            var thread: String
+            var inReplyTo: Int
+            var body: String?
+            var thenResolve = true
+        }
+        struct Payload: Encodable {
+            var review: ReviewRequest?
+            var fixedThreadReplies: [Reply]
+        }
+        let payload = Payload(
+            review: plan.review,
+            fixedThreadReplies: plan.replies.map { Reply(thread: $0.threadID, inReplyTo: $0.commentID, body: $0.body) }
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(payload)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+}
+
+public struct PostingOptions: Sendable {
+    public var triage: Triage
+    public var allowMovedHead: Bool
+    public var sendReview: Bool
+    public var sendReplies: Bool
+    /// The plan that was previewed; posting stops if it no longer holds.
+    public var expected: PostingPlan?
+
+    public init(
+        triage: Triage = Triage(), allowMovedHead: Bool = false, sendReview: Bool = true,
+        sendReplies: Bool = true, expected: PostingPlan? = nil
+    ) {
+        self.triage = triage
+        self.allowMovedHead = allowMovedHead
+        self.sendReview = sendReview
+        self.sendReplies = sendReplies
+        self.expected = expected
+    }
+}
+
+public struct PostingResult: Equatable, Sendable {
+    public var reviewID: Int?
+    public var reviewURL: String?
+    public var isPending = false
+    public var inline = 0
+    public var inBody = 0
+    public var replied = 0
+    public var resolved = 0
+    public var heldReplies = 0
+    public var warnings: [String] = []
+
+    public var summary: String {
+        var parts: [String] = []
+        if reviewID != nil {
+            let kind = isPending ? "Created a pending review" : "Posted a review"
+            parts.append(inline + inBody == 0 ? "\(kind) with only the summary" : "\(kind): \(inline) inline, \(inBody) in the body")
+        } else {
+            parts.append("No new findings to post")
+        }
+        if replied > 0 || resolved > 0 { parts.append("\(replied) replies, \(resolved) threads resolved") }
+        if heldReplies > 0 { parts.append("\(heldReplies) fixed-thread replies waiting for you") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// What became of findings that arrived without anyone pressing Post.
+public enum AutomaticPosting: Equatable, Sendable {
+    case posted(PostingResult)
+    /// Left for the user, with the reason.
+    case held(String)
+}
+
+public actor PostingService {
+    private let paths: AppPaths
+    private let state: StateStore
+    private let config: ConfigStore
+    private let clients: any GitHubClientProviding
+    private let mirrors: MirrorManager
+    private let now: @Sendable () -> Date
+    private var busy: Set<String> = []
+
+    public init(
+        paths: AppPaths, state: StateStore, config: ConfigStore, clients: any GitHubClientProviding,
+        mirrors: MirrorManager, now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.paths = paths
+        self.state = state
+        self.config = config
+        self.clients = clients
+        self.mirrors = mirrors
+        self.now = now
+    }
+
+    private struct Gathered {
+        var run: RunRecord
+        var pr: PRRecord
+        var client: any GitHubClient
+        var viewer: String
+        var input: PostingInput
+        var currentHead: String
+        var hasPendingReview: Bool
+    }
+
+    private func gather(_ runID: String, triage: Triage) async throws -> Gathered {
+        let config = await config.current.config
+        guard let run = try await state.run(runID), let pr = try await state.pr(run.prKey) else {
+            throw PostingError.unavailable("That run is no longer known.")
+        }
+        guard let repository = config.repositories.first(where: { RepoRef($0).key == pr.repoKey }),
+              let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(pr.host) == .orderedSame })
+        else { throw PostingError.unavailable("\(pr.repo) is no longer configured.") }
+        let artifacts = RunArtifacts(paths.runDirectory(for: pr.ref, runID: runID))
+        guard let meta = artifacts.meta, let findings = artifacts.findingsData else {
+            throw PostingError.unavailable("This run has no saved findings.")
+        }
+        let document = try FindingsParser.parse(findings)
+        let saved = SafeDirectory(artifacts.directory)
+        let diff = UnifiedDiff.parse(try saved.read("context/diff.patch", limit: 100_000_000) ?? Data())
+        let threadData = try saved.read("context/threads.json", limit: 50_000_000) ?? Data("[]".utf8)
+        let context = try JSONDecoder().decode([ThreadContext].self, from: threadData)
+
+        let client = await clients.client(for: host)
+        let viewer = try await client.viewerLogin()
+        guard let detail = try await client.pullRequestDetails([pr.number], in: pr.ref.repo).first else {
+            throw PostingError.unavailable("GitHub didn't return the pull request.")
+        }
+        let fetched = try await mirrors.update(pr.ref, host: host, baseRef: pr.baseRef)
+        let pending = try await client.pendingReviewID(on: pr.ref, by: viewer) != nil
+
+        let records = try await state.findings(prKey: pr.key)
+        let threads = try await existingThreads(
+            in: detail, viewer: viewer, pr: pr, records: records, head: run.headSha, diff: diff
+        )
+
+        var files: [DiffSide: [String: [String]]] = [.left: [:], .right: [:]]
+        for original in document.findings {
+            let finding = triage.edits[original.id] ?? original
+            let file = diff.file(finding.path)
+            let path = file?.path ?? finding.path
+            guard files[finding.side]?[path] == nil else { continue }
+            let source = finding.side == .left ? file?.oldPath ?? path : path
+            let revision = finding.side == .left ? meta.mergeBase : meta.headSha
+            files[finding.side]?[path] = try await mirrors.lines(of: source, at: revision, in: pr.ref.repo)
+        }
+
+        var sent = Set(records.filter { $0.runId == runID && [.posted, .overflow].contains($0.status) }.map(\.fingerprint))
+        // GitHub's copy is consulted too, in case a post succeeded but was never recorded.
+        let bodies = detail.reviews.filter { $0.author.caseInsensitiveCompare(viewer) == .orderedSame }.map(\.body)
+            + detail.threads.compactMap { thread in
+                thread.comments.first.flatMap { $0.author.caseInsensitiveCompare(viewer) == .orderedSame ? $0.body : nil }
+            }
+        for marker in bodies.flatMap(Marker.all) where marker.runID == runID && !marker.fingerprint.isEmpty {
+            if marker.findingID != PostingPlanner.fixedMarkerID { sent.insert(marker.fingerprint) }
+        }
+
+        // The post mode is the run's, as resolved when it started.
+        let event: String? = run.postMode == .pending ? nil : "COMMENT"
+        let input = PostingInput(
+            runID: runID, headSha: run.headSha, agent: run.agent, model: run.modelReported ?? run.modelRequested,
+            document: document, diff: diff, files: files, threads: threads,
+            contextThreads: Set(context.filter { $0.origin == .prpatrol && $0.findingId != nil }.map(\.threadId)),
+            sent: sent, hasPosted: run.reviewId != nil, review: config.review, pathExcludes: repository.pathExcludes,
+            event: event, triage: triage
+        )
+        return Gathered(
+            run: run, pr: pr, client: client, viewer: viewer, input: input,
+            currentHead: fetched.headSha, hasPendingReview: pending
+        )
+    }
+
+    /// PR Patrol's own threads, noting any dismissed one whose quoted code has since changed.
+    private func existingThreads(
+        in detail: PullRequestDetail, viewer: String, pr: PRRecord, records: [FindingRecord], head: String,
+        diff: UnifiedDiff
+    ) async throws -> [ExistingThread] {
+        func isViewer(_ login: String) -> Bool { login.caseInsensitiveCompare(viewer) == .orderedSame }
+        let tracked = Dictionary(try await state.threads(prKey: pr.key).map { ($0.threadId, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [ExistingThread] = []
+        for thread in detail.threads {
+            guard let first = thread.comments.first, isViewer(first.author),
+                  let marker = Marker.parse(first.body), !marker.fingerprint.isEmpty
+            else { continue }
+            let confirmations = thread.comments.dropFirst().filter { isViewer($0.author) }
+                .compactMap { Marker.parse($0.body) }.filter { $0.findingID == PostingPlanner.fixedMarkerID }
+            let record = tracked[thread.id]
+            var existing = ExistingThread(
+                threadID: thread.id, commentID: first.databaseId, fingerprint: marker.fingerprint,
+                isResolved: thread.isResolved,
+                // A reply alone doesn't count if someone else did the resolving afterwards.
+                resolvedByPRPatrol: record?.resolvedByPRPatrol == true
+                    || (!confirmations.isEmpty && thread.resolvedBy.map(isViewer) == true),
+                quoteChanged: record?.quoteChanged == true,
+                fixedReplyRuns: Set(confirmations.map(\.runID))
+            )
+            if existing.isResolved, !existing.resolvedByPRPatrol, !existing.quoteChanged,
+               let finding = records.first(where: { $0.fingerprint == marker.fingerprint }) {
+                let head = try await mirrors.lines(of: finding.path, at: head, in: pr.ref.repo) ?? []
+                // A quote of deleted code is unchanged for as long as the PR still deletes it.
+                let removed = diff.file(finding.path)?.hunks.flatMap(\.lines).filter { $0.kind == .removed }.map(\.text) ?? []
+                let probe = ReviewFinding(id: "probe", path: finding.path, line: 1, quote: finding.quote, finding: "")
+                if [head, removed].allSatisfy({ AnchorCorrector.locate(probe, in: $0, preferred: []) == nil }) {
+                    existing.quoteChanged = true
+                    var updated = record ?? ThreadRecord(threadId: thread.id, prKey: pr.key, origin: .prpatrol, isResolved: true)
+                    updated.quoteChanged = true
+                    try await state.save(updated)
+                }
+            }
+            result.append(existing)
+        }
+        return result
+    }
+
+    private func preview(_ gathered: Gathered) -> PostingPreview {
+        PostingPreview(
+            runID: gathered.run.id, prKey: gathered.pr.key, postMode: gathered.run.postMode,
+            reviewedHead: gathered.run.headSha, currentHead: gathered.currentHead,
+            hasPendingReview: gathered.hasPendingReview, input: gathered.input,
+            plan: PostingPlanner.plan(gathered.input)
+        )
+    }
+
+    public func preview(runID: String, triage: Triage = Triage()) async throws -> PostingPreview {
+        preview(try await gather(runID, triage: triage))
+    }
+
+    public func post(runID: String, options: PostingOptions = PostingOptions()) async throws -> PostingResult {
+        guard let prKey = try await state.run(runID)?.prKey else { throw PostingError.unavailable("That run is no longer known.") }
+        guard busy.insert(prKey).inserted else { throw PostingError.busy }
+        defer { busy.remove(prKey) }
+
+        let gathered = try await gather(runID, triage: options.triage)
+        let plan = PostingPlanner.plan(gathered.input)
+        if let expected = options.expected, expected.review != plan.review || expected.replies != plan.replies {
+            throw PostingError.changed
+        }
+        let review = options.sendReview ? plan.review : nil
+        let replies = options.sendReplies ? plan.replies : []
+        if !(review == nil && replies.isEmpty) {
+            if gathered.currentHead != gathered.run.headSha, !options.allowMovedHead {
+                throw PostingError.headMoved(current: gathered.currentHead)
+            }
+            if gathered.hasPendingReview { throw PostingError.pendingReview }
+        }
+
+        var result = PostingResult()
+        result.heldReplies = options.sendReplies ? 0 : plan.replies.count
+        var findings = plan.findings
+        if let review {
+            let created: CreatedReview
+            do {
+                created = try await gathered.client.createReview(review, on: gathered.pr.ref)
+                result.inline = plan.inlineCount
+                result.inBody = plan.bodyCount
+            } catch GitHubError.validationFailed(let message) where plan.fallback != nil {
+                // The error needn't say which comment was at fault, so all of them move.
+                created = try await gathered.client.createReview(plan.fallback!, on: gathered.pr.ref)
+                result.warnings.append("GitHub rejected the inline comments (\(message)); they are in the review body instead.")
+                result.inBody = plan.bodyCount + plan.inlineCount
+                for index in findings.indices where findings[index].placement == .inline {
+                    findings[index].placement = .body(.outsideDiff)
+                }
+            }
+            result.reviewID = created.databaseId
+            result.reviewURL = created.url
+            result.isPending = review.event == nil
+        }
+        // Held replies and nothing else is not yet a post.
+        let settled = result.reviewID != nil || result.heldReplies == 0
+        try await record(findings, gathered: gathered, reviewID: result.reviewID, sentReview: options.sendReview, settled: settled)
+        if let reviewID = result.reviewID {
+            do {
+                try await link(gathered, reviewID: reviewID)
+            } catch {
+                result.warnings.append("Posted, but couldn't read back the comment threads: \(error.localizedDescription)")
+            }
+        }
+        await send(replies, gathered: gathered, into: &result)
+        return result
+    }
+
+    private func record(
+        _ findings: [PlannedFinding], gathered: Gathered, reviewID: Int?, sentReview: Bool, settled: Bool
+    ) async throws {
+        guard sentReview else { return }
+        let records = findings.compactMap { item -> FindingRecord? in
+            let status: FindingStatus
+            switch item.placement {
+            case .inline: status = .posted
+            case .body: status = .overflow
+            case .skipped(.duplicate): status = .duplicate
+            case .skipped(.dismissed): status = .dismissed
+            case .skipped(.triagedOut): status = .triagedOut
+            case .skipped(.alreadyPosted): return nil
+            }
+            // Nothing was sent if there was no review to carry it.
+            if reviewID == nil, status == .posted || status == .overflow { return nil }
+            return FindingRecord(
+                runId: gathered.run.id, findingId: item.finding.id, prKey: gathered.pr.key, fingerprint: item.fingerprint,
+                path: item.finding.path, requestedLine: item.finding.line,
+                postedLine: status == .posted ? item.line : nil, anchorCorrected: item.anchor?.corrected == true,
+                severity: item.finding.severity, category: item.finding.category, quote: item.finding.quote, status: status
+            )
+        }
+        try await state.save(records)
+        guard settled else { return }
+        try await state.modifyRun(gathered.run.id) {
+            $0.reviewId = reviewID ?? $0.reviewId
+            $0.status = .posted
+            $0.error = nil
+        }
+    }
+
+    /// Finds the threads GitHub made for the inline comments.
+    private func link(_ gathered: Gathered, reviewID: Int) async throws {
+        let comments = try await gathered.client.comments(inReview: reviewID, on: gathered.pr.ref)
+        guard !comments.isEmpty else { return }
+        let detail = try await gathered.client.pullRequestDetails([gathered.pr.number], in: gathered.pr.ref.repo).first
+        var records = try await state.findings(runID: gathered.run.id)
+        for comment in comments {
+            guard let marker = Marker.parse(comment.body),
+                  let index = records.firstIndex(where: { $0.fingerprint == marker.fingerprint && $0.findingId == marker.findingID })
+            else { continue }
+            records[index].commentId = comment.databaseId
+            if let thread = detail?.threads.first(where: { $0.comments.first?.databaseId == comment.databaseId }) {
+                records[index].threadId = thread.id
+                try await state.save(ThreadRecord(
+                    threadId: thread.id, prKey: gathered.pr.key, origin: .prpatrol, isResolved: thread.isResolved,
+                    lastCommentId: thread.comments.last?.id
+                ))
+            }
+        }
+        try await state.save(records)
+    }
+
+    private func send(_ replies: [PlannedReply], gathered: Gathered, into result: inout PostingResult) async {
+        for reply in replies {
+            do {
+                if let body = reply.body {
+                    _ = try await gathered.client.reply(toComment: reply.commentID, body: body, on: gathered.pr.ref)
+                    result.replied += 1
+                }
+            } catch {
+                result.warnings.append("Couldn't reply to a fixed thread: \(error.localizedDescription)")
+                continue
+            }
+            do {
+                try await gathered.client.resolveThread(id: reply.threadID)
+                result.resolved += 1
+                var record = try await state.threads(prKey: gathered.pr.key).first { $0.threadId == reply.threadID }
+                    ?? ThreadRecord(threadId: reply.threadID, prKey: gathered.pr.key, origin: .prpatrol, isResolved: true)
+                record.isResolved = true
+                record.resolvedByPRPatrol = true
+                try await state.save(record)
+            } catch {
+                result.warnings.append("Replied, but couldn't resolve the thread: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Posts findings that need no confirmation, according to the run's mode and post mode.
+    public func automatic(_ snapshot: FindingsSnapshot) async -> AutomaticPosting {
+        guard snapshot.document != nil, let run = try? await state.run(snapshot.runID) else {
+            return .held("There are no findings to post.")
+        }
+        let interactivePost = await config.current.config.review.interactivePost
+        if run.postMode == .triage { return .held("Triage mode: choose what to post in the Findings tab.") }
+        if run.mode == .interactive, interactivePost == .confirm { return .held("Waiting for you to post.") }
+        do {
+            let result = try await post(runID: run.id, options: PostingOptions(sendReplies: run.postMode == .comment))
+            return .posted(result)
+        } catch {
+            return .held(error.localizedDescription)
+        }
+    }
+}

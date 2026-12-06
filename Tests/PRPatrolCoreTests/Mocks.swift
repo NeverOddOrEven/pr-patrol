@@ -40,26 +40,56 @@ actor MockGitHub: GitHubClient {
 
     func pendingReviewID(on pr: PRRef, by login: String) -> Int? { pendingReview }
 
+    // Posted reviews show up in later reads, as threads, the way GitHub's would.
     func createReview(_ request: ReviewRequest, on pr: PRRef) throws -> CreatedReview {
         reviews.append(request)
         if !reviewErrors.isEmpty { throw reviewErrors.removeFirst() }
-        return CreatedReview(databaseId: 1000 + reviews.count, url: "https://example.invalid/review")
+        let id = 1000 + reviews.count
+        var detail = details[pr.number] ?? PullRequestDetail(number: pr.number)
+        detail.reviews.append(SubmittedReview(id: "R\(id)", databaseId: id, author: viewer, body: request.body))
+        for (offset, comment) in request.comments.enumerated() {
+            let posted = ThreadComment(id: "C\(id)-\(offset)", databaseId: id * 100 + offset, author: viewer, body: comment.body)
+            detail.threads.append(ReviewThread(id: "T\(id)-\(offset)", path: comment.path, line: comment.line, comments: [posted]))
+        }
+        details[pr.number] = detail
+        if request.event == nil { pendingReview = id }
+        return CreatedReview(databaseId: id, url: "https://example.invalid/review/\(id)")
     }
 
     func comments(inReview reviewID: Int, on pr: PRRef) -> [PostedComment] {
-        (reviews.last?.comments ?? []).enumerated().map {
+        (reviews[reviewID - 1001].comments).enumerated().map {
             PostedComment(databaseId: reviewID * 100 + $0.offset, nodeID: "C\($0.offset)", body: $0.element.body)
         }
     }
 
     func reply(toComment commentID: Int, body: String, on pr: PRRef) -> PostedComment {
         replies.append((commentID, body))
-        return PostedComment(databaseId: 9000 + replies.count, nodeID: "R\(replies.count)", body: body)
+        let id = 9000 + replies.count
+        change(pr, where: { $0.comments.first?.databaseId == commentID }) {
+            $0.comments.append(ThreadComment(id: "C\(id)", databaseId: id, author: viewer, body: body))
+        }
+        return PostedComment(databaseId: id, nodeID: "R\(replies.count)", body: body)
     }
 
     func resolveThread(id: String) throws {
         if let resolveError { throw resolveError }
         resolved.append(id)
+        for number in details.keys {
+            setThread(id, on: number, resolvedBy: viewer)
+        }
+    }
+
+    func setThread(_ id: String, on number: Int, resolvedBy login: String?) {
+        guard let index = details[number]?.threads.firstIndex(where: { $0.id == id }) else { return }
+        details[number]?.threads[index].isResolved = login != nil
+        details[number]?.threads[index].resolvedBy = login
+    }
+
+    func detail(_ number: Int) -> PullRequestDetail? { details[number] }
+
+    private func change(_ pr: PRRef, where matches: (ReviewThread) -> Bool, _ edit: (inout ReviewThread) -> Void) {
+        guard let index = details[pr.number]?.threads.firstIndex(where: matches) else { return }
+        edit(&details[pr.number]!.threads[index])
     }
 }
 

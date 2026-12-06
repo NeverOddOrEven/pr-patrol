@@ -8,6 +8,9 @@ public struct FetchedPR: Equatable, Sendable {
     public var mergeBase: String
 }
 
+/// A file too long to search for quoted code.
+struct FileTooLarge: Error {}
+
 /// One full bare clone per repository, shared by its worktrees.
 public actor MirrorManager {
     private let paths: AppPaths
@@ -116,6 +119,37 @@ public actor MirrorManager {
         try await exclusively(repo) { [self] in
             try await restoreConfiguration(of: repo)
             return try await DiffFingerprint.compute(git: git, gitDirectory: paths.mirror(for: repo), from: base, to: head)
+        }
+    }
+
+    /// Fetches a PR afresh, to see where it stands.
+    public func update(_ pr: PRRef, host: GitHubHost, baseRef: String) async throws -> FetchedPR {
+        try await exclusively(pr.repo) { [self] in
+            try await fetch(pr, host: host, baseRef: baseRef)
+        }
+    }
+
+    /// The lines of a file at a commit, or nil if there is no such file there.
+    public func lines(of path: String, at revision: String, in repo: RepoRef) async throws -> [String]? {
+        guard revision.wholeMatch(of: /[0-9a-f]{40,64}/) != nil else {
+            throw GitFailure(message: "\(revision) isn't a commit id.")
+        }
+        return try await exclusively(repo) { [self] in
+            try await restoreConfiguration(of: repo)
+            let mirror = paths.mirror(for: repo)
+            // Asked first, so that a failure to read isn't taken for a missing file.
+            let entry = try await git.run(
+                ["--git-dir", mirror.path, "--literal-pathspecs", "ls-tree", "-z", revision, "--", path]
+            )
+            guard let header = String(decoding: entry, as: UTF8.self).split(separator: "\t").first,
+                  header.split(separator: " ").dropFirst().first == "blob"
+            else { return nil }
+            let data = try await git.run(["--git-dir", mirror.path, "cat-file", "blob", "\(revision):\(path)"])
+            guard data.count <= 10_000_000 else { throw FileTooLarge() }
+            var lines = data.split(separator: 0x0a, omittingEmptySubsequences: false)
+                .map { String(decoding: $0, as: UTF8.self) }
+            if lines.last?.isEmpty == true { lines.removeLast() }
+            return lines
         }
     }
 

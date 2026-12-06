@@ -1,0 +1,485 @@
+import Foundation
+import Testing
+@testable import PRPatrolCore
+
+private let sample = """
+diff --git a/src/a.swift b/src/a.swift
+index 111..222 100644
+--- a/src/a.swift
++++ b/src/a.swift
+@@ -1,4 +1,4 @@
+ import Foundation
+-let a = 1
++let a = 2
+ let b = 2
+ let c = 3
+@@ -20,3 +20,4 @@ func f() {
+ one()
+ two()
++three()
+ four()
+diff --git a/old name.txt b/new name.txt
+similarity index 90%
+rename from old name.txt
+rename to new name.txt
+index 333..444 100644
+--- a/old name.txt\t
++++ b/new name.txt\t
+@@ -1 +1 @@
+--- not a header
++++ also not a header
+\\ No newline at end of file
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+index 555..000
+--- a/gone.txt
++++ /dev/null
+@@ -1,2 +0,0 @@
+-x
+-y
+diff --git a/img.png b/img.png
+new file mode 100644
+index 000..666
+Binary files /dev/null and b/img.png differ
+diff --git "a/tab\\there" "b/tab\\there"
+old mode 100644
+new mode 100755
+
+"""
+
+private let head: [String] = {
+    var lines = ["import Foundation", "let a = 2", "let b = 2", "let c = 3"]
+    lines += (5...19).map { "// \($0)" }
+    lines += ["one()", "two()", "three()", "four()", "", "let a = 2"]
+    return lines
+}()
+
+private func finding(
+    _ id: String = "F1", path: String = "src/a.swift", line: Int, start: Int? = nil, side: DiffSide = .right,
+    quote: String, severity: Severity = .high, suggestion: String? = nil
+) -> ReviewFinding {
+    ReviewFinding(
+        id: id, path: path, line: line, startLine: start, side: side, quote: quote, severity: severity,
+        finding: "Bad thing", problem: "p", consequence: "c", recommendation: "r", suggestion: suggestion
+    )
+}
+
+private func input(
+    _ findings: [ReviewFinding], resolutions: [ThreadResolution] = [], threads: [ExistingThread] = [],
+    contextThreads: Set<String> = [], sent: Set<String> = [], hasPosted: Bool = false,
+    review: ReviewConfig = ReviewConfig(), excludes: [String] = [], event: String? = "COMMENT", triage: Triage = Triage()
+) -> PostingInput {
+    PostingInput(
+        runID: "run", headSha: String(repeating: "a", count: 40), model: "m",
+        document: FindingsDocument(summary: "Summary.", findings: findings, resolutions: resolutions),
+        diff: UnifiedDiff.parse(Data(sample.utf8)),
+        files: [.right: ["src/a.swift": head], .left: ["src/a.swift": ["import Foundation", "let a = 1"], "gone.txt": ["x", "y"]]],
+        threads: threads, contextThreads: contextThreads, sent: sent, hasPosted: hasPosted, review: review,
+        pathExcludes: excludes, event: event, triage: triage
+    )
+}
+
+@Suite struct UnifiedDiffTests {
+    let diff = UnifiedDiff.parse(Data(sample.utf8))
+
+    @Test func findsFilesAndHunks() {
+        #expect(diff.files.map(\.path) == ["src/a.swift", "new name.txt", "gone.txt", "img.png", "tab\there"])
+        #expect(diff.files[0].hunks.count == 2)
+        #expect(diff.files[0].commentable(.right) == [1, 2, 3, 4, 20, 21, 22, 23])
+        #expect(diff.files[0].commentable(.left) == [2])
+    }
+
+    @Test func handlesRenamesDeletionsAndBinaries() {
+        #expect(diff.files[1].oldPath == "old name.txt")
+        #expect(diff.file("old name.txt")?.path == "new name.txt")
+        // Content that looks like a header stays content.
+        #expect(diff.files[1].hunks[0].lines.map(\.text) == ["-- not a header", "++ also not a header"])
+        #expect(diff.files[2].newPath == nil)
+        #expect(diff.files[2].commentable(.left) == [1, 2])
+        #expect(diff.files[2].commentable(.right).isEmpty)
+        #expect(diff.files[3].isBinary)
+        #expect(diff.files[3].oldPath == nil)
+    }
+
+    @Test func rangesStayWithinOneHunk() {
+        let file = diff.files[0]
+        #expect(file.allows(start: 1, end: 3, side: .right))
+        #expect(!file.allows(start: 4, end: 20, side: .right))
+        #expect(!file.allows(start: 3, end: 3, side: .right))
+        #expect(!file.allows(start: nil, end: 10, side: .right))
+    }
+
+    @Test func parsesWhatGitWrites() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a b.txt": "1\r\n2\r\n3", "moved.txt": "k\nl\nm\nn\no\n", "ünï.txt": "x\n"])
+        try await remote.commit("base")
+        try await remote.write(["a b.txt": "1\r\n2!\r\n3", "ünï.txt": "y\n"])
+        try await remote.run("mv", "moved.txt", "dir.txt")
+        try await remote.commit("change")
+        let data = try await remote.git.run(["diff"] + DiffFingerprint.options + ["HEAD~1", "HEAD"], in: remote.source)
+        let diff = UnifiedDiff.parse(data)
+        #expect(Set(diff.files.map(\.path)) == ["a b.txt", "dir.txt", "ünï.txt"])
+        #expect(diff.file("dir.txt")?.oldPath == "moved.txt")
+        #expect(diff.file("a b.txt")?.commentable(.right) == [1, 2, 3])
+        #expect(diff.file("a b.txt")?.hunks[0].lines.contains { $0.kind == .added && $0.text == "2!\r" } == true)
+    }
+}
+
+@Suite struct AnchorTests {
+    private func locate(_ item: ReviewFinding, preferred: Set<Int> = [1, 2, 3, 4, 20, 21, 22, 23]) -> Anchor? {
+        AnchorCorrector.locate(item, in: head, preferred: preferred)
+    }
+
+    @Test func keepsACorrectLine() {
+        #expect(locate(finding(line: 22, quote: "three()")) == Anchor(start: nil, end: 22, corrected: false))
+    }
+
+    @Test func movesToTheNearestMatchPreferringTheDiff() {
+        #expect(locate(finding(line: 3, quote: "  three()  ")) == Anchor(start: nil, end: 22, corrected: true))
+        // "let a = 2" is at 2 (in a hunk) and at 25 (not).
+        #expect(locate(finding(line: 24, quote: "let a = 2")) == Anchor(start: nil, end: 2, corrected: true))
+        #expect(locate(finding(line: 24, quote: "let a = 2"), preferred: []) == Anchor(start: nil, end: 25, corrected: true))
+    }
+
+    @Test func rangesComeFromTheQuote() {
+        #expect(locate(finding(line: 5, quote: "one()\ntwo()\nthree()")) == Anchor(start: 20, end: 22, corrected: true))
+        #expect(locate(finding(line: 22, quote: "two()\nthree()")) == Anchor(start: 21, end: 22, corrected: false))
+        #expect(locate(finding(line: 10, start: 8, quote: "three()")) == Anchor(start: 20, end: 22, corrected: true))
+    }
+
+    @Test func toleratesDiffMarkersAndFragments() {
+        #expect(locate(finding(line: 1, quote: "+three()"))?.end == 22)
+        #expect(locate(finding(line: 1, quote: "Foundation"))?.end == 1)
+        #expect(locate(finding(line: 1, quote: "()")) == nil)
+        #expect(locate(finding(line: 1, quote: "nothing like this")) == nil)
+    }
+
+    @Test func fingerprintsIgnoreSpacingButNotPlace() {
+        let one = QuoteText.fingerprint(path: "a", category: "Security", quote: "  x =  1\n\n y")
+        #expect(one == QuoteText.fingerprint(path: "a", category: "security", quote: "x = 1\ny"))
+        #expect(one != QuoteText.fingerprint(path: "b", category: "security", quote: "x = 1\ny"))
+        #expect(one != QuoteText.fingerprint(path: "a", category: "style", quote: "x = 1\ny"))
+        #expect(one.count == 20)
+    }
+
+    @Test(arguments: [
+        ("**/*.lock", "a.lock", true), ("**/*.lock", "x/y/a.lock", true), ("vendor/**", "vendor/a/b", true),
+        ("vendor/**", "src/vendor.swift", false), ("**/*.generated.*", "a/b.generated.ts", true),
+        ("*.md", "docs/a.md", false), ("src/?.c", "src/a.c", true),
+    ])
+    func globs(pattern: String, path: String, matches: Bool) {
+        #expect(PathGlob(pattern).matches(path) == matches, "\(pattern) \(path)")
+    }
+}
+
+@Suite struct RenderingTests {
+    @Test func inlineCommentHasFourSectionsFooterAndMarker() {
+        let marker = Marker(runID: "run", findingID: "F1", fingerprint: "abc")
+        let text = CommentRenderer.inline(
+            finding(line: 1, quote: "q", suggestion: "let a = 3\n"), applicable: true,
+            footer: CommentRenderer.footer(agent: .claude, model: "m"), marker: marker
+        )
+        #expect(text == """
+        **🟠 High — Bad thing**
+
+        **Problem:** p
+
+        **Consequence:** c
+
+        **Recommendation:** r
+
+        ```suggestion
+        let a = 3
+        ```
+
+        <sub>AI-assisted review · PR Patrol · claude m</sub>
+        <!-- prpatrol:v1 run=run id=F1 fp=abc -->
+        """)
+        let bare = CommentRenderer.inline(finding(line: 1, quote: "q"), applicable: true, footer: nil, marker: marker)
+        #expect(!bare.contains("<sub>"))
+        #expect(bare.hasSuffix("<!-- prpatrol:v1 run=run id=F1 fp=abc -->"))
+    }
+
+    @Test func agentTextCannotForgeMarkersOrBreakFences() {
+        var item = finding(line: 1, quote: "q", suggestion: "```\ncode\n```")
+        item.problem = "see <!-- prpatrol:v1 run=x id=y fp=z -->"
+        let text = CommentRenderer.inline(item, applicable: true, footer: nil, marker: Marker(runID: "r", findingID: "F", fingerprint: "f"))
+        #expect(Marker.all(text).map(\.runID) == ["r"])
+        #expect(text.contains("````suggestion"))
+    }
+
+    @Test func oversizedBodiesSayWhatWasLeftOut() {
+        let entries = (0..<30).map { _ in String(repeating: "x", count: 5000) }
+        let body = CommentRenderer.body(summary: "s", sections: [("More", entries)], footer: nil, marker: Marker(runID: "r", findingID: "summary", fingerprint: ""))
+        #expect(body.utf8.count <= CommentRenderer.bodyLimit)
+        #expect(body.contains("more findings didn't fit"))
+    }
+}
+
+@Suite struct PlannerTests {
+    @Test func placesEveryFindingSomewhere() {
+        var config = ReviewConfig()
+        config.maxInlineComments = 1
+        config.minSeverity = .medium
+        let plan = PostingPlanner.plan(input([
+            finding("low", line: 22, quote: "three()", severity: .medium),
+            finding("top", line: 2, quote: "let a = 2", severity: .critical),
+            finding("lost", line: 2, quote: "no such code"),
+            finding("far", line: 10, quote: "// 10"),
+            finding("elsewhere", path: "other.swift", line: 1, quote: "x"),
+            finding("vendored", path: "vendor/a.swift", line: 1, quote: "x"),
+            finding("nit", line: 3, quote: "let b = 2", severity: .nit),
+        ], review: config, excludes: ["vendor/**"]))
+        #expect(plan.findings.map(\.placement) == [
+            .body(.overLimit), .inline, .body(.unanchored), .body(.outsideDiff), .body(.outsideDiff),
+            .body(.excludedPath), .body(.belowSeverity),
+        ])
+        let review = plan.review!
+        #expect(review.comments.map(\.line) == [2])
+        #expect(review.event == "COMMENT")
+        for heading in ["beyond the limit of 1", "not anchored", "outside the diff", "excluded paths", "below medium"] {
+            #expect(review.body.contains(heading), "\(heading)")
+        }
+        #expect(Marker.all(review.body).count == 7)
+        #expect(plan.fallback?.comments.isEmpty == true)
+        #expect(plan.fallback?.body.contains("wouldn't accept inline") == true)
+    }
+
+    @Test func leftSideAndRanges() {
+        let plan = PostingPlanner.plan(input([
+            finding("del", path: "gone.txt", line: 2, side: .left, quote: "x\ny", suggestion: "z"),
+            finding("range", line: 22, quote: "two()\nthree()", suggestion: "z"),
+        ]))
+        let comments = plan.review!.comments
+        #expect(comments[0].side == "LEFT")
+        #expect(comments[0].startLine == 1)
+        #expect(!comments[0].body.contains("```suggestion"))
+        #expect(comments[1].startLine == 21)
+        #expect(comments[1].startSide == "RIGHT")
+        #expect(comments[1].body.contains("```suggestion"))
+    }
+
+    private let item = finding(line: 22, quote: "three()")
+    private var fingerprint: String { QuoteText.fingerprint(path: "src/a.swift", category: "correctness", quote: "three()") }
+
+    private func thread(resolved: Bool = false, byUs: Bool = false, changed: Bool = false) -> ExistingThread {
+        ExistingThread(threadID: "T", commentID: 5, fingerprint: fingerprint, isResolved: resolved, resolvedByPRPatrol: byUs, quoteChanged: changed)
+    }
+
+    @Test func skipsDuplicatesAndDismissals() {
+        func placement(_ threads: [ExistingThread]) -> Placement {
+            PostingPlanner.plan(input([item], threads: threads)).findings[0].placement
+        }
+        #expect(placement([thread()]) == .skipped(.duplicate))
+        #expect(placement([thread(resolved: true)]) == .skipped(.dismissed))
+        #expect(placement([thread(resolved: true, byUs: true)]) == .inline)
+        #expect(placement([thread(resolved: true, changed: true)]) == .inline)
+        #expect(PostingPlanner.plan(input([item], threads: [thread()])).review == nil)
+    }
+
+    @Test func findingsInOneRunAreNotDeduplicatedAgainstEachOther() {
+        var twin = item
+        twin.id = "F2"
+        #expect(PostingPlanner.plan(input([item, twin])).inlineCount == 2)
+    }
+
+    @Test func aRewriteSendsOnlyWhatIsNew() {
+        let fresh = finding("F2", line: 2, quote: "let a = 2")
+        let plan = PostingPlanner.plan(input([item, fresh], sent: [fingerprint], hasPosted: true))
+        #expect(plan.findings.map(\.placement) == [.skipped(.alreadyPosted), .inline])
+        #expect(plan.review?.comments.count == 1)
+        #expect(PostingPlanner.plan(input([item], sent: [fingerprint], hasPosted: true)).review == nil)
+        #expect(PostingPlanner.plan(input([], hasPosted: true)).review == nil)
+        #expect(PostingPlanner.plan(input([])).review?.body.hasPrefix("Summary.") == true)
+    }
+
+    @Test func triageDropsUncheckedAndAppliesEdits() {
+        var edited = item
+        edited.finding = "Reworded"
+        let plan = PostingPlanner.plan(input(
+            [item, finding("F2", line: 2, quote: "let a = 2")],
+            triage: Triage(excludedFindings: ["F2"], edits: ["F1": edited])
+        ))
+        #expect(plan.findings.map(\.placement) == [.inline, .skipped(.triagedOut)])
+        #expect(plan.review?.comments[0].body.contains("Reworded") == true)
+    }
+
+    @Test func resolvesOnlyItsOwnThreadsFromTheRunsContext() {
+        let resolutions = [
+            ThreadResolution(threadId: "T", status: .fixed, evidence: "done"),
+            ThreadResolution(threadId: "stranger", status: .fixed, evidence: "done"),
+            ThreadResolution(threadId: "U", status: .fixed, evidence: "done"),
+            ThreadResolution(threadId: "V", status: .stillPresent, evidence: "no"),
+        ]
+        let threads = [
+            thread(),
+            ExistingThread(threadID: "U", commentID: 6, fingerprint: "u"),
+            ExistingThread(threadID: "V", commentID: 7, fingerprint: "v"),
+        ]
+        let plan = PostingPlanner.plan(input([], resolutions: resolutions, threads: threads, contextThreads: ["T", "V", "stranger"], hasPosted: true))
+        #expect(plan.replies.map(\.threadID) == ["T"])
+        #expect(plan.replies[0].body?.hasPrefix("✅ Fixed in aaaaaaa: done") == true)
+        #expect(Set(plan.ignored.map(\.id)) == ["stranger", "U", "V"])
+        var off = ReviewConfig()
+        off.resolveFixed = false
+        #expect(PostingPlanner.plan(input([], resolutions: resolutions, threads: threads, contextThreads: ["T"], review: off)).replies.isEmpty)
+    }
+}
+
+/// Runs the fake agent against a fake remote, then posts to the mock.
+@Suite(.serialized) struct PostingServiceTests {
+    private struct World {
+        let run: RunWorld
+        let posting: PostingService
+
+        init() async throws {
+            run = try await RunWorld()
+            posting = PostingService(
+                paths: run.remote.paths, state: run.state, config: run.config,
+                clients: MockClients(mock: run.github), mirrors: run.remote.mirrors
+            )
+        }
+
+        func review(_ mode: PostMode = .comment) async throws -> FindingsSnapshot {
+            let id = try await run.coordinator.start(RunRequest(
+                prKey: run.key(), overrides: SettingsOverride(mode: .headless, postMode: mode)
+            )).runID
+            _ = try await run.wait(id)
+            try await run.idle()
+            return try #require(await run.coordinator.findings(runID: id))
+        }
+
+        func push(_ text: String) async throws {
+            try await run.remote.run("checkout", "--quiet", "pr-1")
+            try await run.remote.write(["a.txt": text])
+            let head = try await run.remote.commit("more")
+            try await run.remote.publish(1)
+            try await run.remote.run("checkout", "--quiet", "main")
+            try await run.state.modifyPR(run.key()) { $0.headSha = head }
+        }
+    }
+
+    @Test func postsOnceAndRecordsWhereItLanded() async throws {
+        let world = try await World()
+        let snapshot = try await world.review()
+        guard case .posted(let result) = await world.posting.automatic(snapshot) else {
+            Issue.record("not posted")
+            return
+        }
+        #expect(result.inline == 1, "\(result)")
+        #expect(result.warnings.isEmpty, "\(result.warnings)")
+        let review = try #require(await world.run.github.reviews.first)
+        #expect(review.event == "COMMENT")
+        #expect(review.comments.map(\.path) == ["a.txt"])
+        #expect(review.commitID.count == 40)
+        let record = try #require(try await world.run.state.findings(runID: snapshot.runID).first)
+        #expect(record.status == .posted)
+        #expect(record.threadId == "T1001-0")
+        #expect(try await world.run.state.run(snapshot.runID)?.status == .posted)
+        #expect(try await world.run.state.threads(prKey: world.run.key()).map(\.origin) == [.prpatrol])
+
+        let again = try await world.posting.post(runID: snapshot.runID)
+        #expect(again.reviewID == nil)
+        #expect(await world.run.github.reviews.count == 1)
+    }
+
+    @Test func aReReviewSkipsTheDuplicateAndResolvesTheFixedThread() async throws {
+        let world = try await World()
+        _ = await world.posting.automatic(try await world.review())
+        try await world.push("changed 1\nand more\n")
+        let second = try await world.review()
+        let preview = try await world.posting.preview(runID: second.runID)
+        #expect(preview.plan.findings.map(\.placement) == [.skipped(.duplicate)])
+        #expect(preview.plan.replies.map(\.threadID) == ["T1001-0"])
+        #expect(preview.payload.contains("Fixed in"))
+
+        let result = try await world.posting.post(runID: second.runID, options: PostingOptions(expected: preview.plan))
+        #expect(result.replied == 1)
+        #expect(result.resolved == 1)
+        #expect(await world.run.github.reviews.count == 1)
+        #expect(await world.run.github.resolved == ["T1001-0"])
+        #expect(try await world.run.state.threads(prKey: world.run.key()).first?.resolvedByPRPatrol == true)
+    }
+
+    @Test func aThreadSomeoneElseResolvedStaysDismissedWhileTheCodeStands() async throws {
+        let world = try await World()
+        _ = await world.posting.automatic(try await world.review())
+        await world.run.github.setThread("T1001-0", on: 1, resolvedBy: "author")
+        try await world.push("changed 1\nunrelated\n")
+        let second = try await world.review()
+        #expect(try await world.posting.preview(runID: second.runID).plan.findings[0].placement == .skipped(.dismissed))
+    }
+
+    @Test func aFailedResolveKeepsTheReply() async throws {
+        let world = try await World()
+        _ = await world.posting.automatic(try await world.review())
+        await world.run.github.set(resolveError: .forbidden("no"))
+        try await world.push("changed 1\nmore\n")
+        let second = try await world.review()
+        let result = try await world.posting.post(runID: second.runID)
+        #expect(result.replied == 1)
+        #expect(result.resolved == 0)
+        #expect(result.warnings.first?.contains("couldn't resolve") == true)
+        // The reply isn't repeated; only resolving is tried again.
+        await world.run.github.set(resolveError: nil)
+        let retry = try await world.posting.post(runID: second.runID)
+        #expect(retry.replied == 0)
+        #expect(retry.resolved == 1)
+    }
+
+    @Test func stopsForAMovedHeadOrAPendingReview() async throws {
+        let world = try await World()
+        let snapshot = try await world.review()
+        try await world.push("moved on\n")
+        guard case .held(let reason) = await world.posting.automatic(snapshot) else {
+            Issue.record("posted despite the move")
+            return
+        }
+        #expect(reason.contains("moved"))
+        await world.run.github.set(pendingReview: 7)
+        await #expect(throws: PostingError.pendingReview) {
+            try await world.posting.post(runID: snapshot.runID, options: PostingOptions(allowMovedHead: true))
+        }
+        #expect(await world.run.github.reviews.isEmpty)
+        await world.run.github.set(pendingReview: nil)
+        let result = try await world.posting.post(runID: snapshot.runID, options: PostingOptions(allowMovedHead: true))
+        #expect(result.reviewID != nil)
+        #expect(await world.run.github.reviews[0].commitID != (try await world.run.state.pr(world.run.key())?.headSha))
+    }
+
+    @Test func aRejectedReviewIsRetriedWithEverythingInTheBody() async throws {
+        let world = try await World()
+        let snapshot = try await world.review()
+        await world.run.github.set(reviewErrors: [.validationFailed("line must be part of the diff")])
+        let result = try await world.posting.post(runID: snapshot.runID)
+        #expect(result.inline == 0)
+        #expect(result.inBody == 1)
+        #expect(await world.run.github.reviews.map(\.comments.count) == [1, 0])
+        #expect(try await world.run.state.findings(runID: snapshot.runID).map(\.status) == [.overflow])
+    }
+
+    @Test func pendingAndTriageModesHoldBack() async throws {
+        let world = try await World()
+        guard case .held = await world.posting.automatic(try await world.review(.triage)) else {
+            Issue.record("triage posted")
+            return
+        }
+        #expect(await world.run.github.reviews.isEmpty)
+        guard case .posted(let result) = await world.posting.automatic(try await world.review(.pending)) else {
+            Issue.record("pending not created")
+            return
+        }
+        #expect(result.isPending)
+        #expect(await world.run.github.reviews.last?.event == nil)
+    }
+
+    @Test func aStalePreviewIsNotSent() async throws {
+        let world = try await World()
+        let snapshot = try await world.review()
+        let preview = try await world.posting.preview(runID: snapshot.runID)
+        _ = try await world.posting.post(runID: snapshot.runID)
+        await #expect(throws: PostingError.changed) {
+            try await world.posting.post(runID: snapshot.runID, options: PostingOptions(expected: preview.plan))
+        }
+    }
+}

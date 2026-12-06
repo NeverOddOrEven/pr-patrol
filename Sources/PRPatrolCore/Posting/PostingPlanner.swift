@@ -1,0 +1,295 @@
+import Foundation
+
+/// A PR Patrol thread already on the PR: one whose first comment the viewer wrote with a marker.
+public struct ExistingThread: Equatable, Sendable {
+    public var threadID: String
+    public var commentID: Int?
+    public var fingerprint: String
+    public var isResolved: Bool
+    /// PR Patrol confirmed it fixed.
+    public var resolvedByPRPatrol: Bool
+    /// The quoted code has changed since, so a match is a new problem.
+    public var quoteChanged: Bool
+    /// Runs that have already replied that it is fixed.
+    public var fixedReplyRuns: Set<String>
+
+    public init(
+        threadID: String, commentID: Int?, fingerprint: String, isResolved: Bool = false,
+        resolvedByPRPatrol: Bool = false, quoteChanged: Bool = false, fixedReplyRuns: Set<String> = []
+    ) {
+        self.threadID = threadID
+        self.commentID = commentID
+        self.fingerprint = fingerprint
+        self.isResolved = isResolved
+        self.resolvedByPRPatrol = resolvedByPRPatrol
+        self.quoteChanged = quoteChanged
+        self.fixedReplyRuns = fixedReplyRuns
+    }
+}
+
+/// Choices made while triaging.
+public struct Triage: Equatable, Sendable {
+    public var excludedFindings: Set<String>
+    public var excludedResolutions: Set<String>
+    /// Findings as rewritten by hand, by id.
+    public var edits: [String: ReviewFinding]
+
+    public init(excludedFindings: Set<String> = [], excludedResolutions: Set<String> = [], edits: [String: ReviewFinding] = [:]) {
+        self.excludedFindings = excludedFindings
+        self.excludedResolutions = excludedResolutions
+        self.edits = edits
+    }
+}
+
+public enum BodyReason: Equatable, Sendable, CaseIterable {
+    case unanchored, outsideDiff, excludedPath, belowSeverity, overLimit
+}
+
+public enum SkipReason: Equatable, Sendable {
+    case duplicate, dismissed, alreadyPosted, triagedOut
+}
+
+public enum Placement: Equatable, Sendable {
+    case inline
+    case body(BodyReason)
+    case skipped(SkipReason)
+}
+
+public struct PlannedFinding: Equatable, Sendable, Identifiable {
+    public var finding: ReviewFinding
+    public var fingerprint: String
+    public var placement: Placement
+    /// Where it anchors, which is nil if the quote wasn't found.
+    public var anchor: Anchor?
+
+    public var id: String { finding.id }
+    public var line: Int { anchor?.end ?? finding.line }
+}
+
+public struct PlannedReply: Equatable, Sendable, Identifiable {
+    public var threadID: String
+    public var commentID: Int
+    /// Nil when the reply is already there and only resolving remains.
+    public var body: String?
+
+    public var id: String { threadID }
+}
+
+public struct IgnoredResolution: Equatable, Sendable, Identifiable {
+    public var resolution: ThreadResolution
+    public var reason: String
+
+    public var id: String { resolution.threadId }
+}
+
+public struct PostingPlan: Equatable, Sendable {
+    public var findings: [PlannedFinding]
+    public var review: ReviewRequest?
+    /// The same review with every comment moved into the body, for when GitHub rejects one.
+    public var fallback: ReviewRequest?
+    public var replies: [PlannedReply]
+    public var ignored: [IgnoredResolution]
+
+    public var inlineCount: Int { findings.count { $0.placement == .inline } }
+    public var bodyCount: Int { findings.count { if case .body = $0.placement { true } else { false } } }
+    public var isEmpty: Bool { review == nil && replies.isEmpty }
+}
+
+public struct PostingInput: Sendable {
+    public var runID: String
+    public var headSha: String
+    public var agent: AgentKind
+    public var model: String?
+    public var document: FindingsDocument
+    public var diff: UnifiedDiff
+    /// File lines by path and side, for the files findings point into.
+    public var files: [DiffSide: [String: [String]]]
+    public var threads: [ExistingThread]
+    /// PR Patrol threads that were in the run's context, the only ones it may speak to.
+    public var contextThreads: Set<String>
+    /// Fingerprints this run has already sent.
+    public var sent: Set<String>
+    public var hasPosted: Bool
+    public var review: ReviewConfig
+    public var pathExcludes: [String]
+    /// `COMMENT`, or nil to leave the review pending.
+    public var event: String?
+    public var triage: Triage
+
+    public init(
+        runID: String, headSha: String, agent: AgentKind = .claude, model: String? = nil, document: FindingsDocument,
+        diff: UnifiedDiff, files: [DiffSide: [String: [String]]] = [:], threads: [ExistingThread] = [],
+        contextThreads: Set<String> = [], sent: Set<String> = [], hasPosted: Bool = false,
+        review: ReviewConfig = ReviewConfig(), pathExcludes: [String] = [], event: String? = "COMMENT",
+        triage: Triage = Triage()
+    ) {
+        self.runID = runID
+        self.headSha = headSha
+        self.agent = agent
+        self.model = model
+        self.document = document
+        self.diff = diff
+        self.files = files
+        self.threads = threads
+        self.contextThreads = contextThreads
+        self.sent = sent
+        self.hasPosted = hasPosted
+        self.review = review
+        self.pathExcludes = pathExcludes
+        self.event = event
+        self.triage = triage
+    }
+}
+
+/// Decides what goes where. What it returns is both the preview and what is sent.
+public enum PostingPlanner {
+    public static func plan(_ input: PostingInput) -> PostingPlan {
+        let excludes = input.pathExcludes.map(PathGlob.init)
+        var planned = input.document.findings.map { original -> PlannedFinding in
+            var finding = input.triage.edits[original.id] ?? original
+            finding.id = original.id
+            let file = input.diff.file(finding.path)
+            if let file { finding.path = file.path }
+            let fingerprint = QuoteText.fingerprint(path: finding.path, category: finding.category, quote: finding.quote)
+            let lines = input.files[finding.side]?[finding.path]
+            let anchor = lines.flatMap {
+                AnchorCorrector.locate(finding, in: $0, preferred: file?.commentable(finding.side) ?? [])
+            }
+            let placement: Placement
+            if let skip = skip(finding.id, fingerprint: fingerprint, input) {
+                placement = .skipped(skip)
+            } else if excludes.contains(where: { $0.matches(finding.path) }) {
+                placement = .body(.excludedPath)
+            } else if rank(finding.severity) > rank(input.review.minSeverity) {
+                placement = .body(.belowSeverity)
+            } else if file == nil {
+                placement = .body(.outsideDiff)
+            } else if let anchor {
+                placement = file?.commentable(finding.side).contains(anchor.end) == true ? .inline : .body(.outsideDiff)
+            } else {
+                placement = .body(.unanchored)
+            }
+            return PlannedFinding(finding: finding, fingerprint: fingerprint, placement: placement, anchor: anchor)
+        }
+
+        // The limit keeps the most severe findings inline.
+        let inline = planned.indices.filter { planned[$0].placement == .inline }
+            .sorted { (rank(planned[$0].finding.severity), $0) < (rank(planned[$1].finding.severity), $1) }
+        for index in inline.dropFirst(max(0, input.review.maxInlineComments)) {
+            planned[index].placement = .body(.overLimit)
+        }
+
+        let (replies, ignored) = resolutions(input)
+        let fresh = planned.contains { if case .skipped = $0.placement { false } else { true } }
+        // A first review with nothing at all to report still says so.
+        let clean = !input.hasPosted && planned.isEmpty
+        guard fresh || clean else {
+            return PostingPlan(findings: planned, replies: replies, ignored: ignored)
+        }
+        return PostingPlan(
+            findings: planned,
+            review: request(planned, input, inline: true),
+            fallback: planned.contains { $0.placement == .inline } ? request(planned, input, inline: false) : nil,
+            replies: replies,
+            ignored: ignored
+        )
+    }
+
+    private static func rank(_ severity: Severity) -> Int {
+        Severity.allCases.firstIndex(of: severity) ?? 0
+    }
+
+    private static func skip(_ id: String, fingerprint: String, _ input: PostingInput) -> SkipReason? {
+        if input.sent.contains(fingerprint) { return .alreadyPosted }
+        let matching = input.threads.filter { $0.fingerprint == fingerprint }
+        if matching.contains(where: { !$0.isResolved }) { return .duplicate }
+        if matching.contains(where: { !$0.resolvedByPRPatrol && !$0.quoteChanged }) { return .dismissed }
+        return input.triage.excludedFindings.contains(id) ? .triagedOut : nil
+    }
+
+    private static func resolutions(_ input: PostingInput) -> ([PlannedReply], [IgnoredResolution]) {
+        var replies: [PlannedReply] = []
+        var ignored: [IgnoredResolution] = []
+        for resolution in input.document.resolutions {
+            func ignore(_ reason: String) { ignored.append(IgnoredResolution(resolution: resolution, reason: reason)) }
+            guard input.contextThreads.contains(resolution.threadId),
+                  let thread = input.threads.first(where: { $0.threadID == resolution.threadId })
+            else {
+                ignore("not a PR Patrol thread from this run's context")
+                continue
+            }
+            if resolution.status != .fixed {
+                ignore(resolution.status == .stillPresent ? "still present" : "unclear")
+            } else if !input.review.resolveFixed {
+                ignore("resolveFixed is off")
+            } else if thread.isResolved {
+                ignore("already resolved")
+            } else if input.triage.excludedResolutions.contains(thread.threadID) {
+                ignore("unchecked")
+            } else if let comment = thread.commentID {
+                let body = thread.fixedReplyRuns.contains(input.runID) ? nil : CommentRenderer.fixedReply(
+                    sha: input.headSha, evidence: resolution.evidence, footer: footer(input),
+                    marker: Marker(runID: input.runID, findingID: fixedMarkerID, fingerprint: thread.fingerprint)
+                )
+                replies.append(PlannedReply(threadID: thread.threadID, commentID: comment, body: body))
+            } else {
+                ignore("the thread has no comment to reply to")
+            }
+        }
+        return (replies, ignored)
+    }
+
+    static let fixedMarkerID = "fixed"
+    static let summaryMarkerID = "summary"
+
+    private static func footer(_ input: PostingInput) -> String? {
+        input.review.attributionFooter ? CommentRenderer.footer(agent: input.agent, model: input.model) : nil
+    }
+
+    private static func heading(_ reason: BodyReason, _ input: PostingInput) -> String {
+        switch reason {
+        case .unanchored: "Findings not anchored to the diff"
+        case .outsideDiff: "Findings outside the diff"
+        case .excludedPath: "Findings in excluded paths"
+        case .belowSeverity: "Findings below \(input.review.minSeverity.rawValue) severity"
+        case .overLimit: "Findings beyond the limit of \(input.review.maxInlineComments) inline comments"
+        }
+    }
+
+    private static func request(_ planned: [PlannedFinding], _ input: PostingInput, inline: Bool) -> ReviewRequest {
+        func marker(_ item: PlannedFinding) -> Marker {
+            Marker(runID: input.runID, findingID: item.finding.id, fingerprint: item.fingerprint)
+        }
+        func listed(_ items: [PlannedFinding]) -> [String] {
+            items.map { CommentRenderer.listed($0.finding, line: $0.line, marker: marker($0)) }
+        }
+        var comments: [ReviewCommentDraft] = []
+        var sections: [(title: String, entries: [String])] = []
+        let placedInline = planned.filter { $0.placement == .inline }
+        if inline {
+            comments = placedInline.map { item in
+                let side = item.finding.side
+                let end = item.line
+                let allowed = input.diff.file(item.finding.path)?.allows(start: item.anchor?.start, end: end, side: side) == true
+                let start = allowed ? item.anchor?.start : nil
+                // A suggestion replaces exactly the commented lines, which exist only on the right.
+                let applicable = side == .right && start == item.anchor?.start
+                return ReviewCommentDraft(
+                    path: item.finding.path, line: end, side: side.rawValue,
+                    startLine: start, startSide: start == nil ? nil : side.rawValue,
+                    body: CommentRenderer.inline(item.finding, applicable: applicable, footer: footer(input), marker: marker(item))
+                )
+            }
+        } else {
+            sections.append(("Findings GitHub wouldn't accept inline", listed(placedInline)))
+        }
+        sections += BodyReason.allCases.map { reason in
+            (heading(reason, input), listed(planned.filter { $0.placement == .body(reason) }))
+        }
+        let body = CommentRenderer.body(
+            summary: input.document.summary, sections: sections, footer: footer(input),
+            marker: Marker(runID: input.runID, findingID: summaryMarkerID, fingerprint: "")
+        )
+        return ReviewRequest(commitID: input.headSha, body: body, event: input.event, comments: comments)
+    }
+}

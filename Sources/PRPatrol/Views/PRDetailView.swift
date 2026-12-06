@@ -31,7 +31,7 @@ struct PRDetailView: View {
                 switch model.detailTab {
                 case .overview: OverviewTab(overview: overview)
                 case .terminal: TerminalTab(overview: overview)
-                case .findings: PendingTab(title: "Findings")
+                case .findings: FindingsTab(overview: overview)
                 case .threads: ThreadsTab(overview: overview)
                 case .runs: RunsTab(overview: overview)
                 }
@@ -39,13 +39,6 @@ struct PRDetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle("\(overview.pr.repo)#\(String(overview.pr.number))")
-    }
-}
-
-private struct PendingTab: View {
-    let title: String
-    var body: some View {
-        ContentUnavailableView(title, systemImage: "hammer", description: Text("Not built yet."))
     }
 }
 
@@ -149,6 +142,7 @@ private struct ThreadsTab: View {
     private func preview(_ body: String) -> String {
         body.replacing(/<!--.*?-->/.dotMatchesNewlines(), with: "")
             .replacing(/<\/?sub>/, with: "")
+            .replacing(/\*\*([^*\n]+)\*\*/) { $0.output.1 }
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

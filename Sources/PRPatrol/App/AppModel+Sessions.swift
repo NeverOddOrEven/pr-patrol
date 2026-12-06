@@ -39,6 +39,7 @@ extension AppModel {
     private func received(_ snapshot: FindingsSnapshot) {
         findings[snapshot.runID] = snapshot
         runsRevision += 1
+        if snapshot.document != nil { loadPreview(snapshot.runID) }
         // Attended sessions get the Dock rather than a pop-up (SPEC §10).
         if snapshot.document != nil, config.notifications.dockBounce {
             NSApp.requestUserAttention(.informationalRequest)

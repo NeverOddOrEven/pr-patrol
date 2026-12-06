@@ -24,6 +24,10 @@ final class AppModel {
     var runsRevision = 0
     var sessionConflict: SessionConflict?
     var sessionNotice: String?
+    var posts: [String: PostingState] = [:]
+    var movedHead: MovedHead?
+    /// The run whose findings were asked for; otherwise the newest with any.
+    var shownRun: String?
     @ObservationIgnored var askedAboutClosed: Set<String> = []
     var listedModels: [AgentKind: [String]] = [:]
 
@@ -62,6 +66,7 @@ final class AppModel {
             library.open(paths)
             try await services.state.failInterruptedRuns(at: Date())
             await follow(services.runs)
+            await postAutomatically(services)
         } catch {
             await fail("Couldn't open the PR Patrol home at \(paths.root.path): \(error.localizedDescription)")
             return

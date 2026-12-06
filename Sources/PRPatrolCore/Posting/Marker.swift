@@ -19,9 +19,15 @@ public struct Marker: Equatable, Sendable {
 
     /// The last marker in a body, which is where PR Patrol puts its own.
     public static func parse(_ body: String) -> Marker? {
+        all(body).last
+    }
+
+    /// A review body carries one marker for each finding it lists.
+    public static func all(_ body: String) -> [Marker] {
         let pattern = /<!-- prpatrol:v1 run=([A-Za-z0-9._-]*) id=([A-Za-z0-9._-]*) fp=([A-Za-z0-9._-]*) -->/
-        guard let match = body.matches(of: pattern).last else { return nil }
-        return Marker(runID: String(match.1), findingID: String(match.2), fingerprint: String(match.3))
+        return body.matches(of: pattern).map {
+            Marker(runID: String($0.1), findingID: String($0.2), fingerprint: String($0.3))
+        }
     }
 
     static func sanitize(_ value: String) -> String {

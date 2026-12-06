@@ -243,6 +243,17 @@ public actor StateStore {
         try database.write { try run.save($0) }
     }
 
+    /// Reads, changes, and writes a run in one transaction.
+    @discardableResult
+    public func modifyRun(_ id: String, _ change: @Sendable (inout RunRecord) -> Void) throws -> RunRecord? {
+        try database.write { db in
+            guard var record = try RunRecord.fetchOne(db, key: id) else { return nil }
+            change(&record)
+            try record.update(db)
+            return record
+        }
+    }
+
     public func run(_ id: String) throws -> RunRecord? {
         try database.read { try RunRecord.fetchOne($0, key: id) }
     }

@@ -67,6 +67,17 @@ struct MainView: View {
             Button("End It and Start Fresh", role: .destructive) { model.replaceSession(conflict) }
             Button("Cancel", role: .cancel) {}
         }
+        .confirmationDialog(
+            "The pull request has moved since this review.",
+            isPresented: .init(get: { model.movedHead != nil }, set: { if !$0 { model.movedHead = nil } }),
+            presenting: model.movedHead
+        ) { moved in
+            Button("Post Anyway") { model.post(moved.runID, allowMovedHead: true) }
+            Button("Start a Fresh Session") { model.review(moved.prKey) }
+            Button("Cancel", role: .cancel) {}
+        } message: { moved in
+            Text("The head is now \(shortSHA(moved.current)). Posting anyway anchors the comments to the reviewed commit.")
+        }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}
         } message: {

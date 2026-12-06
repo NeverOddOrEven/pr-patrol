@@ -36,10 +36,14 @@ struct FindingsBanner: View {
 
     var body: some View {
         if let document = snapshot.document {
+            let state = model.posts[snapshot.runID]
             Banner(symbol: "checkmark.seal.fill", tint: .orange) {
                 Text(title(document)).bold()
+                if let note = state?.note { Text(note).font(.callout).textSelection(.enabled) }
             } actions: {
-                Button("Show Findings") { model.detailTab = .findings }
+                Button("Preview") { model.showFindings(snapshot.runID, preview: true) }
+                Button("Post") { model.post(snapshot.runID) }
+                    .disabled(!canPost(state))
             }
         } else if let problem = snapshot.problem {
             Banner(symbol: "exclamationmark.triangle.fill", tint: .yellow) {
@@ -49,8 +53,17 @@ struct FindingsBanner: View {
         }
     }
 
+    /// Triage and held replies are dealt with in the Findings tab.
+    private func canPost(_ state: PostingState?) -> Bool {
+        guard let state, let preview = state.preview, !state.isBusy, !preview.plan.isEmpty else { return false }
+        return preview.postMode == .comment || preview.postMode == .pending && preview.plan.review != nil
+    }
+
     private func title(_ document: FindingsDocument) -> String {
-        let fixed = document.resolutions.count { $0.status == .fixed }
-        return "Findings ready: \(document.findings.count) found · \(fixed) fixed"
+        guard let plan = model.posts[snapshot.runID]?.preview?.plan else {
+            let fixed = document.resolutions.count { $0.status == .fixed }
+            return "Findings ready: \(document.findings.count) found · \(fixed) fixed"
+        }
+        return "Findings ready: \(plan.inlineCount) inline · \(plan.bodyCount) in body · \(plan.replies.count) fixed"
     }
 }
