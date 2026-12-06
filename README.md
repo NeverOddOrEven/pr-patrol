@@ -1,8 +1,22 @@
 # PR Patrol
 
-A macOS app for running AI reviews of GitHub pull requests. It is being built in phases; see `SPEC.md`.
+A macOS app for running AI reviews of GitHub pull requests. It watches repositories for pull requests that are ready for review, runs Claude Code, the Cursor CLI, or the GitHub Copilot CLI on one in an isolated git worktree, and posts the findings as inline review comments. On a re-review it replies to and resolves its own findings that have been fixed. It also tracks replies, resolutions, and mentions, including all feedback on your own pull requests.
 
-## Building
+It never approves, requests changes, labels, commits, or pushes.
+
+`SPEC.md` is the specification. Read [Security](#security) before pointing it at a repository.
+
+## Status
+
+| Part | State |
+|---|---|
+| github.com, `gh` authentication | Exercised against a private test repository, including posting, re-review, and resolving |
+| Claude Code | Verified against 2.1.337 with real sessions |
+| Cursor CLI, Copilot CLI | **Unverified.** Built from documentation; neither was available. See [`docs/agent-cli-notes.md`](docs/agent-cli-notes.md) |
+| GitHub Enterprise Server | **Unverified.** Tested against mocks only |
+| Keychain token authentication | Not exercised against a live host |
+
+## Setting up
 
 Requires macOS 26 or later with a matching Xcode, plus Xcode's Metal Toolchain component (about 840 MB, once per machine), which the terminal library needs:
 
@@ -19,21 +33,168 @@ make run
 make install   # copies the app to ~/Applications
 ```
 
-To try it without touching `~/PRPatrol`:
-
-```sh
-open build/PRPatrol.app --args -prpatrolHome /path/to/scratch/home
-```
+You also need `git`, at least one agent CLI that is signed in, and either the GitHub CLI signed in to each host (`gh auth login --hostname <host>`) or a token.
 
 ### Signing certificate (optional)
 
-Without a certificate the app is signed ad-hoc, and its identity changes on every build, so macOS may ask for Keychain access again. To avoid that, create a certificate once per machine:
+Without a certificate the app is signed ad-hoc, and its identity changes on every build, so macOS may ask for Keychain and notification access again. To avoid that, create a certificate once per machine:
 
 1. Open Keychain Access, then **Keychain Access → Certificate Assistant → Create a Certificate…**
 2. Name it `PRPatrol Dev`, with identity type **Self-Signed Root** and certificate type **Code Signing**.
 3. Open the new certificate, expand **Trust**, and set **Code Signing** to **Always Trust**.
 4. Run `security find-identity -v -p codesigning` and check that `PRPatrol Dev` is listed.
 
+The first build that signs with it asks for access to the key. Choose **Always Allow**; the build waits until you answer.
+
+### First run
+
+1. Start the app. It creates its home at `~/PRPatrol` with a commented `config.yaml` and an example harness, `deep-review`.
+2. **Settings → GitHub:** check each host with **Test Connection**.
+3. **Settings → Agents:** pick the default agent (Cursor unless you change it), check the detected path and version, and use **Test Session**.
+4. **Settings → Repositories:** add `owner/repo` and the label that marks a pull request ready, then use **Check Access**. It reads only, so a token that may not post shows up at the first post.
+5. Select a pull request and choose **Review** (⌘↩).
+
+On a new machine, or after a CLI updates, run:
+
+```sh
+make verify-agents                      # report in build/verify-agents-report.md
+make verify-agents ARGS=cursor          # one agent
+make verify-agents ARGS=--no-sessions   # no model calls
+```
+
+It records each CLI's version, help text, and models, runs short real sessions in an empty temporary folder, and tries a denied command. The report holds raw CLI output, so check it before sharing it.
+
+To try the app without touching `~/PRPatrol`:
+
+```sh
+open build/PRPatrol.app --args -prpatrolHome /path/to/scratch/home
+```
+
+## Using it
+
+- **Interactive** reviews (the default) run in a terminal inside the app, where you can steer the agent. When it writes its findings you get a banner with **Preview** and **Post**. Nothing is posted until you press Post, unless `review.interactivePost` is `auto`.
+- **Headless** reviews run in the background and post according to the post mode when they finish. **Continue in Terminal** reopens the session.
+- **Post modes:** `comment` posts a review straight away; `pending` creates a review only you can see, to submit on GitHub (replies to fixed threads wait for you); `triage` posts nothing until you pick findings and press **Post Selected**.
+- **Preview Payload** shows the exact JSON that Post will send.
+- If the findings don't all fit in one review, it says how many were left out; post again to send them.
+- **Retry** and **Start a Fresh Session** reuse the earlier run's agent, mode, post mode, and overrides.
+- You aren't notified of your own merging or closing, or of changes pushed to your own pull requests (including a teammate's push).
+- PR Patrol stops rather than posting if you already have a pending review on the pull request, and asks first if the head has moved since the review.
+- ⌥-click **Review** for Run Options, which shows where each prefilled value came from.
+
+| Shortcut | Action |
+|---|---|
+| ⌘R | Refresh |
+| ⌘↩ / ⌘⇧↩ | Review the selected pull request / with options |
+| J / K | Next / previous pull request, when the list has focus |
+| ⌘T | Jump to the terminal |
+| ⌘⇧P | Post findings, if they are on screen; otherwise show them |
+| ⌘. | End the session or cancel the run |
+
+Polling stops while the screen is locked, the session is inactive, or the Mac is asleep. Sessions already running keep going.
+
 ## Configuration
 
-Settings live in `config.yaml` in the PR Patrol home (default `~/PRPatrol`). The file written on first launch is commented. Changes are picked up while the app runs. Unknown keys are reported as errors, and the app keeps using the last valid settings.
+Settings live in `config.yaml` in the PR Patrol home. Changes are picked up while the app runs; saving from the app rewrites the file and drops comments. Unknown keys and invalid values are reported as errors, and the app keeps using the last valid settings.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `pollIntervalMinutes` | `15` | How often to poll |
+| `power.preventIdleSleep` | `whileRunning` | `whileRunning` (app open), `whileReviewing` (any active session), or `never`. The display may still sleep |
+| `notifications.dockBadge` / `dockBounce` | `true` / `false` | Count of pull requests with unseen items / bounce on news |
+| `notifications.systemNotifications` | `false` | Master switch for pop-ups |
+| `notifications.menuBarExtra` | `false` | Menu bar item |
+| `notifications.events.*` | on, except `findingsReady` | `newPR`, `prUpdated`, `threadReply`, `threadResolved`, `mentioned`, `reviewFinished`, `reviewFailed`, `findingsReady` |
+| `github.hosts[]` | github.com | `host`, and `auth`: `ghCLI` or `keychainToken` |
+| `ownPRs.enabled` | `true` | Include your own pull requests |
+| `ownPRs.requireLabel` / `includeDrafts` | `false` / `true` | Gates for your own |
+| `ownPRs.trackAllFeedback` | `true` | Track every reviewer thread and review on them |
+| `agents.default` | `cursor` | `cursor`, `claude`, or `copilot` |
+| `agents.<agent>.binary` | `auto` | Or a full path |
+| `agents.<agent>.orchestrator` | effort `high`, context `default` | `model`, `effort`, `context`. No `model` means the CLI's default |
+| `agents.<agent>.extraArgs` | `[]` | Appended to every launch |
+| `agents.<agent>.timeoutMinutes` | `60` | Headless runs only |
+| `agents.cursor.modelSlugs[]` | `[]` | `{ model, effort, context, slug }`, since Cursor encodes effort and context in the model name |
+| `agents.deniedCommands` | `gh, curl, wget, git push` | Passed to each CLI as deny rules |
+| `review.mode` | `interactive` | Or `headless` |
+| `review.maxConcurrent` | `2` | Limit on headless runs; interactive ones only warn |
+| `review.postMode` | `comment` | `comment`, `pending`, or `triage` |
+| `review.interactivePost` | `confirm` | Or `auto` |
+| `review.minSeverity` | `low` | Findings below it go in the review body |
+| `review.maxInlineComments` | `30` | The rest go in the review body |
+| `review.attributionFooter` | `true` | The "AI-assisted review" line |
+| `review.resolveFixed` | `true` | Reply to and resolve fixed findings |
+| `storage.runRetentionDays` | `90` | How long run history is kept after a pull request closes |
+
+Each entry in `repositories`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name`, `host` | —, `github.com` | `owner/repo`; the host must be listed under `github.hosts` |
+| `enabled` | `true` | |
+| `requiredLabels`, `labelMatch` | `["ready for review"]`, `all` | `all` or `any` |
+| `excludedLabels`, `skipAuthors` | `[]` | |
+| `skipDrafts` | `true` | |
+| `defaultHarness`, `harnesses` | `deep-review`, `[]` | `harnesses` is an allow-list; empty allows all |
+| `agentOverrides` | `{}` | `agent`, `orchestrator`, `mode`, `postMode` |
+| `pathExcludes` | lock files, `vendor/`, generated files | Findings there go in the review body |
+
+Precedence for agent, model, effort, context, mode, and post mode: this run, then the repository, then the harness's front matter (agent, model, effort, context, mode), then the global defaults. Model settings belong to an agent and are ignored for any other.
+
+### Harnesses
+
+A harness is the review prompt: markdown with YAML front matter in `harnesses/<id>.md`, editable in **Settings → Harnesses**. PR Patrol appends its own contract (where the context files are, and the `findings.json` format), and the preview there shows the whole rendered prompt.
+
+### GitHub access
+
+The token needs to read contents and metadata and to read and write pull requests. With SSO organisations it must be authorised for the organisation. A token from **Settings → GitHub** is stored in the Keychain.
+
+### What is on disk
+
+```
+~/PRPatrol/
+  config.yaml    harnesses/    state.sqlite    logs/
+  mirrors/       one bare clone per repository
+  worktrees/     one per pull request under review
+  runs/          each run's prompt, context, findings, transcript, payload.json, posted.json, meta.json,
+                 and agent-files/ for anything else the agent left
+```
+
+Transcripts and run files contain the code under review and whatever the agent printed. Known token patterns are redacted, in posted findings too.
+
+## Security
+
+**Agents have full shell access, with permission prompts turned off.** A pull request that successfully injects instructions into the reviewing agent can run commands as you, and reach whatever your shell can reach: the `gh` login in the Keychain, SSH keys, cloud credentials, other files. Only review pull requests from people you would trust that far, and consider a dedicated account or machine otherwise.
+
+What PR Patrol does to narrow this:
+
+- A pull request can't configure the agent reviewing it. Instruction and rule files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, Cursor rules, Copilot instructions) are taken from the base branch, and the repository's hooks, MCP servers, settings, skills, commands, and subagent definitions are removed from the worktree.
+- PR Patrol's GitHub token stays out of the config, logs, prompts, run files, and the agent's environment, and `GH_TOKEN`/`GITHUB_TOKEN` are removed from it.
+- The agent never needs GitHub: everything it reads is in the worktree, and only PR Patrol writes to GitHub, with a payload you can preview.
+- Text from a pull request is never spliced into a shell command, and the terminal refuses clipboard reads requested by the program in it.
+
+What it does **not** do:
+
+- **Stop prompt injection.** Code, comments, and descriptions are all read by the agent. Base-branch instruction files that import other files can pull in files from the pull request.
+- **Isolate your own settings.** Your user-level hooks, MCP servers, and permissions apply to review sessions. For Claude Code, `agents.claude.extraArgs: ["--strict-mcp-config"]` is the flag for leaving MCP servers out (its effect hasn't been tested here).
+- **Enforce `deniedCommands`.** Deny rules are friction. The same thing can be done another way, from a script or by spelling the command differently.
+- **Filter what gets posted.** Apart from blanking known token patterns, the agent's text is posted as written, under your name, including any `@mentions` and links. Use `triage` or `pending`, or the preview, where that matters.
+
+Claude Code asks whether you trust a folder the first time it opens it interactively, and each pull request's worktree is new. The highlighted answer is "No, exit". PR Patrol doesn't answer for you.
+
+## Development
+
+```sh
+make test
+PRPATROL_LIVE_REPO=owner/repo swift test --filter LiveReadTests     # reads a real repository
+```
+
+`LiveWriteTests` **posts to a real pull request**, so point it only at a throwaway repository:
+
+```sh
+PRPATROL_LIVE_WRITE_REPO=owner/sandbox PRPATROL_LIVE_PR=1 swift test --filter LiveWriteTests
+```
+
+It uses a fake agent unless `PRPATROL_LIVE_AGENT=claude`. `PRPATROL_LIVE_HOME` keeps state between runs, `PRPATROL_LIVE_POSTMODE` picks the post mode, and `PRPATROL_LIVE_BAD_ANCHOR_PR` also checks how GitHub rejects a misplaced comment.
+
+Logic is in `Sources/PRPatrolCore`, the app in `Sources/PRPatrol`, and each agent CLI's flags in its adapter under `Sources/PRPatrolCore/Agents`.
