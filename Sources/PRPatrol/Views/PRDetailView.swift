@@ -100,12 +100,66 @@ private struct ThreadsTab: View {
     let overview: PROverview
 
     var body: some View {
-        let threads = overview.pr.detail?.threads ?? []
+        let pr = overview.pr
         let tracked = Dictionary(overview.trackedThreads.map { ($0.threadId, $0) }, uniquingKeysWith: { first, _ in first })
-        List(threads.filter { tracked[$0.id] != nil }) { thread in
+        let threads = (pr.detail?.threads ?? []).filter { tracked[$0.id] != nil }
+        let reviews = pr.isMine ? (pr.detail?.reviews ?? []).filter { shows($0) } : []
+        let viewer = model.repoRecords.first { $0.key == pr.repoKey }?.viewerLogin ?? ""
+        // On my own PRs the whole conversation counts; elsewhere, only where I'm mentioned.
+        let conversation = (pr.detail?.comments ?? []).filter {
+            pr.isMine || !viewer.isEmpty && $0.body.localizedCaseInsensitiveContains("@\(viewer)")
+        }
+        List {
+            if !threads.isEmpty {
+                Section("Review threads") {
+                    ForEach(threads) { row($0, origin: tracked[$0.id]?.origin) }
+                }
+            }
+            if !reviews.isEmpty {
+                Section("Reviews") {
+                    ForEach(reviews) { review in
+                        entry(review.author, tag: review.state.lowercased().replacingOccurrences(of: "_", with: " "),
+                              body: review.body, date: review.submittedAt, url: review.url)
+                    }
+                }
+            }
+            if !conversation.isEmpty {
+                Section("Conversation") {
+                    ForEach(conversation) { comment in
+                        entry(comment.author, tag: nil, body: comment.body, date: comment.createdAt, url: comment.url)
+                    }
+                }
+            }
+        }
+        .overlay {
+            if threads.isEmpty, reviews.isEmpty, conversation.isEmpty {
+                ContentUnavailableView("No tracked threads", systemImage: "bubble.left.and.bubble.right")
+            }
+        }
+    }
+
+    private func shows(_ review: SubmittedReview) -> Bool {
+        review.state != "PENDING" && (!review.body.isEmpty || review.state != "COMMENTED")
+    }
+
+    private func entry(_ author: String, tag: String?, body: String, date: Date?, url: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(author).bold()
+                if let tag { Tag(tag) }
+                Spacer()
+                if let date { Text(date, format: .dateTime.month().day().hour().minute()).font(.caption) }
+                Button("Open") { model.openWeb(url) }.buttonStyle(.link)
+            }
+            if !preview(body).isEmpty { Text(preview(body)).lineLimit(3) }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func row(_ thread: ReviewThread, origin threadOrigin: ThreadOrigin?) -> some View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Tag(origin(tracked[thread.id]?.origin))
+                    Tag(origin(threadOrigin))
                     Tag(thread.isResolved ? "resolved" : "open")
                     if thread.isOutdated { Tag("outdated") }
                     Text("\(thread.path)\(thread.line.map { ":\($0)" } ?? "")").font(.caption.monospaced())
@@ -121,12 +175,6 @@ private struct ThreadsTab: View {
                 }
             }
             .padding(.vertical, 3)
-        }
-        .overlay {
-            if tracked.isEmpty {
-                ContentUnavailableView("No tracked threads", systemImage: "bubble.left.and.bubble.right")
-            }
-        }
     }
 
     private func origin(_ origin: ThreadOrigin?) -> String {

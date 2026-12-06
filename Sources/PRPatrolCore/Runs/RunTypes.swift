@@ -73,6 +73,7 @@ public enum RunUpdate: Sendable {
     /// Runs or open sessions changed.
     case changed
     case findings(FindingsSnapshot)
+    case event(prKey: String, PatrolEvent)
     /// Progress from a headless run.
     case output(runID: String, text: String)
 }

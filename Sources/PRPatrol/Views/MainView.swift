@@ -41,6 +41,7 @@ enum SidebarItem: Hashable {
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var model = model
@@ -58,6 +59,7 @@ struct MainView: View {
                 ContentUnavailableView("No pull request selected", systemImage: "arrow.triangle.pull")
             }
         }
+        .onAppear { model.showMainWindow = { [openWindow] in openWindow(id: "main") } }
         .confirmationDialog(
             "This pull request already has a session.",
             isPresented: .init(get: { model.sessionConflict != nil }, set: { if !$0 { model.sessionConflict = nil } }),
@@ -78,6 +80,17 @@ struct MainView: View {
         } message: { moved in
             Text("The head is now \(shortSHA(moved.current)). Posting anyway anchors the comments to the reviewed commit.")
         }
+        .confirmationDialog(
+            "End this session?",
+            isPresented: .init(get: { model.endingSession != nil }, set: { if !$0 { model.endingSession = nil } }),
+            presenting: model.endingSession
+        ) { prKey in
+            Button("End Session", role: .destructive) { model.endSession(prKey) }
+            Button("Keep Running", role: .cancel) {}
+        } message: { _ in
+            Text("The agent is stopped. Its transcript and any findings are kept.")
+        }
+        .sheet(item: $model.runOptions) { RunOptionsSheet(request: $0) }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}
         } message: {

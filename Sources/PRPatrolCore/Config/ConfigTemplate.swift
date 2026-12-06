@@ -13,6 +13,7 @@ enum ConfigTemplate {
       dockBadge: true
       dockBounce: false
       systemNotifications: false          # master switch for pop-ups
+      menuBarExtra: false                 # unseen count and a quick PR list in the menu bar
       events:
         newPR: true
         prUpdated: true
@@ -21,6 +22,7 @@ enum ConfigTemplate {
         mentioned: true
         reviewFinished: true
         reviewFailed: true
+        findingsReady: false              # interactive sessions
 
     github:
       hosts:

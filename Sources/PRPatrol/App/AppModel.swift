@@ -24,12 +24,20 @@ final class AppModel {
     var runsRevision = 0
     var sessionConflict: SessionConflict?
     var sessionNotice: String?
+    let notifier = Notifier()
+    /// Brings the main window back; set once it has appeared.
+    @ObservationIgnored var showMainWindow: (() -> Void)?
     var posts: [String: PostingState] = [:]
     var movedHead: MovedHead?
     /// The run whose findings were asked for; otherwise the newest with any.
     var shownRun: String?
     @ObservationIgnored var askedAboutClosed: Set<String> = []
     var listedModels: [AgentKind: [String]] = [:]
+    var runOptions: RunOptionsRequest?
+    /// The PR whose session someone asked to end, until they confirm.
+    var endingSession: String?
+    private(set) var preventingSleep = false
+    @ObservationIgnored private let sleepGuard = SleepGuard(system: PowerAssertions())
 
     @ObservationIgnored private(set) var services: Services?
     @ObservationIgnored private var scheduler: PollScheduler?
@@ -72,6 +80,8 @@ final class AppModel {
             return
         }
         await reload()
+        prepareNotifications()
+        applySleepPolicy()
         await tidyWorktrees()
         await startPolling()
         let states = await store.states()
@@ -79,6 +89,8 @@ final class AppModel {
             for await state in states {
                 guard let self, state != configState else { continue }
                 configState = state
+                prepareNotifications()
+                applySleepPolicy()
                 await report(state)
                 await scheduler?.reschedule()
                 await reload()
@@ -99,6 +111,37 @@ final class AppModel {
         let report = await services.janitor.sweep(config: config)
         for pr in report.removed { await logger.log(.info, "Removed the leftover worktree of \(pr.label).") }
         for error in report.errors { await logger.log(.warning, "Cleanup failed for \(error)") }
+        await expireRuns()
+    }
+
+    private func expireRuns() async {
+        guard let services else { return }
+        let expired = await services.janitor.expireRuns(config: config, paths: paths)
+        guard !expired.isEmpty else { return }
+        await logger.log(.info, "Removed the history of \(expired.count) runs past retention.")
+        runsRevision += 1
+    }
+
+    /// "Clean up worktrees now" in Settings.
+    func cleanUpWorktrees() async -> String {
+        guard let services else { return "PR Patrol hasn't finished starting." }
+        let report = await services.janitor.removeIdleWorktrees(config: config)
+        for error in report.errors { await logger.log(.warning, "Cleanup failed for \(error)") }
+        await expireRuns()
+        let summary = report.removed.count == 1 ? "Removed 1 worktree." : "Removed \(report.removed.count) worktrees."
+        return ([summary] + report.errors).joined(separator: "\n")
+    }
+
+    // MARK: Power
+
+    func applySleepPolicy() {
+        sleepGuard.apply(config.power.preventIdleSleep, activeSessions: activeSessions.count)
+        preventingSleep = sleepGuard.isActive
+    }
+
+    func releaseSleep() {
+        sleepGuard.release()
+        preventingSleep = false
     }
 
     private func startPolling() async {
@@ -126,6 +169,7 @@ final class AppModel {
     }
 
     private func stopServices() async {
+        releaseSleep()
         subscriptions.forEach { $0.cancel() }
         subscriptions = []
         monitor?.stop()
@@ -185,6 +229,7 @@ final class AppModel {
         await reload()
         announce(results)
         offerCleanup()
+        await expireRuns()
         return PollOutcome(
             failed: results.contains { $0.error != nil },
             rateLimit: results.compactMap(\.rateLimit).min { $0.remaining < $1.remaining }
@@ -196,6 +241,7 @@ final class AppModel {
         if !news.isEmpty, config.notifications.dockBounce {
             NSApp.requestUserAttention(.informationalRequest)
         }
+        notifier.post(NotificationPlanner.plan(results, config: config.notifications))
     }
 
     func reload() async {

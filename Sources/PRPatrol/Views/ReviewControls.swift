@@ -1,7 +1,7 @@
 import PRPatrolCore
 import SwiftUI
 
-/// Click reviews with the repository's defaults; the menu picks a harness or a mode.
+/// Click reviews with the repository's defaults, ⌥-click opens Run Options, and the menu picks a harness or a mode.
 struct ReviewButton: View {
     @Environment(AppModel.self) private var model
     let pr: PRRecord
@@ -21,8 +21,13 @@ struct ReviewButton: View {
                 Button("Interactive") { model.review(pr.key, overrides: SettingsOverride(mode: .interactive)) }
                 Button("Headless") { model.review(pr.key, overrides: SettingsOverride(mode: .headless)) }
             }
+            Button("Run Options…") { model.showRunOptions(pr.key) }
         } primaryAction: {
-            model.review(pr.key)
+            if NSEvent.modifierFlags.contains(.option) {
+                model.showRunOptions(pr.key)
+            } else {
+                model.review(pr.key)
+            }
         }
         .fixedSize()
         .disabled(pr.state != .open || repository == nil || model.preparing.contains(pr.key))
@@ -55,8 +60,8 @@ struct FindingsBanner: View {
 
     /// Triage and held replies are dealt with in the Findings tab.
     private func canPost(_ state: PostingState?) -> Bool {
-        guard let state, let preview = state.preview, !state.isBusy, !preview.plan.isEmpty else { return false }
-        return preview.postMode == .comment || preview.postMode == .pending && preview.plan.review != nil
+        guard let state, let preview = state.preview, !state.isBusy else { return false }
+        return preview.postMode != .triage && preview.canPost
     }
 
     private func title(_ document: FindingsDocument) -> String {

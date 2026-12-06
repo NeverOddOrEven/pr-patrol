@@ -86,12 +86,13 @@ public struct NotificationConfig: Codable, Equatable, Sendable {
     public var dockBadge = true
     public var dockBounce = false
     public var systemNotifications = false
+    public var menuBarExtra = false
     public var events = NotificationEvents()
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case dockBadge, dockBounce, systemNotifications, events
+        case dockBadge, dockBounce, systemNotifications, menuBarExtra, events
     }
 
     public init(from decoder: any Decoder) throws {
@@ -99,6 +100,7 @@ public struct NotificationConfig: Codable, Equatable, Sendable {
         try values.read(.dockBadge, into: &dockBadge)
         try values.read(.dockBounce, into: &dockBounce)
         try values.read(.systemNotifications, into: &systemNotifications)
+        try values.read(.menuBarExtra, into: &menuBarExtra)
         try values.read(.events, into: &events)
     }
 }
@@ -111,11 +113,13 @@ public struct NotificationEvents: Codable, Equatable, Sendable {
     public var mentioned = true
     public var reviewFinished = true
     public var reviewFailed = true
+    /// For interactive sessions, which are attended and so quiet by default.
+    public var findingsReady = false
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case newPR, prUpdated, threadReply, threadResolved, mentioned, reviewFinished, reviewFailed
+        case newPR, prUpdated, threadReply, threadResolved, mentioned, reviewFinished, reviewFailed, findingsReady
     }
 
     public init(from decoder: any Decoder) throws {
@@ -127,6 +131,7 @@ public struct NotificationEvents: Codable, Equatable, Sendable {
         try values.read(.mentioned, into: &mentioned)
         try values.read(.reviewFinished, into: &reviewFinished)
         try values.read(.reviewFailed, into: &reviewFailed)
+        try values.read(.findingsReady, into: &findingsReady)
     }
 }
 

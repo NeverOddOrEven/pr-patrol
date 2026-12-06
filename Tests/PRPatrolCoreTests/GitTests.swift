@@ -342,6 +342,69 @@ private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
         #expect(remote.worktrees.hasWorktree(PRRef(repo: remote.repo, number: 3)))
     }
 
+    @Test func cleaningUpNowRemovesEveryWorktreeNoSessionIsUsing() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a": "1\n"])
+        try await remote.commit("base")
+        for number in 1...2 {
+            try await remote.openPR(number, files: ["a": "\(number + 1)\n"])
+            _ = try await remote.prepare(number)
+        }
+        var config = Config()
+        config.repositories = [RepositoryConfig(name: remote.repo.fullName)]
+        let busy = PRRef(repo: remote.repo, number: 2)
+        let janitor = Janitor(store: try StateStore(), worktrees: remote.worktrees, inUse: { [busy] in [busy.key] })
+
+        let report = await janitor.removeIdleWorktrees(config: config)
+        #expect(report.removed.map(\.number) == [1])
+        #expect(!remote.worktrees.hasWorktree(PRRef(repo: remote.repo, number: 1)))
+        #expect(remote.worktrees.hasWorktree(busy))
+    }
+
+    @Test func runHistoryExpiresOnlyAfterThePRHasBeenClosedLongEnough() async throws {
+        let temporary = try TemporaryDirectory()
+        let paths = AppPaths(root: temporary.path("home"))
+        try paths.createDirectories()
+        let store = try StateStore()
+        let repo = RepoRef(host: "github.com", owner: "org", name: "repo")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let day = 86_400.0
+        // Number, state, days since closing.
+        let cases: [(Int, PullRequestState, Double)] = [(1, .merged, 91), (2, .closed, 89), (3, .open, 400), (4, .closed, 91)]
+        for (number, state, age) in cases {
+            let ref = PRRef(repo: repo, number: number)
+            var pr = PRRecord(
+                ref: ref, summary: PullRequestSummary(number: number, title: "t", author: "a"),
+                eligibility: Eligibility(isMine: false, exclusion: nil)
+            )
+            pr.state = state
+            pr.closedAt = state == .open ? nil : now.addingTimeInterval(-age * day)
+            try await store.save(pr)
+            try await store.save(RunRecord(
+                id: "run\(number)", prKey: ref.key, harnessId: "h", agent: .claude, mode: .headless,
+                startedAt: now, headSha: "abc"
+            ))
+            try FileManager.default.createDirectory(
+                at: paths.runDirectory(for: ref, runID: "run\(number)"), withIntermediateDirectories: true
+            )
+        }
+        try await store.save([FindingRecord(
+            runId: "run1", findingId: "F1", prKey: PRRef(repo: repo, number: 1).key, fingerprint: "f", path: "a",
+            requestedLine: 1, severity: .low, category: "c", quote: "q", status: .posted
+        )])
+        let busy = PRRef(repo: repo, number: 4).key
+        let worktrees = try await FakeRemote().worktrees
+        let janitor = Janitor(store: store, worktrees: worktrees, inUse: { [busy] })
+
+        #expect(await janitor.expireRuns(config: Config(), paths: paths, now: now) == ["run1"])
+        #expect(try await store.allRuns().map(\.id).sorted() == ["run2", "run3", "run4"])
+        let gone = paths.runDirectory(for: PRRef(repo: repo, number: 1), runID: "run1")
+        #expect(!FileManager.default.fileExists(atPath: gone.deletingLastPathComponent().path))
+        #expect(FileManager.default.fileExists(atPath: paths.runDirectory(for: PRRef(repo: repo, number: 2), runID: "run2").path))
+        // What was posted stays known.
+        #expect(try await store.findings(runID: "run1").count == 1)
+    }
+
     @Test func worktreesStillWorkAfterTheHomeMoves() async throws {
         let remote = try await FakeRemote()
         try await remote.write(["a": "1\n"])

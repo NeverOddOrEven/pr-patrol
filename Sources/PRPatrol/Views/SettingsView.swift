@@ -1,4 +1,5 @@
 import PRPatrolCore
+import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
@@ -45,7 +46,9 @@ private struct GeneralSettings: View {
                 value: model.binding(\.pollIntervalMinutes), in: 1...240
             )
             EnumPicker("Prevent idle sleep", selection: model.binding(\.power.preventIdleSleep))
+            LabeledContent("Right now", value: model.preventingSleep ? "Keeping the Mac awake" : "The Mac may sleep")
         }
+        LaunchAtLogin()
         Section("Review defaults") {
             EnumPicker("Mode", selection: model.binding(\.review.mode))
             EnumPicker("Post mode", selection: model.binding(\.review.postMode))
@@ -64,6 +67,7 @@ private struct NotificationSettings: View {
         Section {
             Toggle("Dock badge", isOn: model.binding(\.notifications.dockBadge))
             Toggle("Bounce Dock icon", isOn: model.binding(\.notifications.dockBounce))
+            Toggle("Menu bar item", isOn: model.binding(\.notifications.menuBarExtra))
             Toggle("System notifications", isOn: model.binding(\.notifications.systemNotifications))
         } footer: {
             Text("System notifications ask for permission when first turned on.")
@@ -76,6 +80,7 @@ private struct NotificationSettings: View {
             Toggle("Mentioned", isOn: model.binding(\.notifications.events.mentioned))
             Toggle("Review finished", isOn: model.binding(\.notifications.events.reviewFinished))
             Toggle("Review failed", isOn: model.binding(\.notifications.events.reviewFailed))
+            Toggle("Findings ready in an interactive session", isOn: model.binding(\.notifications.events.findingsReady))
         }
     }
 }
@@ -109,10 +114,90 @@ private struct StorageSettings: View {
         }
         Section("Retention") {
             Stepper(
-                "Keep run history for \(model.config.storage.runRetentionDays) days",
+                "Keep run history for \(model.config.storage.runRetentionDays) days after a pull request closes",
                 value: model.binding(\.storage.runRetentionDays), in: 0...3650
             )
         }
+        DiskSettings()
+    }
+}
+
+private struct LaunchAtLogin: View {
+    @State private var status = SMAppService.mainApp.status
+    @State private var problem: String?
+
+    var body: some View {
+        Section("Startup") {
+            Toggle("Launch at login", isOn: Binding(get: { status == .enabled || status == .requiresApproval }, set: set))
+            if status == .requiresApproval {
+                LabeledContent("Waiting for your approval in System Settings") {
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                }
+            }
+            if let problem {
+                Text(problem).foregroundStyle(.red).textSelection(.enabled)
+            }
+        }
+        .onAppear { status = SMAppService.mainApp.status }
+    }
+
+    private func set(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+        status = SMAppService.mainApp.status
+    }
+}
+
+private struct DiskSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var usage: [(name: String, bytes: Int64)] = []
+    @State private var result: String?
+    @State private var cleaning = false
+    @State private var confirming = false
+
+    var body: some View {
+        Section("Disk usage") {
+            if usage.isEmpty {
+                ProgressView().controlSize(.small)
+            }
+            ForEach(usage, id: \.name) { item in
+                LabeledContent(item.name, value: item.bytes.formatted(.byteCount(style: .file)))
+            }
+            HStack {
+                Button("Clean Up Worktrees Now") { confirming = true }.disabled(cleaning)
+                Button("Measure Again") { Task { await measure() } }
+            }
+            if let result { Text(result).textSelection(.enabled) }
+        }
+        .task(id: model.paths.root) { await measure() }
+        .confirmationDialog("Remove every worktree without a running session?", isPresented: $confirming) {
+            Button("Remove Worktrees", role: .destructive) {
+                cleaning = true
+                Task {
+                    result = await model.cleanUpWorktrees()
+                    cleaning = false
+                    await measure()
+                }
+            }
+        } message: {
+            Text("Run history is kept, and a review checks its worktree out again.")
+        }
+    }
+
+    private func measure() async {
+        let paths = model.paths
+        usage = await Task.detached {
+            [("Mirrors", paths.mirrors), ("Worktrees", paths.worktrees), ("Run history", paths.runs), ("Logs", paths.logs)]
+                .map { (name: $0.0, bytes: DiskUsage.bytes(at: $0.1)) }
+        }.value
     }
 }
 

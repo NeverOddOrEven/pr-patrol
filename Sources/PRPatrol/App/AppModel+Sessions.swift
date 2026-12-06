@@ -25,10 +25,13 @@ extension AppModel {
                 switch update {
                 case .changed:
                     activeSessions = await runs.openSessions()
+                    applySleepPolicy()
                     runsRevision += 1
                     await reload()
                 case .findings(let snapshot):
                     received(snapshot)
+                case .event(let prKey, let event):
+                    notify(event, prKey: prKey)
                 case .output(let runID, let text):
                     appendOutput(text, runID: runID)
                 }

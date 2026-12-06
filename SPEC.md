@@ -83,6 +83,7 @@ notifications:
   dockBadge: true
   dockBounce: false
   systemNotifications: false          # master switch for pop-ups; off by default
+  menuBarExtra: false                 # §10
   events:
     newPR: true
     prUpdated: true
@@ -91,6 +92,7 @@ notifications:
     mentioned: true
     reviewFinished: true
     reviewFailed: true
+    findingsReady: false              # interactive sessions, §10
 
 github:
   hosts:                              # github.com and any GHES instances

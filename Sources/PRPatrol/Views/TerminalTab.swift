@@ -5,7 +5,6 @@ struct TerminalTab: View {
     @Environment(AppModel.self) private var model
     let overview: PROverview
     @State private var latest: RunRecord?
-    @State private var confirmingEnd = false
 
     private var prKey: String { overview.id }
 
@@ -32,11 +31,6 @@ struct TerminalTab: View {
             latest = await model.runs(prKey: prKey).first
             if let latest { await model.loadFindings(runID: latest.id) }
         }
-        .confirmationDialog("End this session?", isPresented: $confirmingEnd) {
-            Button("End Session", role: .destructive) { model.endSession(prKey) }
-        } message: {
-            Text("The agent is stopped. Its transcript and any findings are kept.")
-        }
     }
 
     private func toolbar(_ terminal: TerminalSession) -> some View {
@@ -48,7 +42,7 @@ struct TerminalTab: View {
             Button("Smaller Text", systemImage: "textformat.size.smaller") { model.terminals.changeFontSize(by: -1) }
             Button("Larger Text", systemImage: "textformat.size.larger") { model.terminals.changeFontSize(by: 1) }
             if terminal.isRunning {
-                Button("End Session", systemImage: "xmark.circle") { confirmingEnd = true }
+                Button("End Session", systemImage: "xmark.circle") { model.endingSession = prKey }
             } else {
                 Button("Close Tab", systemImage: "xmark") { model.terminals.close(prKey) }
             }
@@ -64,7 +58,7 @@ struct TerminalTab: View {
                 ProgressView().controlSize(.small)
                 Text(latest?.status == .queued ? "Waiting for a free slot" : "Reviewing in the background")
                 Spacer()
-                Button("Cancel Run") { confirmingEnd = true }
+                Button("Cancel Run") { model.endingSession = prKey }
             }
             .padding(8)
             Divider()

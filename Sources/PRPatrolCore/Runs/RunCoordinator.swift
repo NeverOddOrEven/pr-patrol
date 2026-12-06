@@ -207,6 +207,11 @@ public actor RunCoordinator {
             config: config, harness: harness.defaults.override,
             repository: repository.agentOverrides, run: request.overrides
         )
+        // Overrides chosen for one run don't pass through the config validator.
+        let chosen = [settings.model.value, settings.effort.value, settings.context.value]
+        if let flag = chosen.compactMap({ $0 }).first(where: { $0.hasPrefix("-") }) {
+            throw RunError("\(flag) can't be a model, effort, or context: it would be read as an option.")
+        }
         let kind = settings.agent.value
         let agentConfig = config.agents[kind]
         let mode = settings.mode.value
@@ -410,6 +415,7 @@ public actor RunCoordinator {
             $0.lastReviewedSha = run.headSha
             $0.lastReviewedFingerprint = fingerprint
         }
+        emit(.event(prKey: prKey, event))
     }
 
     /// Copies the worktree's `.prpatrol/` into the run's folder.
@@ -601,16 +607,16 @@ public actor RunCoordinator {
             if status == .findingsReady {
                 await markReviewed(prKey: prKey, runID: session.runID, event: PatrolEvent(.reviewFinished, summary: "The review finished"))
             } else if status == .failed {
-                try? await state.add(
-                    [PatrolEvent(.reviewFailed, summary: "The review failed")], prKey: prKey, at: dependencies.now()
-                )
+                let event = PatrolEvent(.reviewFailed, summary: "The review failed")
+                try? await state.add([event], prKey: prKey, at: dependencies.now())
+                emit(.event(prKey: prKey, event))
             }
         }
         let findings = sessions[prKey]?.findings
         sessions[prKey] = nil
         // Cleanup that waited for the session to end.
         if let pr, pr.state != .open {
-            try? await dependencies.worktrees.remove(pr.ref)
+            _ = try? await dependencies.worktrees.remove(pr.ref)
         }
         if let findings, session.mode == .headless {
             emit(.findings(findings))

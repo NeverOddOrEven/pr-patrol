@@ -31,24 +31,73 @@ public struct Janitor: Sendable {
             let repo = RepoRef(repository)
             do {
                 guard try await store.repo(repo.key)?.lastPollAt != nil else { continue }
-                var keep = Set(try await store.prs(inRepo: repo.key).filter { $0.state == .open }.map(\.number))
-                let busy = await inUse()
-                keep.formUnion(try await worktrees.numbers(in: repo).filter { busy.contains(PRRef(repo: repo, number: $0).key) })
-                result.removed += try await worktrees.sweep(repo: repo, keeping: keep).map { PRRef(repo: repo, number: $0) }
+                let keep = Set(try await store.prs(inRepo: repo.key).filter { $0.state == .open }.map(\.number))
+                result.removed += try await sweep(repo, keeping: keep)
             } catch {
                 result.errors.append("\(repo.fullName): \(error.localizedDescription)")
             }
         }
         return result
     }
+
+    /// Removes every worktree that no session is using, open PRs' included: a review makes its own afresh.
+    public func removeIdleWorktrees(config: Config) async -> Report {
+        var result = Report()
+        for repository in config.repositories {
+            let repo = RepoRef(repository)
+            do {
+                result.removed += try await sweep(repo, keeping: [])
+            } catch {
+                result.errors.append("\(repo.fullName): \(error.localizedDescription)")
+            }
+        }
+        return result
+    }
+
+    private func sweep(_ repo: RepoRef, keeping keep: Set<Int>) async throws -> [PRRef] {
+        let inUse = inUse
+        return try await worktrees.sweep(repo: repo, keeping: keep, unless: { await inUse().contains($0.key) })
+            .map { PRRef(repo: repo, number: $0) }
+    }
+
+    /// Deletes the history of runs on PRs closed longer ago than `storage.runRetentionDays`.
+    /// - Returns: The runs deleted.
+    @discardableResult
+    public func expireRuns(config: Config, paths: AppPaths, now: Date = Date()) async -> [String] {
+        let cutoff = now.addingTimeInterval(-Double(config.storage.runRetentionDays) * 86_400)
+        var expired: [String] = []
+        do {
+            let busy = await inUse()
+            for run in try await store.allRuns() {
+                guard !busy.contains(run.prKey), let pr = try await store.pr(run.prKey), pr.state != .open,
+                      (pr.closedAt ?? pr.updatedAt) <= cutoff
+                else { continue }
+                let directory = paths.runDirectory(for: pr.ref, runID: run.id)
+                if FileManager.default.fileExists(atPath: directory.path) {
+                    guard AppPaths.isContained(directory, in: paths.runs) else {
+                        await report("Refusing to delete \(directory.path): it isn't inside \(paths.runs.path).")
+                        continue
+                    }
+                    try FileManager.default.removeItem(at: directory)
+                    // Succeeds only once the PR's folder is empty.
+                    rmdir(directory.deletingLastPathComponent().path)
+                }
+                try await store.deleteRun(run.id)
+                expired.append(run.id)
+            }
+        } catch {
+            await report("Couldn't expire run history: \(error.localizedDescription)")
+        }
+        return expired
+    }
 }
 
 extension Janitor: ClosedPRHandling {
     public func pullRequestClosed(_ pr: PRRef) async {
         // One still in use is swept once its session ends.
-        guard !(await inUse()).contains(pr.key) else { return }
+        let inUse = inUse
         do {
-            try await worktrees.remove(pr)
+            try await worktrees.remove(pr, unless: { await inUse().contains(pr.key) })
         } catch {
             await report("Couldn't clean up \(pr.label): \(error.localizedDescription)")
         }

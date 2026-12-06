@@ -1,0 +1,123 @@
+import AppKit
+import PRPatrolCore
+import UserNotifications
+
+/// System pop-ups and what happens when one is clicked.
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+    enum Choice: Sendable { case open, review, web }
+
+    private static let reviewable = "prpatrol.reviewable"
+    private static let plain = "prpatrol.plain"
+    private static let reviewAction = "prpatrol.review"
+    private static let webAction = "prpatrol.web"
+    private nonisolated static let prKey = "pr"
+
+    var onChoice: ((String, Choice) -> Void)?
+    private var asked = false
+
+    // The notification center exists only for a bundled app.
+    private var center: UNUserNotificationCenter? {
+        Bundle.main.bundleURL.pathExtension == "app" ? .current() : nil
+    }
+
+    func listen() {
+        guard let center else { return }
+        center.delegate = self
+        let web = UNNotificationAction(identifier: Self.webAction, title: "Open on GitHub", options: [.foreground])
+        let review = UNNotificationAction(identifier: Self.reviewAction, title: "Review with default harness", options: [.foreground])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.reviewable, actions: [review, web], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.plain, actions: [web], intentIdentifiers: []),
+        ])
+    }
+
+    /// Asks permission the first time pop-ups are on. Returns false if the system refuses them.
+    func authorize() async -> Bool {
+        guard let center, !asked else { return true }
+        asked = true
+        return (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+    }
+
+    func post(_ plans: [NotificationPlan]) {
+        guard let center else { return }
+        for plan in plans {
+            let content = UNMutableNotificationContent()
+            content.title = plan.title
+            content.body = plan.body
+            content.userInfo = [Self.prKey: plan.prKey]
+            content.categoryIdentifier = plan.offersReview ? Self.reviewable : Self.plain
+            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let key = response.notification.request.content.userInfo[Self.prKey] as? String else { return }
+        let action = response.actionIdentifier
+        await chose(action, key: key)
+    }
+
+    private func chose(_ action: String, key: String) {
+        switch action {
+        case Self.reviewAction: onChoice?(key, .review)
+        case Self.webAction: onChoice?(key, .web)
+        case UNNotificationDefaultActionIdentifier: onChoice?(key, .open)
+        default: break
+        }
+    }
+}
+
+extension AppModel {
+    func listenForNotifications() {
+        notifier.onChoice = { [weak self] key, choice in
+            guard let self else { return }
+            Task {
+                // A click can be what launched the app.
+                for _ in 0..<100 where overviews.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+                switch choice {
+                case .open:
+                    open(key)
+                case .review:
+                    open(key)
+                    review(key)
+                case .web:
+                    if let url = overviews.first(where: { $0.id == key })?.pr.url { openWeb(url) }
+                }
+            }
+        }
+        notifier.listen()
+    }
+
+    func prepareNotifications() {
+        guard config.notifications.systemNotifications else { return }
+        Task {
+            if await !notifier.authorize() {
+                await fail("macOS isn't allowing PR Patrol's notifications. Turn them on in System Settings → Notifications.")
+            }
+        }
+    }
+
+    func notify(_ event: PatrolEvent, prKey: String) {
+        guard let overview = overviews.first(where: { $0.id == prKey }) else { return }
+        notifier.post(NotificationPlanner.plan(
+            [PolledEvent(pr: overview.pr.ref, title: overview.pr.title, event: event)], config: config.notifications
+        ))
+    }
+
+    /// Brings a pull request up in the main window.
+    func open(_ prKey: String) {
+        showMainWindow?()
+        NSApp.activate()
+        if let overview = overviews.first(where: { $0.id == prKey }) {
+            sidebar = overview.unseen.isEmpty ? .allEligible : .needsAttention
+        }
+        selectedPR = prKey
+        detailTab = .overview
+        markSeen(prKey)
+    }
+}

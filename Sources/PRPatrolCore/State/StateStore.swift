@@ -108,6 +108,10 @@ public actor StateStore {
                 t.primaryKey(["prKey", "itemId"])
             }
         }
+        migrator.registerMigration("v2") { db in
+            try db.alter(table: "prs") { $0.add(column: "closedAt", .datetime) }
+            try db.execute(sql: "UPDATE prs SET closedAt = updatedAt WHERE state != 'open'")
+        }
         return migrator
     }
 

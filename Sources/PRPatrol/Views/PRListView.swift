@@ -14,6 +14,11 @@ struct PRListView: View {
                 PRRow(overview: overview, sessionOpen: model.hasSession(overview.id))
                     .tag(overview.id)
             }
+            // Only while the list has focus, so letters typed elsewhere stay letters.
+            .onKeyPress(characters: ["j", "k"]) { press in
+                model.moveSelection(by: press.characters == "j" ? 1 : -1)
+                return .handled
+            }
             .overlay {
                 if items.isEmpty {
                     ContentUnavailableView(model.sidebar.title, systemImage: model.sidebar.symbol, description: Text(emptyText))
@@ -146,6 +151,10 @@ private struct PollStatusBar: View {
                     if let next = status.nextPoll { Text("Next \(next, format: .dateTime.hour().minute())") }
                 }
                 Spacer()
+                if model.preventingSleep {
+                    Label("Awake", systemImage: "cup.and.saucer")
+                        .help("PR Patrol is preventing idle sleep. Change this in Settings → General.")
+                }
             }
             ForEach(failures, id: \.key) { repo in
                 Label("\(repo.name): \(repo.lastError ?? "")", systemImage: "exclamationmark.circle")

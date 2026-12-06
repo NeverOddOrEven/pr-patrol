@@ -14,6 +14,12 @@ public struct PolledEvent: Equatable, Sendable {
     public var pr: PRRef
     public var title: String
     public var event: PatrolEvent
+
+    public init(pr: PRRef, title: String, event: PatrolEvent) {
+        self.pr = pr
+        self.title = title
+        self.event = event
+    }
 }
 
 public struct RepoPollResult: Sendable {
@@ -137,6 +143,7 @@ public actor SyncEngine {
                 guard let detail = details[previous.number], detail.state != .open else { continue }
                 var closed = previous
                 closed.state = detail.state
+                closed.closedAt = now()
                 closed.eligible = false
                 closed.detail = detail
                 let threads = try await store.threads(prKey: previous.key)

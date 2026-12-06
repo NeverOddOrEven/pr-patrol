@@ -12,12 +12,33 @@ struct PRPatrolApp: App {
         .defaultSize(width: 1100, height: 700)
         .commands {
             TextEditingCommands()
+            ReviewCommands(model: delegate.model)
         }
 
         Settings {
             SettingsView()
                 .environment(delegate.model)
         }
+
+        MenuBarExtra(isInserted: menuBarInserted) {
+            MenuBarList()
+                .environment(delegate.model)
+        } label: {
+            MenuBarLabel()
+                .environment(delegate.model)
+        }
+    }
+
+    private var menuBarInserted: Binding<Bool> {
+        let model = delegate.model
+        return Binding(
+            get: { model.config.notifications.menuBarExtra },
+            set: { value in
+                if value != model.config.notifications.menuBarExtra {
+                    model.binding(\.notifications.menuBarExtra).wrappedValue = value
+                }
+            }
+        )
     }
 }
 
@@ -25,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The delegate has to be in place at launch for a click on a notification to arrive.
+        model.listenForNotifications()
         Task { await model.start() }
     }
 
@@ -42,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model.releaseSleep()
     }
 
     // PR Patrol keeps watching repositories with its window closed.

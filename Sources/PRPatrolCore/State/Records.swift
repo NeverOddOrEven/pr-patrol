@@ -31,6 +31,8 @@ public struct PRRecord: Codable, Equatable, Sendable, FetchableRecord, Persistab
     public var isDraft: Bool
     public var labels: [String]
     public var state: PullRequestState
+    /// When a poll first found it closed or merged.
+    public var closedAt: Date?
     public var eligible: Bool
     public var exclusion: String?
     public var createdAt: Date

@@ -1,0 +1,153 @@
+import PRPatrolCore
+import SwiftUI
+
+struct RunOptionsRequest: Identifiable {
+    var prKey: String
+    var id: String { prKey }
+}
+
+/// Settings for one run, each prefilled and labelled with where it came from (SPEC §4, §11).
+struct RunOptionsSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let request: RunOptionsRequest
+
+    @State private var harnessID: String?
+    @State private var agent: AgentKind?
+    @State private var mode: SessionMode?
+    @State private var postMode: PostMode?
+    @State private var modelName: String?
+    @State private var effort: String?
+    @State private var context: String?
+
+    private var repository: RepositoryConfig? {
+        let key = model.overviews.first { $0.id == request.prKey }?.pr.repoKey
+        return model.config.repositories.first { RepoRef($0).key == key }
+    }
+
+    private var harnesses: [Harness] {
+        model.library.entries.compactMap(\.harness).filter {
+            repository?.harnesses.isEmpty != false || repository?.harnesses.contains($0.id) == true
+        }
+    }
+
+    private var chosenHarness: String { harnessID ?? repository?.defaultHarness ?? "" }
+
+    private var overrides: SettingsOverride {
+        func value(_ text: String?) -> String? {
+            let trimmed = text?.trimmingCharacters(in: .whitespaces) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        let orchestrator = OrchestratorOverride(model: value(modelName), effort: value(effort), context: value(context))
+        return SettingsOverride(agent: agent, orchestrator: orchestrator, mode: mode, postMode: postMode)
+    }
+
+    private var resolved: ResolvedSettings {
+        SettingsResolver.resolve(
+            config: model.config, harness: harnesses.first { $0.id == chosenHarness }?.defaults.override,
+            repository: repository?.agentOverrides, run: overrides
+        )
+    }
+
+    private var problem: String? {
+        if !harnesses.contains(where: { $0.id == chosenHarness }) {
+            return "There is no usable harness called \(chosenHarness)."
+        }
+        if [modelName, effort, context].contains(where: { $0?.trimmingCharacters(in: .whitespaces).hasPrefix("-") == true }) {
+            return "A model, effort, or context can't start with a hyphen."
+        }
+        return nil
+    }
+
+    var body: some View {
+        let settings = resolved
+        let kind = settings.agent.value
+        Form {
+            Section {
+                Picker(selection: Binding(get: { chosenHarness }, set: { harnessID = $0 })) {
+                    ForEach(harnesses, id: \.id) { Text($0.name).tag($0.id) }
+                } label: {
+                    label("Harness", harnessID == nil ? "repository default" : "chosen here")
+                }
+                Picker(selection: Binding(get: { kind }, set: choose)) {
+                    ForEach(AgentKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                } label: {
+                    label("Agent", source(settings.agent.source))
+                }
+                Picker(selection: Binding(get: { settings.mode.value }, set: { mode = $0 })) {
+                    ForEach(SessionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                } label: {
+                    label("Mode", source(settings.mode.source))
+                }
+                Picker(selection: Binding(get: { settings.postMode.value }, set: { postMode = $0 })) {
+                    ForEach(PostMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                } label: {
+                    label("Post mode", source(settings.postMode.source))
+                }
+            }
+            Section("Orchestrator") {
+                field("Model", text: $modelName, resolved: settings.model.value, source: settings.model.source,
+                      suggestions: model.knownModels(for: kind))
+                field("Effort", text: $effort, resolved: settings.effort.value, source: settings.effort.source,
+                      suggestions: model.knownEfforts(for: kind))
+                field("Context", text: $context, resolved: settings.context.value, source: settings.context.source,
+                      suggestions: model.knownContexts(for: kind))
+            }
+            if let problem {
+                Text(problem).foregroundStyle(.red)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520, height: 520)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Review") {
+                    dismiss()
+                    model.review(request.prKey, harness: harnessID, overrides: overrides)
+                }
+                .disabled(problem != nil)
+            }
+        }
+    }
+
+    // Model settings belong to an agent, so choosing another starts them over.
+    private func choose(_ value: AgentKind) {
+        agent = value
+        modelName = nil
+        effort = nil
+        context = nil
+    }
+
+    private func source(_ source: SettingSource) -> String {
+        switch source {
+        case .global: "global default"
+        case .harness: "from the harness"
+        case .repository: "repository override"
+        case .run: "chosen here"
+        }
+    }
+
+    private func label(_ title: String, _ origin: String) -> some View {
+        VStack(alignment: .leading) {
+            Text(title)
+            Text(origin).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func field(
+        _ title: String, text: Binding<String?>, resolved: String?, source: SettingSource, suggestions: [String]
+    ) -> some View {
+        LabeledContent {
+            SuggestionField(
+                resolved ?? "CLI default", text: Binding(get: { text.wrappedValue ?? resolved ?? "" }, set: { value in
+                    // The field reporting the value it was given isn't a choice.
+                    if value != text.wrappedValue ?? resolved ?? "" { text.wrappedValue = value }
+                }),
+                suggestions: suggestions
+            )
+        } label: {
+            label(title, text.wrappedValue?.isEmpty == true ? "empty keeps the default" : self.source(source))
+        }
+    }
+}

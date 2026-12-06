@@ -124,6 +124,7 @@ private func pr(_ number: Int, author: String = "other", head: String = "h1", la
         #expect(await harness.closures.closed.map(\.number) == [1])
         let stored = try await harness.store.pr("github.com/org/repo#1")
         #expect(stored?.state == .merged)
+        #expect(stored?.closedAt != nil)
         #expect(await harness.poll().events.isEmpty)
     }
 
