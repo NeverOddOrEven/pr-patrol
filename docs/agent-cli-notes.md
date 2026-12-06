@@ -56,12 +56,52 @@ denied-command test. The report holds raw CLI output, so check it before sharing
 by `cursor-agent update --channel grok` and reversed by `cursor-agent update --channel cursor`.
 The old CLI's documentation could no longer be read.
 
-PR Patrol therefore implements Cursor as `SPEC.md` describes it, and refuses a binary that
-identifies itself as Grok Build, naming the rollback command. A Grok Build adapter would be a
-separate piece of work; its [CLI reference](https://docs.grok.com/build/cli/reference.md)
-differs (`--always-approve`, `--cwd`, `--allow`/`--deny`, `grok models`, TOML config).
+PR Patrol now drives **both**, choosing by the version the binary reports: `grok …` or a version
+starting `2.` is Grok Build; anything else (a date such as `2025.10.28`) is the old `cursor-agent`.
+Candidates are looked for in the order `grok`, `cursor-agent`, `agent`, and `agent` must say
+"cursor" or "grok" in its version or `about` output. After `cursor-agent update --channel grok`
+the old names may or may not be the new program; the version decides.
 
-Assumed, to confirm on the work machine:
+### Grok Build (as PR Patrol runs it; researched 2026-12-06 from documentation, **nothing run locally**)
+
+Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-build)
+(`crates/codegen/xai-grok-pager/docs/user-guide/`: `01-getting-started`, `14-headless-mode`,
+`17-sessions`, `22-permissions-and-safety`, `26-config-reference`), its `cli.rs`, and the
+[CLI reference](https://docs.grok.com/build/cli/reference.md). "Inferred" marks what the docs do not state.
+
+| Use | Arguments | Basis |
+|---|---|---|
+| Interactive | `grok <prompt> --session-id <uuid> --always-approve [--model m] [--effort e] --deny 'Bash(cmd *)'… <extraArgs>` | documented; the prompt is positional |
+| Headless | `grok -p <prompt> --output-format streaming-messages-json --cwd <dir> …` as above | documented; `-p/--single`, `--cwd` |
+| Resume | `grok --resume=<id> …` | `--resume` takes an optional value, so `=` stops it reading a following argument (inferred from `cli.rs`) |
+| Session id | `--session-id <uuid>` creates a **new** session with that id; it errors if the id exists | documented |
+
+- **Output.** `streaming-messages-json` is the Claude-style stream: `system/init` (carries `model` and
+  `session_id`), `assistant`/`user` lines, and a final `result` with `result` (the final text), `is_error`,
+  `subtype` (`error_max_turns`, `error_during_execution`, …). The shared stream reader handles it. Docs say
+  `init` and `result` may not pass strict Messages-schema validation. It does not report permission denials,
+  so the denied-command count stays zero.
+- **Deny rules** are flags, not a project file: `--deny 'Bash(gh *)'`. The trailing space and star matter, since a bare
+  prefix has no word boundary (`Bash(gh)` also matches `ghost`). Deny beats `--always-approve`. `--deny` splits on commas, so a
+  denied command containing one is refused. Commands that can't be parsed into simple segments (subshells,
+  `$(…)`) are not documented to be caught by deny rules in headless mode; don't treat deny as isolation.
+- **Folder trust.** The folder-trust gate covers repository MCP servers, hooks, project instruction files
+  (`AGENTS.md`, `CLAUDE.md`) and project permission rules. Interactively it asks a question in the terminal; in
+  headless mode an untrusted folder with such files **runs with them ignored**, without an error. PR Patrol never
+  passes `--trust`, which would record a permanent grant for a folder whose content a pull request chose. The
+  consequence: a headless Grok review may not read the base branch's `AGENTS.md`. Open question for the user.
+- **No context flag, no sign-in check, no parsed model list.** Context is a per-model property in its config, so
+  any context other than `default` is refused. There is no `auth status`; `grok models` exists but its output is
+  undocumented, so it isn't parsed. A signed-out run fails with the CLI's own error.
+- **Not used:** `--force`, `--workspace` and `stream-json` are not in the public CLI definition (a third-party summary says
+  aliases exist; not relied on). `--trust` is hidden from `--help`.
+- **Environment:** `XAI_API_KEY` is the API-key fallback and `GROK_HOME` moves `~/.grok`. Login credentials sit in
+  `~/.grok/auth.json`, which an agent can read; `--sandbox strict` or a `Read(**/.grok/auth.json)` deny would limit that,
+  and neither is applied yet. `GROK_MEMORY=0` / `--no-memory` would stop cross-session memory carrying data between pull
+  requests; not applied yet either.
+- Re-check `grok --help` once it is installed; the public repository may lag the shipped binary.
+
+### Legacy `cursor-agent` (assumed, to confirm on the work machine)
 
 | Use | Arguments |
 |---|---|

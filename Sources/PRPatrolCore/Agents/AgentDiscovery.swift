@@ -44,12 +44,14 @@ public actor AgentDiscovery {
         )
     }
 
-    private func probe(_ adapter: any AgentAdapter, path: String, name: String) async throws -> AgentLocation {
+    private func probe(_ kind: AgentKind, path: String, name: String) async throws -> AgentLocation {
+        var adapter = AgentAdapters.adapter(for: kind)
         let result = try await output(path, adapter.versionArguments)
         guard result.succeeded else {
             throw AgentError("\(path) \(adapter.versionArguments.joined(separator: " ")) failed: \(result.errorText.prefix(300))")
         }
         let version = result.outputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        adapter = AgentAdapters.adapter(for: kind, version: version)
         var about = ""
         if let arguments = adapter.aboutArguments, name == "agent" {
             about = (try? await output(path, arguments))?.outputText ?? ""
@@ -67,7 +69,7 @@ public actor AgentDiscovery {
         if config.binary != "auto" {
             let path = (config.binary as NSString).expandingTildeInPath
             guard LoginShell.isExecutable(path) else { throw AgentError("\(path) isn't an executable file.") }
-            let location = try await probe(adapter, path: path, name: URL(filePath: path).lastPathComponent)
+            let location = try await probe(kind, path: path, name: URL(filePath: path).lastPathComponent)
             cache[key] = location
             return location
         }
@@ -75,7 +77,7 @@ public actor AgentDiscovery {
         for name in adapter.executableNames {
             guard let path = await shell.locate(name) else { continue }
             do {
-                let location = try await probe(adapter, path: path, name: name)
+                let location = try await probe(kind, path: path, name: name)
                 cache[key] = location
                 return location
             } catch {
@@ -87,10 +89,15 @@ public actor AgentDiscovery {
         throw AgentError("Couldn't find \(names). Install it, or set agents.\(kind.rawValue).binary to its full path.")
     }
 
+    /// What was found earlier, without looking again.
+    public func known(_ kind: AgentKind, config: AgentConfig) -> AgentLocation? {
+        cache["\(kind.rawValue) \(config.binary)"]
+    }
+
     /// Finds the agent and checks it is signed in.
     public func preflight(_ kind: AgentKind, config: AgentConfig) async throws -> AgentLocation {
-        let adapter = AgentAdapters.adapter(for: kind)
         let location = try await locate(kind, config: config)
+        let adapter = AgentAdapters.adapter(for: kind, version: location.version)
         if let arguments = adapter.authArguments, let result = try? await output(location.path, arguments),
            let problem = adapter.authProblem(result) {
             throw AgentError(problem)
@@ -100,7 +107,7 @@ public actor AgentDiscovery {
 
     /// The models the CLI lists, or empty if it can't say.
     public func models(_ kind: AgentKind, location: AgentLocation) async -> [String] {
-        let adapter = AgentAdapters.adapter(for: kind)
+        let adapter = AgentAdapters.adapter(for: kind, version: location.version)
         guard let arguments = adapter.modelListArguments,
               let result = try? await output(location.path, arguments), result.succeeded
         else { return [] }

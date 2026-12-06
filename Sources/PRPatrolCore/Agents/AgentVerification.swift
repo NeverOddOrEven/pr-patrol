@@ -33,9 +33,9 @@ public struct AgentVerification: Sendable {
     public func trial(
         _ kind: AgentKind, config: Config, prompt: String? = nil, deniedCommands: [String]? = nil
     ) async throws -> AgentTrial {
-        let adapter = AgentAdapters.adapter(for: kind)
         let agent = config.agents[kind]
         let location = try await discovery.preflight(kind, config: agent)
+        let adapter = AgentAdapters.adapter(for: kind, version: location.version)
         let folder = FileManager.default.temporaryDirectory
             .appending(path: "prpatrol-verify-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -91,7 +91,7 @@ public struct AgentVerification: Sendable {
 
     /// A Markdown report on one agent. Runs two short sessions unless `sessions` is false.
     public func report(_ kind: AgentKind, config: Config, sessions: Bool = true) async -> String {
-        let adapter = AgentAdapters.adapter(for: kind)
+        var adapter = AgentAdapters.adapter(for: kind)
         var report = "## \(kind.rawValue)\n\n"
         let location: AgentLocation
         do {
@@ -99,6 +99,7 @@ public struct AgentVerification: Sendable {
         } catch {
             return report + "Not usable: \(error.localizedDescription)\n\n"
         }
+        adapter = AgentAdapters.adapter(for: kind, version: location.version)
         report += "- path: `\(location.path)`\n- version: `\(location.version)`\n"
         do {
             _ = try await discovery.preflight(kind, config: config.agents[kind])

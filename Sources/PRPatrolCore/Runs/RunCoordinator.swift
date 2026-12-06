@@ -222,8 +222,8 @@ public actor RunCoordinator {
         try await state.save(run)
         emit(.changed)
 
-        let adapter = AgentAdapters.adapter(for: kind)
         let location = try await dependencies.discovery.preflight(kind, config: agentConfig)
+        let adapter = AgentAdapters.adapter(for: kind, version: location.version)
         let requestedModel = settings.model.value
         let available = requestedModel == nil ? [] : await dependencies.discovery.models(kind, location: location)
         let model = try adapter.composeModel(
@@ -340,9 +340,9 @@ public actor RunCoordinator {
             guard let context = try artifacts.read(PRContext.self, from: "context/pr.json") else {
                 throw RunError("The saved copy of that run is gone.")
             }
-            let adapter = AgentAdapters.adapter(for: run.agent)
             let agentConfig = target.config.agents[run.agent]
             let location = try await dependencies.discovery.preflight(run.agent, config: agentConfig)
+            let adapter = AgentAdapters.adapter(for: run.agent, version: location.version)
             let prepared = try await dependencies.worktrees.prepare(
                 pr.ref, host: target.host, context: context, threads: [], revision: run.headSha
             )

@@ -300,7 +300,7 @@ Fallback (headless only): if `findings.json` is missing at exit, parse a fenced 
 GUI apps don't inherit the shell PATH, so:
 - Resolve each binary via `$SHELL -lic 'command -v <name>'`, then known locations (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`). Login shells can print unrelated text (macOS prints "Restored session: …"), so delimit and parse the output defensively.
 - Claude candidate: `claude`.
-- Cursor candidates, in order: `cursor-agent`, `agent`. (Cursor made `agent` the primary command and kept `cursor-agent` as an alias. `agent` is a generic name, so confirm identity via `--version` / `about` output before accepting it.)
+- Cursor candidates, in order: `grok`, `cursor-agent`, `agent`. Cursor's CLI is now Grok Build, and the older `cursor-agent` still works: which one a binary is follows from the version it reports. `agent` is a generic name, so it is accepted only if its version or `about` output says Cursor or Grok.
 - Copilot candidates: `copilot` (also reachable as `gh copilot`).
 - Settings → Agents shows resolved path and version per agent, with Re-detect and a manual override. Run a preflight check (binary present, authenticated, headless allowed if headless mode) before every session.
 - Interactive terminals must get the user's full login-shell environment (PATH etc.), minus the scrubbed variables in §7.4.

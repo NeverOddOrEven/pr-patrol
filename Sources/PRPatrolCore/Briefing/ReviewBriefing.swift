@@ -151,10 +151,11 @@ public enum BriefingBuilder {
     /// What the agent will be asked and given for a PR, using what the last poll stored.
     public static func make(
         pr: PRRecord, harness: Harness, settings: ResolvedSettings, config: Config, paths: AppPaths,
-        mirrors: MirrorManager, home: URL = FileManager.default.homeDirectoryForCurrentUser
+        mirrors: MirrorManager, agentVersion: String? = nil,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) async -> ReviewBriefing {
         let kind = settings.agent.value
-        let adapter = AgentAdapters.adapter(for: kind)
+        let adapter = AgentAdapters.adapter(for: kind, version: agentVersion)
         let worktree = paths.worktree(for: pr.ref)
 
         var analysis: InstructionAnalysis?

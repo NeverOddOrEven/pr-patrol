@@ -12,7 +12,7 @@ It never approves, requests changes, labels, commits, or pushes.
 |---|---|
 | github.com, `gh` authentication | Exercised against a private test repository, including posting, re-review, and resolving |
 | Claude Code | Verified against 2.1.337 with real sessions |
-| Cursor CLI, Copilot CLI | **Unverified.** Built from documentation; neither was available. See [`docs/agent-cli-notes.md`](docs/agent-cli-notes.md) |
+| Cursor CLI (now Grok Build, or the older `cursor-agent`), Copilot CLI | **Unverified.** Built from documentation; neither was available. PR Patrol tells the two Cursor forms apart by version. See [`docs/agent-cli-notes.md`](docs/agent-cli-notes.md) |
 | GitHub Enterprise Server | **Unverified.** Tested against mocks only |
 | Keychain token authentication | Not exercised against a live host |
 

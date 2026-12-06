@@ -100,10 +100,11 @@ extension AgentAdapter {
 }
 
 public enum AgentAdapters {
-    public static func adapter(for kind: AgentKind) -> any AgentAdapter {
+    /// - Parameter version: What the CLI reported, when known, for the agents that exist in more than one form.
+    public static func adapter(for kind: AgentKind, version: String? = nil) -> any AgentAdapter {
         switch kind {
         case .claude: ClaudeAdapter()
-        case .cursor: CursorAdapter()
+        case .cursor: version.map { CursorAdapter(flavour: .of(version: $0)) } ?? CursorAdapter()
         case .copilot: CopilotAdapter()
         }
     }

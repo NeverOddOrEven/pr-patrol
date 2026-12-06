@@ -210,8 +210,10 @@ extension AppModel {
     /// What a review of this PR would be told, from what the last poll saw of it.
     func briefing(prKey: String, harness: Harness, settings: ResolvedSettings) async -> ReviewBriefing? {
         guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr else { return nil }
+        let version = await services.discovery.known(settings.agent.value, config: config.agents[settings.agent.value])?.version
         return await BriefingBuilder.make(
-            pr: pr, harness: harness, settings: settings, config: config, paths: paths, mirrors: services.mirrors
+            pr: pr, harness: harness, settings: settings, config: config, paths: paths, mirrors: services.mirrors,
+            agentVersion: version
         )
     }
 
