@@ -225,6 +225,7 @@ public actor RunCoordinator {
             startedAt: dependencies.now(), headSha: pr.headSha
         )
         run.overrides = request.overrides
+        run.excludedInstructions = request.excludedInstructions.isEmpty ? nil : request.excludedInstructions.sorted()
         record = run
         try await state.save(run)
         emit(.changed)
@@ -250,7 +251,8 @@ public actor RunCoordinator {
         try checkNotCancelled(pr.key)
         let dismissed = try await state.activeDismissals(prKey: pr.key).map(DismissedContext.init)
         let prepared = try await dependencies.worktrees.prepare(
-            pr.ref, host: target.host, context: context, threads: threads, dismissed: dismissed
+            pr.ref, host: target.host, context: context, threads: threads, dismissed: dismissed,
+            excluding: .init(paths: Set(request.excludedInstructions), globs: repository.instructionExcludes)
         )
         try checkNotCancelled(pr.key)
 
@@ -354,7 +356,8 @@ public actor RunCoordinator {
             let location = try await dependencies.discovery.preflight(run.agent, config: agentConfig)
             let adapter = AgentAdapters.adapter(for: run.agent, version: location.version)
             let prepared = try await dependencies.worktrees.prepare(
-                pr.ref, host: target.host, context: context, threads: [], revision: run.headSha
+                pr.ref, host: target.host, context: context, threads: [], revision: run.headSha,
+                excluding: .init(paths: Set(run.excludedInstructions ?? []), globs: target.repository.instructionExcludes)
             )
             try artifacts.restore(into: prepared.url)
             for (path, data) in try adapter.worktreeFiles(deniedCommands: target.config.agents.deniedCommands) {

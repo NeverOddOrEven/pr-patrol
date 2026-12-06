@@ -395,6 +395,8 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     public var pathExcludes = ["**/*.lock", "vendor/**", "**/*.generated.*"]
     /// Stays listed, with no badge and no notification.
     public var muted = false
+    /// Base-branch instruction files never given to the agent in this repository. A pattern with no `/` matches at any depth.
+    public var instructionExcludes: [String] = []
 
     public init(name: String, host: String = "github.com") {
         self.name = name
@@ -403,7 +405,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case name, host, enabled, requiredLabels, labelMatch, excludedLabels, skipDrafts, skipAuthors
-        case defaultHarness, harnesses, agentOverrides, pathExcludes, muted
+        case defaultHarness, harnesses, agentOverrides, pathExcludes, muted, instructionExcludes
     }
 
     public init(from decoder: any Decoder) throws {
@@ -421,6 +423,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
         try values.read(.agentOverrides, into: &agentOverrides)
         try values.read(.pathExcludes, into: &pathExcludes)
         try values.read(.muted, into: &muted)
+        try values.read(.instructionExcludes, into: &instructionExcludes)
     }
 }
 

@@ -65,8 +65,10 @@ extension AppModel {
         headlessOutput[runID] = lines
     }
 
-    func review(_ prKey: String, harness: String? = nil, overrides: SettingsOverride = SettingsOverride()) {
-        start(RunRequest(prKey: prKey, harnessID: harness, overrides: overrides))
+    func review(
+        _ prKey: String, harness: String? = nil, overrides: SettingsOverride = SettingsOverride(), excluding excluded: Set<String> = []
+    ) {
+        start(RunRequest(prKey: prKey, harnessID: harness, overrides: overrides, excludedInstructions: excluded.sorted()))
     }
 
     /// Reviews the same pull request again, with the settings that run had.
@@ -210,12 +212,15 @@ extension AppModel {
     }
 
     /// What a review of this PR would be told, from what the last poll saw of it.
-    func briefing(prKey: String, harness: Harness, settings: ResolvedSettings) async -> ReviewBriefing? {
+    func briefing(
+        prKey: String, harness: Harness, settings: ResolvedSettings, excluded: Set<String> = []
+    ) async -> ReviewBriefing? {
         guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr else { return nil }
         let version = await services.discovery.known(settings.agent.value, config: config.agents[settings.agent.value])?.version
+        let globs = repository(for: pr)?.instructionExcludes ?? []
         return await BriefingBuilder.make(
             pr: pr, harness: harness, settings: settings, config: config, paths: paths, mirrors: services.mirrors,
-            agentVersion: version
+            agentVersion: version, excluding: .init(paths: excluded, globs: globs)
         )
     }
 

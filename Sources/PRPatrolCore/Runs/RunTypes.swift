@@ -6,11 +6,16 @@ public struct RunRequest: Sendable {
     public var harnessID: String?
     /// The run layer of the settings precedence.
     public var overrides: SettingsOverride
+    /// Base-branch instruction files to leave out for this run. Only subtracts.
+    public var excludedInstructions: [String]
 
-    public init(prKey: String, harnessID: String? = nil, overrides: SettingsOverride = SettingsOverride()) {
+    public init(
+        prKey: String, harnessID: String? = nil, overrides: SettingsOverride = SettingsOverride(), excludedInstructions: [String] = []
+    ) {
         self.prKey = prKey
         self.harnessID = harnessID
         self.overrides = overrides
+        self.excludedInstructions = excludedInstructions
     }
 }
 
@@ -22,7 +27,7 @@ extension RunRequest {
         overrides.agent = run.agent
         overrides.mode = run.mode
         overrides.postMode = run.postMode
-        self.init(prKey: run.prKey, harnessID: run.harnessId, overrides: overrides)
+        self.init(prKey: run.prKey, harnessID: run.harnessId, overrides: overrides, excludedInstructions: run.excludedInstructions ?? [])
     }
 }
 

@@ -5,6 +5,8 @@ import SwiftUI
 /// files it inherits. Collapsed to one line until asked for.
 struct BriefingView: View {
     let briefing: ReviewBriefing
+    /// When given, each inherited file gets a switch, and what is switched off is collected here.
+    var excluded: Binding<Set<String>>?
     @State private var expanded = false
 
     var body: some View {
@@ -15,7 +17,7 @@ struct BriefingView: View {
                 }
                 LaunchDetail(launch: briefing.launch)
                 if let analysis = briefing.analysis {
-                    InstructionDetail(analysis: analysis, expected: briefing.expected, agent: briefing.launch.agent)
+                    InstructionDetail(analysis: analysis, expected: briefing.expected, agent: briefing.launch.agent, excluded: excluded)
                 }
                 block("Prompt", briefing.prompt)
             }
@@ -67,14 +69,16 @@ struct InstructionDetail: View {
     let analysis: InstructionAnalysis
     let expected: [ExpectedFile]
     let agent: AgentKind
+    var excluded: Binding<Set<String>>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            section("Inherited from the base branch", rows: analysis.files.inherited.map { file in
-                var text = "\(file.path) — read by \(file.readBy.isEmpty ? "no known agent" : file.readBy.map(\.rawValue).joined(separator: ", "))"
-                if let skipped = file.skipped { text += " — not loaded: \(skipped == .tooLarge ? "too large" : "a link that leaves the repository")" }
-                return text
-            }, empty: "None: the base branch has no instruction files.")
+            inherited
+            if let excluded, !excluded.wrappedValue.isEmpty {
+                // Instruction files can carry guardrails the agent would otherwise honour.
+                Text("Repository instructions can include guardrails, for example \"never run migrations\". The agent has full shell access in this worktree, so leaving a file out also leaves out what it forbids.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             if !analysis.changes.isEmpty {
                 section("The PR changes agent files", rows: analysis.changes.map { change in
                     let what = change.isInstructions
@@ -97,6 +101,42 @@ struct InstructionDetail: View {
                 Text("The PR changes too many files to list them all.").font(.caption2).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var inherited: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Inherited from the base branch").font(.caption.bold())
+            if analysis.files.inherited.isEmpty {
+                Text("None: the base branch has no instruction files.").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(analysis.files.inherited, id: \.path) { file in
+                HStack(alignment: .firstTextBaseline) {
+                    if let excluded, file.skipped == nil {
+                        Toggle("", isOn: Binding(
+                            get: { file.excluded != .chosen && !(file.excluded == .repository) },
+                            set: { on in
+                                if on { excluded.wrappedValue.remove(file.path) } else { excluded.wrappedValue.insert(file.path) }
+                            }
+                        ))
+                        .labelsHidden()
+                        .disabled(file.excluded == .repository)
+                        .help(file.excluded == .repository ? "Left out by this repository's instructionExcludes setting." : "Give the agent this file.")
+                    }
+                    Text(description(of: file)).font(.caption).textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private func description(of file: AgentConfigSanitizer.Report.Inherited) -> String {
+        var text = "\(file.path) — read by \(file.readBy.isEmpty ? "no known agent" : file.readBy.map(\.rawValue).joined(separator: ", "))"
+        if let skipped = file.skipped { text += " — not loaded: \(skipped == .tooLarge ? "too large" : "a link that leaves the repository")" }
+        switch file.excluded {
+        case .chosen: text += " — switched off for this run"
+        case .repository: text += " — off by repository setting"
+        case nil: break
+        }
+        return text
     }
 
     private func section(_ title: String, rows: [String], empty: String) -> some View {

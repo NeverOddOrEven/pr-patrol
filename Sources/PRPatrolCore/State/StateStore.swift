@@ -188,6 +188,9 @@ public actor StateStore {
                 table.column("snoozeSha", .text)
             }
         }
+        migrator.registerMigration("v9") { db in
+            try db.alter(table: "runs") { $0.add(column: "excludedInstructions", .text) }
+        }
         return migrator
     }
 

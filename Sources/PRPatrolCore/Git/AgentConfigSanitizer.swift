@@ -99,8 +99,43 @@ public enum AgentConfigSanitizer {
 
     static let sizeLimit = 2_000_000
 
+    /// Base-branch instruction files to leave out of a worktree. This can only subtract: it is compared with the paths
+    /// of the base branch's own files and never decides which version of a file is used, nor what is written where.
+    public struct Exclusions: Equatable, Sendable {
+        /// Exact paths chosen for one run.
+        public var paths: Set<String>
+        /// From the repository's settings. A pattern with no `/` matches at any depth. Matching ignores case.
+        public var globs: [String]
+
+        public static let none = Exclusions()
+
+        public init(paths: Set<String> = [], globs: [String] = []) {
+            self.paths = paths
+            self.globs = globs
+        }
+
+        public var isEmpty: Bool { paths.isEmpty && globs.isEmpty }
+
+        func reason(for path: String) -> Report.Exclusion? {
+            if paths.contains(path) { return .chosen }
+            let folded = path.folding(options: .caseInsensitive, locale: nil)
+            for glob in globs {
+                let pattern = glob.folding(options: .caseInsensitive, locale: nil)
+                if PathGlob(pattern.contains("/") ? pattern : "**/" + pattern).matches(folded) { return .repository }
+            }
+            return nil
+        }
+    }
+
     /// What preparing a worktree does about agent configuration, worked out without touching anything.
     public struct Report: Codable, Equatable, Sendable {
+        public enum Exclusion: String, Codable, Sendable {
+            /// Switched off for this run.
+            case chosen
+            /// Left out by the repository's `instructionExcludes`.
+            case repository
+        }
+
         public enum Skip: String, Codable, Sendable {
             /// Over the size limit, so it isn't read.
             case tooLarge
@@ -118,6 +153,11 @@ public enum AgentConfigSanitizer {
             /// Which agents read a file at this path (from `AgentInstructionFiles`).
             public var readBy: [AgentKind]
             public var skipped: Skip?
+            /// Set when the file is on the base branch but was left out, so the agent doesn't get it.
+            public var excluded: Exclusion?
+
+            /// Whether the agent gets this file.
+            public var isLoaded: Bool { skipped == nil && excluded == nil }
         }
 
         public var inherited: [Inherited]
@@ -137,7 +177,7 @@ public enum AgentConfigSanitizer {
 
     /// Decides what `apply` will do, given the two trees. Reads only links, to follow them.
     static func plan(
-        head: [Entry], base: [Entry], read: (Entry) async throws -> Data
+        head: [Entry], base: [Entry], excluding exclusions: Exclusions = .none, read: (Entry) async throws -> Data
     ) async throws -> Plan {
         let baseByPath = Dictionary(base.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let headPaths = Set(head.map(\.path))
@@ -153,8 +193,13 @@ public enum AgentConfigSanitizer {
         for entry in base where classify(entry.path, isSymlink: entry.isSymlink) == .instructions && entry.isBlob {
             var item = Report.Inherited(
                 path: entry.path, blob: entry.object, size: entry.size, isLink: entry.isSymlink,
-                readBy: AgentInstructionFiles.readers(of: entry.path), skipped: nil
+                readBy: AgentInstructionFiles.readers(of: entry.path), skipped: nil, excluded: nil
             )
+            if let reason = exclusions.reason(for: entry.path) {
+                item.excluded = reason
+                inherited.append(item)
+                continue
+            }
             guard let source = try await resolve(entry, in: baseByPath, read: read) else {
                 item.skipped = .brokenLink
                 inherited.append(item)
@@ -184,24 +229,27 @@ public enum AgentConfigSanitizer {
     }
 
     /// What preparing a worktree would do for these two commits, for showing before it happens.
-    public static func report(git: GitRunner, gitDirectory: URL, headSha: String, baseSha: String) async throws -> Report {
+    public static func report(
+        git: GitRunner, gitDirectory: URL, headSha: String, baseSha: String, excluding exclusions: Exclusions = .none
+    ) async throws -> Report {
         let head = try await tree(headSha, git: git, gitDirectory: gitDirectory)
         let base = try await tree(baseSha, git: git, gitDirectory: gitDirectory)
-        return try await plan(head: head, base: base) { entry in
+        return try await plan(head: head, base: base, excluding: exclusions) { entry in
             try await git.run(["--git-dir", gitDirectory.path, "cat-file", "blob", entry.object])
         }.report
     }
 
     @discardableResult
     public static func apply(
-        git: GitRunner, gitDirectory: URL, worktree: URL, headSha: String, baseSha: String
+        git: GitRunner, gitDirectory: URL, worktree: URL, headSha: String, baseSha: String,
+        excluding exclusions: Exclusions = .none
     ) async throws -> Report {
         let head = try await tree(headSha, git: git, gitDirectory: gitDirectory)
         let base = try await tree(baseSha, git: git, gitDirectory: gitDirectory)
         func blob(_ entry: Entry) async throws -> Data {
             try await git.run(["--git-dir", gitDirectory.path, "cat-file", "blob", entry.object])
         }
-        let plan = try await plan(head: head, base: base, read: blob)
+        let plan = try await plan(head: head, base: base, excluding: exclusions, read: blob)
         let directory = SafeDirectory(worktree)
         for path in plan.removals { try directory.remove(path) }
         for write in plan.writes {

@@ -234,12 +234,14 @@ public actor MirrorManager {
 
 extension MirrorManager {
     /// The caller holds the repository's lock.
-    func analysis(_ pr: PRRef, baseSha: String, headSha: String) async throws -> InstructionAnalysis {
+    func analysis(
+        _ pr: PRRef, baseSha: String, headSha: String, excluding exclusions: AgentConfigSanitizer.Exclusions = .none
+    ) async throws -> InstructionAnalysis {
         try restoreConfiguration(of: pr.repo)
         let mirror = paths.mirror(for: pr.repo)
         let mergeBase = try await git.text(["--git-dir", mirror.path, "merge-base", baseSha, headSha])
         return try await InstructionAnalysis.analyze(
-            git: git, gitDirectory: mirror, headSha: headSha, baseSha: baseSha, mergeBase: mergeBase
+            git: git, gitDirectory: mirror, headSha: headSha, baseSha: baseSha, mergeBase: mergeBase, excluding: exclusions
         )
     }
 }

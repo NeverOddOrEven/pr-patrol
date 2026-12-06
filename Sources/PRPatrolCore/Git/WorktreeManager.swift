@@ -27,7 +27,7 @@ public struct WorktreeManager: Sendable {
     /// - Parameter revision: An earlier head to return to; by default the current one.
     public func prepare(
         _ pr: PRRef, host: GitHubHost, context: PRContext, threads: [ThreadContext], dismissed: [DismissedContext] = [],
-        revision: String? = nil
+        revision: String? = nil, excluding exclusions: AgentConfigSanitizer.Exclusions = .none
     ) async throws -> PreparedWorktree {
         try await mirrors.exclusively(pr.repo) { [self] in
             var fetched = try await mirrors.fetch(pr, host: host, baseRef: context.baseRef)
@@ -49,7 +49,8 @@ public struct WorktreeManager: Sendable {
                 ["--git-dir", mirror.path, "worktree", "add", "--quiet", "--detach", "--force", worktree.path, fetched.headSha]
             )
             let report = try await AgentConfigSanitizer.apply(
-                git: git, gitDirectory: mirror, worktree: worktree, headSha: fetched.headSha, baseSha: fetched.baseSha
+                git: git, gitDirectory: mirror, worktree: worktree, headSha: fetched.headSha, baseSha: fetched.baseSha,
+                excluding: exclusions
             )
             // A record of it must never stop a review from starting.
             let analysis = (try? await InstructionAnalysis.analyze(

@@ -81,6 +81,7 @@ open build/PRPatrol.app --args -prpatrolHome /path/to/scratch/home
 - If the findings don't all fit in one review, it says how many were left out; post again to send them.
 - **After a push:** a pull request updated since your review lists the files changed since the commit you reviewed (kept even through a force-push), links GitHub's comparison, and says for each open thread of yours whether its quoted code changed. **Re-check Earlier Findings** runs a short review that only says whether those were fixed.
 - **Threads:** an open thread can be replied to or resolved from the Threads tab. A reply is shown exactly as it will be posted and only goes after you press Send; known secrets are removed from it.
+- **Instruction files:** the expanded briefing in Run Options has a switch per inherited instruction file. Switching one off leaves it out of that run's worktree (retrying or continuing the run keeps it off). A switch can only leave a base-branch file out; the pull request's own copy never reaches the agent either way. Leaving out a file also leaves out any guardrails in it.
 - **Batches:** select several pull requests and choose **Review N Selected**. They run in the background, a few at a time (waiting runs are listed under Sessions, where each can be cancelled), and by default hold their findings for you to pick.
 - **When something goes wrong:** the Runs tab shows the end of a run's error output and transcript, **Retry with…** opens Run Options filled in from the run, and for unusable findings **Ask the Agent to Fix It** shows what it will type into the session and sends it only when you confirm. A banner appears if the pull request is pushed to during a review, and Overview warns when you already have a pending review.
 - **Retry** and **Start a Fresh Session** reuse the earlier run's agent, mode, post mode, and overrides.
@@ -146,6 +147,7 @@ Each entry in `repositories`:
 | `requiredLabels`, `labelMatch` | `["ready for review"]`, `all` | `all` or `any` |
 | `excludedLabels`, `skipAuthors` | `[]` | |
 | `muted` | `false` | Stays listed, with no badge and no notification |
+| `instructionExcludes` | `[]` | Base-branch instruction files never given to the agent, e.g. `docs/AGENTS.md` or `CLAUDE.local.md` (a pattern with no `/` matches at any depth, ignoring case) |
 | `skipDrafts` | `true` | |
 | `defaultHarness`, `harnesses` | `deep-review`, `[]` | `harnesses` is an allow-list; empty allows all |
 | `agentOverrides` | `{}` | `agent`, `orchestrator`, `mode`, `postMode` |

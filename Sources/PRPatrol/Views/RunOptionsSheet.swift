@@ -22,6 +22,7 @@ struct RunOptionsSheet: View {
     @State private var effort: String?
     @State private var context: String?
     @State private var briefing: ReviewBriefing?
+    @State private var excluded: Set<String> = []
 
     private var repository: RepositoryConfig? {
         let key = model.overviews.first { $0.id == request.prKey }?.pr.repoKey
@@ -97,7 +98,7 @@ struct RunOptionsSheet: View {
                       suggestions: model.knownContexts(for: kind))
             }
             if let briefing {
-                Section { BriefingView(briefing: briefing) }
+                Section { BriefingView(briefing: briefing, excluded: $excluded) }
             }
             if let problem {
                 Text(problem).foregroundStyle(.red)
@@ -106,16 +107,16 @@ struct RunOptionsSheet: View {
         .formStyle(.grouped)
         .frame(width: 560, height: 620)
         .onAppear(perform: applySeed)
-        .task(id: BriefingKey(harness: chosenHarness, settings: settings)) {
+        .task(id: BriefingKey(harness: chosenHarness, settings: settings, excluded: excluded)) {
             guard let harness = harnesses.first(where: { $0.id == chosenHarness }) else { briefing = nil; return }
-            briefing = await model.briefing(prKey: request.prKey, harness: harness, settings: settings)
+            briefing = await model.briefing(prKey: request.prKey, harness: harness, settings: settings, excluded: excluded)
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button(request.seed == nil ? "Review" : "Retry") {
                     dismiss()
-                    model.review(request.prKey, harness: harnessID, overrides: overrides)
+                    model.review(request.prKey, harness: harnessID, overrides: overrides, excluding: excluded)
                 }
                 .disabled(problem != nil)
             }
@@ -131,6 +132,7 @@ struct RunOptionsSheet: View {
         modelName = seed.overrides.orchestrator?.model
         effort = seed.overrides.orchestrator?.effort
         context = seed.overrides.orchestrator?.context
+        excluded = Set(seed.excludedInstructions)
     }
 
     private struct BriefingKey: Equatable {
@@ -140,8 +142,10 @@ struct RunOptionsSheet: View {
         var model: String?
         var effort: String
         var context: String
+        var excluded: Set<String>
 
-        init(harness: String, settings: ResolvedSettings) {
+        init(harness: String, settings: ResolvedSettings, excluded: Set<String>) {
+            self.excluded = excluded
             self.harness = harness
             agent = settings.agent.value
             mode = settings.mode.value

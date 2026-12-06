@@ -1,6 +1,6 @@
 # PR Patrol — Improvements Plan
 
-Status: **approved 2026-12-06; Phases 1–6 and work item C done; running Phases 7–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
+Status: **approved 2026-12-06; Phases 1–7 and work item C done; running Phase 8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 
@@ -363,3 +363,8 @@ Plain language, each phase:
 - **Compiled only:** the inspector's log excerpts, Retry with… (Run Options seeded from the run, button reads "Retry"), the Ask the Agent to Fix It banner button and its sheet, typing into the live session (a line, then Return 200 ms later), the head-drift banner on Terminal, the pending-review banner on Overview, multi-select in the list with Review N Selected, the batch sheet, the queue panel under Sessions.
 - **Changed from the plan:** the queue is a view over the coordinator's existing waiting list (it now announces changes), and cancelling a queued run already worked, so only tests were added for it. A batch skips a pull request that already has a session and says how many.
 - **Open:** Return after the typed line is sent as a separate keystroke because a TUI may treat text and newline arriving together as a paste; not verified against any real agent.
+
+### Phase 7 (2026-12-06)
+- **Works, checked by tests:** a switched-off base file is absent from the worktree and `git status` stays clean even when the PR changed it; the PR's version of an instruction file never reaches the worktree with or without switches; a path that isn't in the base tree (new, `..`, absolute, `~`, empty, an ordinary source file) changes nothing, and the resulting report equals the plain one; repository globs match case-folded, at any depth when they have no `/`; an import of a switched-off file reads as "not in the worktree"; the briefing counts only what the agent gets and says how many are off; the choice is kept on the run, in `instructions.json`, through Continue in Terminal and `RunRequest(repeating:)`; a repository pattern applies to every run but isn't recorded as a choice; old `instructions.json` and config files still decode.
+- **Compiled only:** the per-file switches in Run Options, the guardrails note, "off by repository setting" rows, seeding the switches from a retried run.
+- **Changed from the plan:** exclusion is decided inside the sanitizer's plan (before links are followed or prefixes marked altered) rather than as a filter on writes, so an excluded file can't cause an unrelated PR file to be treated as replaced. The excluded set is never used to build a path: only paths read from the base tree are written. Migration `v9` is `runs.excludedInstructions`.

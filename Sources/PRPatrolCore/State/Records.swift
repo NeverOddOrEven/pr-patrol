@@ -174,6 +174,8 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var fingerprint: String?
     /// Set once the run's findings are dealt with; until then they are waiting.
     public var closedAs: RunClosure?
+    /// Base-branch instruction files switched off for this run, kept so that retrying or continuing it gives the agent the same files.
+    public var excludedInstructions: [String]?
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus

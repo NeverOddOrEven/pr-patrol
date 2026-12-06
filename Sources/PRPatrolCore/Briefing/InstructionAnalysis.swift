@@ -134,7 +134,7 @@ extension InstructionAnalysis {
     /// - Parameter report: What the sanitizer already did, when it has just run, so it isn't worked out twice.
     public static func analyze(
         git: GitRunner, gitDirectory: URL, headSha: String, baseSha: String, mergeBase: String,
-        report: AgentConfigSanitizer.Report? = nil
+        report: AgentConfigSanitizer.Report? = nil, excluding exclusions: AgentConfigSanitizer.Exclusions = .none
     ) async throws -> InstructionAnalysis {
         let head = try await AgentConfigSanitizer.tree(headSha, git: git, gitDirectory: gitDirectory)
         let base = try await AgentConfigSanitizer.tree(baseSha, git: git, gitDirectory: gitDirectory)
@@ -142,7 +142,7 @@ extension InstructionAnalysis {
         if let report {
             files = report
         } else {
-            files = try await AgentConfigSanitizer.plan(head: head, base: base) { entry in
+            files = try await AgentConfigSanitizer.plan(head: head, base: base, excluding: exclusions) { entry in
                 try await git.run(["--git-dir", gitDirectory.path, "cat-file", "blob", entry.object])
             }.report
         }
@@ -188,9 +188,9 @@ extension InstructionAnalysis {
         changedPaths: Set<String>, git: GitRunner, gitDirectory: URL
     ) async throws -> [Import] {
         let headByPath = Dictionary(head.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-        let kept = Set(files.inherited.filter { $0.skipped == nil }.map(\.path))
+        let kept = Set(files.inherited.filter(\.isLoaded).map(\.path))
         var found: [Import] = []
-        for file in files.inherited where file.skipped == nil {
+        for file in files.inherited where file.isLoaded {
             let data = try await git.run(["--git-dir", gitDirectory.path, "cat-file", "blob", file.blob])
             let text = String(decoding: data, as: UTF8.self)
             for target in Set(ImportScanner.targets(in: text)).sorted() {

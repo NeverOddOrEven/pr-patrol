@@ -89,6 +89,7 @@ enum ConfigTemplate {
     #     agentOverrides: {}              # agent, orchestrator, mode, postMode
     #     pathExcludes: ["**/*.lock", "vendor/**", "**/*.generated.*"]
     #     muted: false                    # stays listed, with no badge and no notification
+    #     instructionExcludes: []         # base-branch instruction files never given to the agent, e.g. ["docs/AGENTS.md", "CLAUDE.local.md"]
 
     """
 }

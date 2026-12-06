@@ -41,9 +41,9 @@ struct RunWorld {
     let coordinator: RunCoordinator
     fileprivate let received = Received()
 
-    init(prs: [Int] = [1]) async throws {
+    init(prs: [Int] = [1], baseFiles: [String: String] = [:]) async throws {
         remote = try await FakeRemote()
-        try await remote.write(["a.txt": "one\n"])
+        try await remote.write(["a.txt": "one\n"].merging(baseFiles) { _, new in new })
         try await remote.commit("base")
         var heads: [Int: String] = [:]
         for number in prs {

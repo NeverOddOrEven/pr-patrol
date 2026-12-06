@@ -137,8 +137,11 @@ public struct ReviewBriefing: Equatable, Sendable {
         var parts = ["\(harnessName) + contract v\(PromptRenderer.contractVersion)"]
         if let analysis {
             let files = analysis.files.inherited
-            let reading = files.filter { $0.skipped == nil && $0.readBy.contains(kind) }.count
-            parts.append("\(files.count) inherited file\(files.count == 1 ? "" : "s") (\(reading) read by \(kind.rawValue))")
+            let reading = files.filter { $0.isLoaded && $0.readBy.contains(kind) }.count
+            let given = files.count(where: \.isLoaded)
+            parts.append("\(given) inherited file\(given == 1 ? "" : "s") (\(reading) read by \(kind.rawValue))")
+            let off = files.count - given - files.count(where: { $0.skipped != nil })
+            if off > 0 { parts.append("\(off) switched off") }
             if !analysis.changes.isEmpty { parts.append("PR changes agent files") }
         } else {
             parts.append("instruction files not fetched yet")
@@ -151,7 +154,7 @@ public enum BriefingBuilder {
     /// What the agent will be asked and given for a PR, using what the last poll stored.
     public static func make(
         pr: PRRecord, harness: Harness, settings: ResolvedSettings, config: Config, paths: AppPaths,
-        mirrors: MirrorManager, agentVersion: String? = nil,
+        mirrors: MirrorManager, agentVersion: String? = nil, excluding exclusions: AgentConfigSanitizer.Exclusions = .none,
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) async -> ReviewBriefing {
         let kind = settings.agent.value
@@ -161,7 +164,9 @@ public enum BriefingBuilder {
         var analysis: InstructionAnalysis?
         var unavailable: String?
         do {
-            analysis = try await mirrors.instructionAnalysis(for: pr.ref, baseSha: pr.baseSha, headSha: pr.headSha)
+            analysis = try await mirrors.instructionAnalysis(
+                for: pr.ref, baseSha: pr.baseSha, headSha: pr.headSha, excluding: exclusions
+            )
         } catch {
             unavailable = "The pull request hasn't been fetched yet, so its instruction files can't be listed. (\(error.localizedDescription))"
         }
@@ -211,9 +216,11 @@ public enum BriefingBuilder {
 
 extension MirrorManager {
     /// What preparing the PR's worktree would do about instructions, from the objects already in the mirror.
-    public func instructionAnalysis(for pr: PRRef, baseSha: String, headSha: String) async throws -> InstructionAnalysis {
+    public func instructionAnalysis(
+        for pr: PRRef, baseSha: String, headSha: String, excluding exclusions: AgentConfigSanitizer.Exclusions = .none
+    ) async throws -> InstructionAnalysis {
         try await exclusively(pr.repo) { [self] in
-            try await analysis(pr, baseSha: baseSha, headSha: headSha)
+            try await analysis(pr, baseSha: baseSha, headSha: headSha, excluding: exclusions)
         }
     }
 }
