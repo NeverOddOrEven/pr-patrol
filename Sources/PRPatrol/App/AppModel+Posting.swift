@@ -9,6 +9,8 @@ struct PostingState {
     /// What happened last, or why nothing did.
     var note: String?
     var showingPayload = false
+    /// Whether choices saved earlier have been read in.
+    var triageLoaded = false
 }
 
 struct MovedHead: Identifiable {
@@ -46,14 +48,22 @@ extension AppModel {
 
     func loadPreview(_ runID: String) {
         guard let posting = services?.posting else { return }
-        let triage = posts[runID]?.triage ?? Triage()
         Task {
             do {
+                // What was chosen before a quit is picked up the first time a run is shown.
+                let triage: Triage
+                if let held = posts[runID]?.triage, posts[runID]?.triageLoaded == true {
+                    triage = held
+                } else {
+                    triage = (try? await services?.state.triage(runID: runID)) ?? posts[runID]?.triage ?? Triage()
+                }
                 let preview = try await posting.preview(runID: runID, triage: triage)
                 var state = posts[runID, default: PostingState()]
-                state.triage = state.triage.current(for: preview.input.document)
+                state.triage = triage.current(for: preview.input.document)
+                state.triageLoaded = true
                 state.preview = preview.triaged(state.triage)
                 posts[runID] = state
+                await loadDismissals(prKey: preview.prKey)
             } catch {
                 posts[runID, default: PostingState()].preview = nil
                 note("Couldn't prepare a preview: \(error.localizedDescription)", runID: runID)
@@ -74,6 +84,37 @@ extension AppModel {
         change(&state.triage)
         state.preview = state.preview?.triaged(state.triage)
         posts[runID] = state
+        // Saved as it is made, so quitting loses nothing.
+        let saved = state.triage
+        Task { try? await services?.state.saveTriage(saved, runID: runID, at: Date()) }
+    }
+
+    func loadDismissals(prKey: String) async {
+        dismissals[prKey] = (try? await services?.state.activeDismissals(prKey: prKey)) ?? []
+    }
+
+    /// Says these findings aren't to be raised again on this pull request. Nothing is sent to GitHub.
+    func dismiss(_ runID: String, findings planned: [PlannedFinding], reason: String?) {
+        guard let posting = services?.posting, let prKey = findings[runID]?.prKey ?? posts[runID]?.preview?.prKey else { return }
+        Task {
+            do {
+                try await posting.dismiss(planned, runID: runID, reason: reason)
+                await loadDismissals(prKey: prKey)
+                loadPreview(runID)
+                note("Dismissed. It won't be raised again on this pull request unless the code it quotes changes.", runID: runID)
+            } catch {
+                note(error.localizedDescription, runID: runID)
+            }
+        }
+    }
+
+    func undoDismissal(_ runID: String, id: Int64) {
+        guard let posting = services?.posting, let prKey = posts[runID]?.preview?.prKey else { return }
+        Task {
+            try? await posting.undoDismissal(id: id)
+            await loadDismissals(prKey: prKey)
+            loadPreview(runID)
+        }
     }
 
     func showFindings(_ runID: String, preview: Bool = false) {
@@ -120,18 +161,50 @@ extension AppModel {
     }
 
     /// Closes a run whose findings aren't to be posted. Nothing is sent, and the PR counts as reviewed.
-    func closeWithoutPosting(_ runID: String) {
+    func closeWithoutPosting(_ runID: String, dismissing: Bool = false) {
         guard let posting = services?.posting, posts[runID]?.isBusy != true else { return }
         Task {
             do {
+                if dismissing { try await posting.dismissAll(runID: runID, reason: nil) }
                 try await posting.closeWithoutPosting(runID: runID)
-                note("Closed without posting. The pull request counts as reviewed.", runID: runID)
+                note(
+                    dismissing
+                        ? "Closed without posting, and these findings won't be raised again unless the code they quote changes."
+                        : "Closed without posting. The pull request counts as reviewed.",
+                    runID: runID
+                )
                 runsRevision += 1
                 await reload()
             } catch {
                 note(error.localizedDescription, runID: runID)
             }
         }
+    }
+
+    /// The finding's file in the worktree, if the worktree is still there and the path stays inside it.
+    func editorFile(path: String, pr: PRRecord) -> URL? {
+        FindingLinks.worktreeFile(path: path, worktree: paths.worktree(for: pr.ref))
+    }
+
+    func openInEditor(path: String, pr: PRRecord, runID: String) {
+        guard let file = editorFile(path: path, pr: pr) else {
+            note("That file isn't in the worktree any more.", runID: runID)
+            return
+        }
+        if let name = config.review.editorApp, !name.isEmpty {
+            guard let app = FindingLinks.editorApplication(named: name) else {
+                note("Couldn't find the editor \"\(name)\" set in review.editorApp.", runID: runID)
+                return
+            }
+            NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(file)
+        }
+    }
+
+    func openOnGitHub(_ finding: ReviewFinding, line: Int, pr: PRRecord, sha: String) {
+        guard let url = FindingLinks.github(prURL: pr.url, path: finding.path, line: line, sha: sha) else { return }
+        openWeb(url.absoluteString)
     }
 
     func findingRecords(runID: String) async -> [FindingRecord] {

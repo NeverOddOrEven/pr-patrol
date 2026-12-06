@@ -84,6 +84,12 @@ struct FakeRemote {
         try await worktrees.prepare(PRRef(repo: repo, number: number), host: host, context: context(number), threads: [])
     }
 
+    func prepare(_ number: Int, dismissed: [DismissedContext]) async throws -> PreparedWorktree {
+        try await worktrees.prepare(
+            PRRef(repo: repo, number: number), host: host, context: context(number), threads: [], dismissed: dismissed
+        )
+    }
+
     func fingerprint(_ number: Int, head: String) async throws -> String {
         try await mirrors.fingerprint(for: PRRef(repo: repo, number: number), host: host, baseRef: "main", headSha: head)
     }

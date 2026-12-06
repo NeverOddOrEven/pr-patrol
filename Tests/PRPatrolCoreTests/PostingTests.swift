@@ -67,7 +67,8 @@ private func finding(
 private func input(
     _ findings: [ReviewFinding], resolutions: [ThreadResolution] = [], threads: [ExistingThread] = [],
     contextThreads: Set<String> = [], sent: Set<String> = [], hasPosted: Bool = false,
-    review: ReviewConfig = ReviewConfig(), excludes: [String] = [], event: String? = "COMMENT", triage: Triage = Triage()
+    review: ReviewConfig = ReviewConfig(), excludes: [String] = [], event: String? = "COMMENT", triage: Triage = Triage(),
+    dismissals: Set<String> = []
 ) -> PostingInput {
     PostingInput(
         runID: "run", headSha: String(repeating: "a", count: 40), model: "m",
@@ -75,7 +76,7 @@ private func input(
         diff: UnifiedDiff.parse(Data(sample.utf8)),
         files: [.right: ["src/a.swift": head], .left: ["src/a.swift": ["import Foundation", "let a = 1"], "gone.txt": ["x", "y"]]],
         threads: threads, contextThreads: contextThreads, sent: sent, hasPosted: hasPosted, review: review,
-        pathExcludes: excludes, event: event, triage: triage
+        pathExcludes: excludes, event: event, triage: triage, dismissals: dismissals
     )
 }
 
@@ -490,6 +491,32 @@ private func input(
         await #expect(throws: PostingError.self) { try await world.posting.closeWithoutPosting(runID: snapshot.runID) }
     }
 
+    @Test func aDismissedFindingIsNotRaisedAgainOnTheNextReviewAndNothingGoesToGitHub() async throws {
+        let world = try await World()
+        let first = try await world.review(.triage)
+        let before = await world.run.github.reviews.count
+        let saved = try await world.posting.dismissAll(runID: first.runID, reason: "intentional")
+        #expect(saved == first.document?.findings.count)
+        #expect(await world.run.github.reviews.count == before)
+
+        let preview = try await world.posting.preview(runID: first.runID)
+        #expect(preview.plan.findings.map(\.placement) == [.skipped(.dismissedByYou)])
+        #expect(preview.plan.review == nil)
+
+        // The next review is told, and what it is told matches what was dismissed.
+        let prKey = try await world.run.key()
+        let told = try await world.run.state.activeDismissals(prKey: prKey).map(DismissedContext.init)
+        #expect(told.count == 1)
+        #expect(told.first?.reason == "intentional")
+        #expect(told.first?.fingerprint == preview.plan.findings.first?.fingerprint)
+
+        // Undoing it brings the finding back.
+        let id = try #require(try await world.run.state.activeDismissals(prKey: prKey).first?.id)
+        try await world.posting.undoDismissal(id: id)
+        let again = try await world.posting.preview(runID: first.runID)
+        #expect(again.plan.findings.map(\.placement) == [.inline])
+    }
+
     @Test func aReReviewSkipsTheDuplicateAndResolvesTheFixedThread() async throws {
         let world = try await World()
         _ = await world.posting.automatic(try await world.review())
@@ -644,5 +671,50 @@ private func input(
         await #expect(throws: PostingError.changed) {
             try await world.posting.post(runID: snapshot.runID, options: PostingOptions(expected: preview.plan))
         }
+    }
+}
+
+
+@Suite struct DismissalTests {
+    private let stored = finding(line: 2, quote: "let a = 2")
+
+    private func fingerprint(_ finding: ReviewFinding) -> String {
+        QuoteText.fingerprint(path: finding.path, category: finding.category, quote: finding.quote)
+    }
+
+    @Test func aDismissedFindingIsSkippedAndSaysWhy() {
+        let plan = PostingPlanner.plan(input([stored], dismissals: [fingerprint(stored)]))
+        #expect(plan.findings[0].placement == .skipped(.dismissedByYou))
+        // Skipping it everywhere means there is nothing to post.
+        #expect(plan.review == nil)
+    }
+
+    @Test func aDismissalLapsesOnceTheQuotedCodeChanges() {
+        let dismissed: Set = [fingerprint(stored)]
+        let rewritten = finding(line: 2, quote: "let a = 3")
+        #expect(fingerprint(rewritten) != fingerprint(stored))
+        #expect(PostingPlanner.plan(input([rewritten], dismissals: dismissed)).findings[0].placement != .skipped(.dismissedByYou))
+    }
+
+    @Test func aDismissalIgnoresHowTheAgentWordedItsFinding() {
+        var reworded = stored
+        reworded.finding = "Different headline"
+        reworded.id = "F9"
+        #expect(PostingPlanner.plan(input([reworded], dismissals: [fingerprint(stored)])).findings[0].placement == .skipped(.dismissedByYou))
+    }
+
+    @Test func otherFindingsStillGoOut() {
+        let other = finding("F2", line: 22, quote: "three()")
+        let plan = PostingPlanner.plan(input([stored, other], dismissals: [fingerprint(stored)]))
+        #expect(plan.findings.map(\.placement) == [.skipped(.dismissedByYou), .inline])
+        #expect(plan.review != nil)
+    }
+
+    @Test func anEditedFindingKeepsTheFingerprintOfItsQuote() {
+        var triage = Triage()
+        var edited = stored
+        edited.finding = "Edited"
+        triage.choose(about: stored) { $0.edits["F1"] = edited }
+        #expect(PostingPlanner.plan(input([stored], triage: triage, dismissals: [fingerprint(stored)])).findings[0].placement == .skipped(.dismissedByYou))
     }
 }

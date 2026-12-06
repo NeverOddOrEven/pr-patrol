@@ -32,6 +32,8 @@ final class AppModel {
     /// Brings the main window back; set once it has appeared.
     @ObservationIgnored var showMainWindow: (() -> Void)?
     var posts: [String: PostingState] = [:]
+    /// The pull requests' active dismissals, by pull request.
+    var dismissals: [String: [DismissalRecord]] = [:]
     var movedHead: MovedHead?
     /// The run whose findings someone asked to close without posting, until they confirm.
     var closingWithoutPosting: String?

@@ -68,6 +68,7 @@ enum ConfigTemplate {
       maxInlineComments: 30
       attributionFooter: true
       resolveFixed: true
+      # editorApp: Zed                  # opens a finding's file; the system's choice when not set
 
     storage:
       runRetentionDays: 90

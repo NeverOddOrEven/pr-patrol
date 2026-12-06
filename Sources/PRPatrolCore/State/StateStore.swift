@@ -153,7 +153,72 @@ public actor StateStore {
         migrator.registerMigration("v6") { db in
             try db.alter(table: "prs") { $0.add(column: "diffSummary", .text) }
         }
+        migrator.registerMigration("v7") { db in
+            // What was chosen while triaging a run's findings, as one document per run so that quitting loses nothing.
+            try db.create(table: "triage") { table in
+                table.column("runId", .text).primaryKey()
+                table.column("document", .blob).notNull()
+                table.column("updatedAt", .datetime).notNull()
+            }
+            try db.create(table: "dismissals") { table in
+                table.autoIncrementedPrimaryKey("id")
+                table.column("prKey", .text).notNull().indexed()
+                table.column("fingerprint", .text).notNull()
+                table.column("path", .text).notNull()
+                table.column("quote", .text).notNull()
+                table.column("findingText", .text).notNull()
+                table.column("reason", .text)
+                table.column("runId", .text).notNull()
+                table.column("createdAt", .datetime).notNull()
+                table.column("undoneAt", .datetime)
+            }
+        }
         return migrator
+    }
+
+    // MARK: Triage and dismissals
+
+    public func saveTriage(_ triage: Triage, runID: String, at date: Date) throws {
+        let data = try JSONEncoder().encode(triage)
+        try database.write { db in
+            try db.execute(
+                sql: "INSERT INTO triage (runId, document, updatedAt) VALUES (?, ?, ?) ON CONFLICT(runId) DO UPDATE SET document = excluded.document, updatedAt = excluded.updatedAt",
+                arguments: [runID, data, date]
+            )
+        }
+    }
+
+    /// Nil when nothing was chosen, or what was saved can no longer be read.
+    public func triage(runID: String) throws -> Triage? {
+        let data = try database.read { try Data.fetchOne($0, sql: "SELECT document FROM triage WHERE runId = ?", arguments: [runID]) }
+        return data.flatMap { try? JSONDecoder().decode(Triage.self, from: $0) }
+    }
+
+    /// Saying the same thing twice is one dismissal.
+    @discardableResult
+    public func dismiss(_ record: DismissalRecord) throws -> DismissalRecord {
+        try database.write { db in
+            if let existing = try DismissalRecord
+                .filter(Column("prKey") == record.prKey && Column("fingerprint") == record.fingerprint && Column("undoneAt") == nil)
+                .fetchOne(db) {
+                return existing
+            }
+            var copy = record
+            try copy.insert(db)
+            return copy
+        }
+    }
+
+    public func undoDismissal(id: Int64, at date: Date) throws {
+        try database.write { db in
+            try db.execute(sql: "UPDATE dismissals SET undoneAt = ? WHERE id = ? AND undoneAt IS NULL", arguments: [date, id])
+        }
+    }
+
+    public func activeDismissals(prKey: String) throws -> [DismissalRecord] {
+        try database.read {
+            try DismissalRecord.filter(Column("prKey") == prKey && Column("undoneAt") == nil).order(Column("id")).fetchAll($0)
+        }
     }
 
     // MARK: Repositories and pull requests

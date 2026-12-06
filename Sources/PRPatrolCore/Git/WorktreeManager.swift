@@ -26,7 +26,8 @@ public struct WorktreeManager: Sendable {
     /// Fetches the PR and gives it a fresh detached worktree with `.prpatrol/context/` filled in.
     /// - Parameter revision: An earlier head to return to; by default the current one.
     public func prepare(
-        _ pr: PRRef, host: GitHubHost, context: PRContext, threads: [ThreadContext], revision: String? = nil
+        _ pr: PRRef, host: GitHubHost, context: PRContext, threads: [ThreadContext], dismissed: [DismissedContext] = [],
+        revision: String? = nil
     ) async throws -> PreparedWorktree {
         try await mirrors.exclusively(pr.repo) { [self] in
             var fetched = try await mirrors.fetch(pr, host: host, baseRef: context.baseRef)
@@ -62,12 +63,14 @@ public struct WorktreeManager: Sendable {
             context.headSha = fetched.headSha
             context.baseSha = fetched.baseSha
             context.mergeBase = fetched.mergeBase
-            try await writeContext(context, threads: threads, into: worktree, mirror: mirror)
+            try await writeContext(context, threads: threads, dismissed: dismissed, into: worktree, mirror: mirror)
             return PreparedWorktree(url: worktree, fetched: fetched, analysis: analysis)
         }
     }
 
-    private func writeContext(_ context: PRContext, threads: [ThreadContext], into worktree: URL, mirror: URL) async throws {
+    private func writeContext(
+        _ context: PRContext, threads: [ThreadContext], dismissed: [DismissedContext], into worktree: URL, mirror: URL
+    ) async throws {
         let directory = SafeDirectory(worktree)
         // The PR may track something under this name, even a link.
         try directory.remove(Self.scratch)
@@ -80,6 +83,7 @@ public struct WorktreeManager: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try directory.write(try encoder.encode(context), to: "\(Self.scratch)/context/pr.json")
         try directory.write(try encoder.encode(threads), to: "\(Self.scratch)/context/threads.json")
+        try directory.write(try encoder.encode(dismissed), to: "\(Self.scratch)/context/dismissed.json")
         try directory.write(try await diff([]), to: "\(Self.scratch)/context/diff.patch")
         try directory.write(try await diff(["--name-status"]), to: "\(Self.scratch)/context/files.txt")
 

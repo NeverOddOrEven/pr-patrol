@@ -241,7 +241,10 @@ public actor RunCoordinator {
             baseSha: pr.baseSha, mergeBase: "", headSha: pr.headSha
         )
         try checkNotCancelled(pr.key)
-        let prepared = try await dependencies.worktrees.prepare(pr.ref, host: target.host, context: context, threads: threads)
+        let dismissed = try await state.activeDismissals(prKey: pr.key).map(DismissedContext.init)
+        let prepared = try await dependencies.worktrees.prepare(
+            pr.ref, host: target.host, context: context, threads: threads, dismissed: dismissed
+        )
         try checkNotCancelled(pr.key)
 
         let worktree = SafeDirectory(prepared.url)

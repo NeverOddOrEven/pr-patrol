@@ -91,9 +91,10 @@ struct MainView: View {
             presenting: model.closingWithoutPosting
         ) { runID in
             Button("Close Without Posting") { model.closeWithoutPosting(runID) }
+            Button("Close and Don't Raise These Again") { model.closeWithoutPosting(runID, dismissing: true) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Nothing is sent to GitHub. The pull request counts as reviewed until it changes.")
+            Text("Nothing is sent to GitHub. The pull request counts as reviewed until it changes. Not raising them again lasts for this pull request, and a finding returns if the code it quotes changes.")
         }
         .confirmationDialog(
             "End this session?",

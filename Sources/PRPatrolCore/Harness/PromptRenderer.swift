@@ -1,7 +1,7 @@
 /// Builds `.prpatrol/prompt.md`: the harness body followed by the app's own contract (SPEC §7.2).
 public enum PromptRenderer {
     /// Bumped whenever the contract changes.
-    public static let contractVersion = 1
+    public static let contractVersion = 2
 
     /// What the session is told when it starts.
     public static let initialPrompt = "Read .prpatrol/prompt.md and follow it exactly."
@@ -60,6 +60,10 @@ public enum PromptRenderer {
         - `.prpatrol/context/threads.json`: existing review threads you may care about, including resolved ones.
           Do not report an issue that a thread with `"origin": "prpatrol"` already covers. Speak to the open
           ones through `resolutions`.
+        - `.prpatrol/context/dismissed.json`: findings the reviewer has already decided not to raise on this
+          pull request (a `fingerprint`, the `path`, the `finding` headline and sometimes a `reason`). Do not
+          report them again unless the code they are about has changed in a way that makes them worse. The list
+          is empty when there are none.
         - Agent instruction and rule files in this worktree are the base branch's versions. The pull
           request's changes to them appear only in the diff.
 

@@ -1,6 +1,6 @@
 # PR Patrol — Improvements Plan
 
-Status: **approved 2026-12-06; Phases 1–2 done (tests 203 → 239, 38 → 45 suites); running Phases 3–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
+Status: **approved 2026-12-06; Phases 1–3 and work item C done (tests 203 → 274, 38 → 52 suites); running Phases 4–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 
@@ -329,3 +329,18 @@ Plain language, each phase:
 - what I verified against docs or `--help` (source, date) and what I assumed;
 - test count before and after;
 - anything that needs a decision from you.
+
+## 9. Phase reports (written as each phase finishes)
+
+### Phase 2 and work item C (2026-12-06)
+- **Works, checked by tests:** the briefing (prompt, launch line, inherited files with who reads them, what the PR changes in agent files from the merge base, imports the PR can influence, user-level files as paths and hashes only); `launch.json` and `instructions.json` saved per run through the redactor; the briefing's file list equals what the worktree got; Cursor now drives Grok Build or legacy `cursor-agent`, chosen by reported version.
+- **Compiled only, not run with `make run`:** the Run Options section, Overview lines, the `config` badge, the Runs-tab "Show Setup" and the "harness edited" tag. The launch smoke test was refused by the auto-mode check and I did not work around it.
+- **Left out / changed:** the inspector is a "Show Setup" disclosure on the Runs row rather than a sheet; the prompt and per-file "View" buttons are not separate (the prompt is in the briefing, files are listed by path and size).
+- **Docs:** `docs/agent-cli-notes.md` has the Grok Build section (sources, inferred points, trust behaviour).
+- **Needs you:** see the final report (Grok folder trust in headless mode; `--sandbox`/`--no-memory` not applied).
+
+### Phase 3 (2026-12-06)
+- **Works, checked by tests:** diff excerpts with quoted lines for single, multi-line, renamed, deleted, left-side and long hunks; suggestion rows; confidence steps; GitHub permalink and worktree-file containment (`..`, symlinks, absolute and `~` refused); triage saved per run and read back by a new store on the same file; dismissals per PR (idempotent, undoable, lapse when the quote changes, ignore rewording); `dismissed.json` always written; contract version 2.
+- **Changed from the plan:** triage is one JSON document per run (`triage` table) rather than a row per finding, since `Triage` already holds its own consistency rules. A dismissal's "lapse" is the fingerprint itself (path, category, quote), so no second probe was needed; the existing thread probe is untouched.
+- **Compiled only:** the Findings tab (excerpts, confidence sort, checkboxes in every held run, Dismiss sheet, Undo, key shortcuts j/k/x/e/d, Open on GitHub / in Editor) and the two-button Nothing to Post dialog.
+- **Not done:** Open on GitHub is offered for right-side findings only (a left-side line number belongs to the merge base, not a commit I could name safely).

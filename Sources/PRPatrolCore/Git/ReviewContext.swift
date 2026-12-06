@@ -16,6 +16,33 @@ public struct PRContext: Codable, Equatable, Sendable {
     public var headSha: String
 }
 
+/// One entry of `context/dismissed.json`: something the reviewer already decided not to raise on this pull request.
+public struct DismissedContext: Codable, Equatable, Sendable {
+    public var fingerprint: String
+    public var path: String
+    /// The finding's headline, one line.
+    public var finding: String
+    public var reason: String?
+
+    public init(fingerprint: String, path: String, finding: String, reason: String?) {
+        self.fingerprint = fingerprint
+        self.path = path
+        self.finding = finding
+        self.reason = reason
+    }
+
+    /// Text the agent will read, so it is cut short and made one line.
+    public init(_ record: DismissalRecord) {
+        func oneLine(_ text: String, _ limit: Int) -> String {
+            String(text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces).prefix(limit))
+        }
+        self.init(
+            fingerprint: record.fingerprint, path: record.path, finding: oneLine(record.findingText, 300),
+            reason: record.reason.map { oneLine($0, 300) }.flatMap { $0.isEmpty ? nil : $0 }
+        )
+    }
+}
+
 /// One entry of `context/threads.json`.
 public struct ThreadContext: Codable, Equatable, Sendable {
     public struct Comment: Codable, Equatable, Sendable {

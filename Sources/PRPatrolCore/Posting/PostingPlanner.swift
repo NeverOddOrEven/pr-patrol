@@ -28,7 +28,7 @@ public struct ExistingThread: Equatable, Sendable {
 }
 
 /// Choices made while triaging.
-public struct Triage: Equatable, Sendable {
+public struct Triage: Codable, Equatable, Sendable {
     public var excludedFindings: Set<String>
     public var excludedResolutions: Set<String>
     /// Findings as rewritten by hand, by id.
@@ -71,6 +71,8 @@ public enum BodyReason: Equatable, Sendable, CaseIterable {
 
 public enum SkipReason: Equatable, Sendable {
     case duplicate, dismissed, alreadyPosted, triagedOut
+    /// The user said not to raise this again on the pull request.
+    case dismissedByYou
     /// The review body was full. Not sent, so a later post can carry it.
     case noRoom
 }
@@ -141,13 +143,15 @@ public struct PostingInput: Sendable {
     /// `COMMENT`, or nil to leave the review pending.
     public var event: String?
     public var triage: Triage
+    /// Fingerprints the user dismissed on this pull request.
+    public var dismissals: Set<String>
 
     public init(
         runID: String, headSha: String, agent: AgentKind = .claude, model: String? = nil, document: FindingsDocument,
         diff: UnifiedDiff, files: [DiffSide: [String: [String]]] = [:], threads: [ExistingThread] = [],
         contextThreads: Set<String> = [], sent: Set<String> = [], hasPosted: Bool = false,
         review: ReviewConfig = ReviewConfig(), pathExcludes: [String] = [], event: String? = "COMMENT",
-        triage: Triage = Triage()
+        triage: Triage = Triage(), dismissals: Set<String> = []
     ) {
         self.runID = runID
         self.headSha = headSha
@@ -164,6 +168,7 @@ public struct PostingInput: Sendable {
         self.pathExcludes = pathExcludes
         self.event = event
         self.triage = triage
+        self.dismissals = dismissals
     }
 }
 
@@ -255,6 +260,7 @@ public enum PostingPlanner {
         let matching = input.threads.filter { $0.fingerprint == fingerprint }
         if matching.contains(where: { !$0.isResolved }) { return .duplicate }
         if matching.contains(where: { !$0.resolvedByPRPatrol && !$0.quoteChanged }) { return .dismissed }
+        if input.dismissals.contains(fingerprint) { return .dismissedByYou }
         return input.triage.excludedFindings.contains(id) ? .triagedOut : nil
     }
 

@@ -74,6 +74,7 @@ open build/PRPatrol.app --args -prpatrolHome /path/to/scratch/home
 
 - **Interactive** reviews (the default) run in a terminal inside the app, where you can steer the agent. When it writes its findings you get a banner with **Preview** and **Post**. Nothing is posted until you press Post, unless `review.interactivePost` is `auto`.
 - **Headless** reviews run in the background and post according to the post mode when they finish. **Continue in Terminal** reopens the session.
+- **Checking findings:** each one shows the diff lines it is about, its confidence, and what its suggestion would change. Before posting you can leave findings out, edit them, or dismiss them so they aren't raised again on that pull request; the next review is told about dismissals.
 - **Post modes:** `comment` posts a review straight away; `pending` creates a review only you can see, to submit on GitHub (replies to fixed threads wait for you); `triage` posts nothing until you pick findings and press **Post Selected**.
 - **Preview Payload** shows the exact JSON that Post will send.
 - A pull request counts as **reviewed** once its findings are posted (or held in a pending review), or you press **Nothing to Post**, or a run comes back with no findings and nothing to resolve. Until then it reads "Findings ready", whatever a later run did.
@@ -120,6 +121,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `review.mode` | `interactive` | Or `headless` |
 | `review.maxConcurrent` | `2` | Limit on headless runs; interactive ones only warn |
 | `review.postMode` | `comment` | `comment`, `pending`, or `triage` |
+| `review.editorApp` | unset | An application (a name such as `Zed`, or a path to a `.app`) that Open in Editor uses; the system's choice when unset |
 | `review.interactivePost` | `confirm` | Or `auto` |
 | `review.minSeverity` | `low` | Findings below it go in the review body |
 | `review.maxInlineComments` | `30` | The rest go in the review body |

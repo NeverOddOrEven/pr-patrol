@@ -217,6 +217,42 @@ public enum FindingStatus: String, Codable, Sendable {
     case posted, overflow, skipped, duplicate, dismissed, triagedOut
 }
 
+/// A finding the user said not to raise again on a pull request. It matches by fingerprint, which comes from the
+/// path, category and quoted code, so it lapses on its own once that code changes. Nothing about it goes to GitHub.
+public struct DismissalRecord: Codable, Equatable, Sendable, FetchableRecord, MutablePersistableRecord, Identifiable {
+    public static let databaseTableName = "dismissals"
+    public var id: Int64?
+    public var prKey: String
+    public var fingerprint: String
+    public var path: String
+    public var quote: String
+    public var findingText: String
+    public var reason: String?
+    public var runId: String
+    public var createdAt: Date
+    public var undoneAt: Date?
+
+    public var isActive: Bool { undoneAt == nil }
+
+    public init(
+        prKey: String, fingerprint: String, path: String, quote: String, findingText: String, reason: String? = nil,
+        runId: String, createdAt: Date
+    ) {
+        self.prKey = prKey
+        self.fingerprint = fingerprint
+        self.path = path
+        self.quote = quote
+        self.findingText = findingText
+        self.reason = reason
+        self.runId = runId
+        self.createdAt = createdAt
+    }
+
+    public mutating func didInsert(_ inserted: InsertionSuccess) {
+        id = inserted.rowID
+    }
+}
+
 public struct FindingRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "findings"
     public var runId: String

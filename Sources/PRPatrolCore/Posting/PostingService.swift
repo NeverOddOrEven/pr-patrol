@@ -244,7 +244,8 @@ public actor PostingService {
             document: document, diff: diff, files: files, threads: threads,
             contextThreads: Set(context.filter { $0.origin == .prpatrol && $0.findingId != nil }.map(\.threadId)),
             sent: sent, hasPosted: hasPosted, review: config.review, pathExcludes: repository.pathExcludes,
-            event: event, triage: triage
+            event: event, triage: triage,
+            dismissals: Set(try await state.activeDismissals(prKey: pr.key).map(\.fingerprint))
         )
         return Gathered(
             run: run, pr: pr, client: client, viewer: viewer, artifacts: artifacts, input: input,
@@ -307,6 +308,50 @@ public actor PostingService {
             hasPendingReview: gathered.hasPendingReview, input: gathered.input,
             plan: PostingPlanner.plan(gathered.input)
         )
+    }
+
+    /// Records that these findings aren't to be raised again on their pull request. Nothing goes to GitHub.
+    @discardableResult
+    public func dismiss(_ findings: [PlannedFinding], runID: String, reason: String?) async throws -> [DismissalRecord] {
+        guard let run = try await state.run(runID) else { throw PostingError.unavailable("That run is no longer known.") }
+        let cleaned = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var saved: [DismissalRecord] = []
+        for item in findings {
+            saved.append(try await state.dismiss(DismissalRecord(
+                prKey: run.prKey, fingerprint: item.fingerprint, path: item.finding.path, quote: item.finding.quote,
+                findingText: item.finding.finding, reason: cleaned?.isEmpty == false ? cleaned : nil, runId: runID,
+                createdAt: now()
+            )))
+        }
+        return saved
+    }
+
+    /// Dismisses every finding of a run, from what was saved with it, without asking GitHub anything.
+    @discardableResult
+    public func dismissAll(runID: String, reason: String?) async throws -> Int {
+        guard let run = try await state.run(runID), let pr = try await state.pr(run.prKey) else {
+            throw PostingError.unavailable("That run is no longer known.")
+        }
+        let artifacts = RunArtifacts(paths.runDirectory(for: pr.ref, runID: runID))
+        guard let data = artifacts.findingsData else { throw PostingError.unavailable("This run has no saved findings.") }
+        let document = try FindingsParser.parse(data)
+        let patch = try SafeDirectory(artifacts.directory).read("context/diff.patch", limit: RunArtifacts.contextLimit)
+        let diff = patch.map(UnifiedDiff.parse) ?? UnifiedDiff()
+        // Named as the planner names them, so the fingerprints agree.
+        let planned = document.findings.map { original -> PlannedFinding in
+            var finding = original
+            if let file = diff.file(finding.path) { finding.path = file.path }
+            return PlannedFinding(
+                finding: finding, fingerprint: QuoteText.fingerprint(path: finding.path, category: finding.category, quote: finding.quote),
+                placement: .inline, anchor: nil
+            )
+        }
+        try await dismiss(planned, runID: runID, reason: reason)
+        return planned.count
+    }
+
+    public func undoDismissal(id: Int64) async throws {
+        try await state.undoDismissal(id: id, at: now())
     }
 
     public func preview(runID: String, triage: Triage = Triage()) async throws -> PostingPreview {
@@ -411,7 +456,7 @@ public actor PostingService {
             case .inline: status = .posted
             case .body: status = .overflow
             case .skipped(.duplicate): status = .duplicate
-            case .skipped(.dismissed): status = .dismissed
+            case .skipped(.dismissed), .skipped(.dismissedByYou): status = .dismissed
             case .skipped(.triagedOut): status = .triagedOut
             case .skipped(.alreadyPosted), .skipped(.noRoom): return nil
             }

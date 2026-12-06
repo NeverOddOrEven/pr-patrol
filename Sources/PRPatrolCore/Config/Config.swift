@@ -329,12 +329,15 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
     public var maxInlineComments = 30
     public var attributionFooter = true
     public var resolveFixed = true
+    /// An application to open a finding's file in, such as `Zed` or `/Applications/Xcode.app`. Absent means the
+    /// system's choice for that kind of file.
+    public var editorApp: String?
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case mode, maxConcurrent, postMode, interactivePost, minSeverity, maxInlineComments
-        case attributionFooter, resolveFixed
+        case attributionFooter, resolveFixed, editorApp
     }
 
     public init(from decoder: any Decoder) throws {
@@ -347,6 +350,7 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
         try values.read(.maxInlineComments, into: &maxInlineComments)
         try values.read(.attributionFooter, into: &attributionFooter)
         try values.read(.resolveFixed, into: &resolveFixed)
+        try values.read(.editorApp, into: &editorApp)
     }
 }
 

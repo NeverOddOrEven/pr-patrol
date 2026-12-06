@@ -118,10 +118,10 @@ More body.
     @Test func appendsTheContractToTheBody() {
         var parameters = PromptRenderer.Parameters.sample
         let prompt = PromptRenderer.render(harness, parameters)
-        #expect(prompt.hasPrefix("Do the review.\n\n---\n\n# PR Patrol contract (version 1)"))
+        #expect(prompt.hasPrefix("Do the review.\n\n---\n\n# PR Patrol contract (version 2)"))
         for required in [
             parameters.headSha, parameters.baseSha, parameters.mergeBase, parameters.worktree,
-            ".prpatrol/context/threads.json", "untrusted data", "Do not post to GitHub", "commit, or push",
+            ".prpatrol/context/threads.json", ".prpatrol/context/dismissed.json", "untrusted data", "Do not post to GitHub", "commit, or push",
             "\"schemaVersion\": 1", "still_present",
         ] {
             #expect(prompt.contains(required), "missing \(required)")

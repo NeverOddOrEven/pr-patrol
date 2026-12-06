@@ -9,6 +9,15 @@ struct FindingsTab: View {
     @State private var minimum = Severity.nit
     @State private var editing: Editing?
     @State private var confirmingReplies: String?
+    @State private var sortByConfidence = false
+    @State private var selected: String?
+    @State private var dismissing: DismissRequest?
+
+    private struct DismissRequest: Identifiable {
+        var runID: String
+        var findings: [PlannedFinding]
+        var id: String { findings.map(\.id).joined(separator: ",") }
+    }
 
     /// What the editor was opened on, which a rewrite doesn't change under it.
     private struct Editing: Identifiable {
@@ -61,6 +70,11 @@ struct FindingsTab: View {
             let moved = model.posts[runID]?.preview?.headMoved == true
             Text("Others see them as soon as they're sent." + (moved ? " The pull request has moved since this review." : ""))
         }
+        .sheet(item: $dismissing) { request in
+            DismissSheet(count: request.findings.count) { reason in
+                model.dismiss(request.runID, findings: request.findings, reason: reason)
+            }
+        }
         .sheet(isPresented: showingPayload) {
             if let run, let preview = model.posts[run.id]?.preview {
                 PayloadSheet(preview: preview)
@@ -91,6 +105,7 @@ struct FindingsTab: View {
                     ForEach(Severity.allCases, id: \.self) { Text($0 == .nit ? "all" : "\($0.rawValue) and up").tag($0) }
                 }
                 .fixedSize()
+                Toggle("By confidence", isOn: $sortByConfidence).toggleStyle(.checkbox)
             }
             HStack {
                 Tag("post mode: \(run.postMode.rawValue)")
@@ -129,6 +144,12 @@ struct FindingsTab: View {
             if let note = state?.note {
                 Text(note).font(.callout).textSelection(.enabled)
             }
+            if run.status == .findingsReady {
+                Text(run.postMode == .comment && run.mode == .headless
+                     ? "These were held back, so you can still leave findings out or dismiss them before posting."
+                     : "Untick a finding to leave it out, or dismiss it so it isn't raised again on this pull request.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(8)
     }
@@ -145,8 +166,41 @@ struct FindingsTab: View {
         let originals = Dictionary(document.findings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let shown = document.findings.map { triage.edits[$0.id] ?? $0 }
             .filter { (Severity.allCases.firstIndex(of: $0.severity) ?? 0) <= limit }
+        let held = run.status == .findingsReady
+        let dismissals = Dictionary(
+            (model.dismissals[run.prKey] ?? []).map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        let pr = overview.pr
+
+        func row(_ finding: ReviewFinding) -> some View {
+            let item = planned[finding.id]
+            let original = originals[finding.id] ?? finding
+            let line = item?.line ?? finding.line
+            return FindingRow(
+                finding: finding, planned: item,
+                record: records.first { $0.findingId == finding.id && (item == nil || $0.fingerprint == item?.fingerprint) },
+                excerpt: preview.flatMap { FindingContext.excerpt(for: finding, anchor: item?.anchor, in: $0.input.diff) },
+                confidence: Confidence(finding.confidence),
+                isSelected: selected == finding.id,
+                selection: held ? selection(run.id, finding: original, included: !triage.excludedFindings.contains(finding.id)) : nil,
+                edit: held ? { editing = Editing(runID: run.id, original: original, shown: finding) } : nil,
+                dismiss: held && item != nil ? { dismissing = DismissRequest(runID: run.id, findings: [item].compactMap { $0 }) } : nil,
+                undo: item.flatMap { dismissals[$0.fingerprint]?.id }.map { id in { model.undoDismissal(run.id, id: id) } },
+                onGitHub: finding.side == .right ? { model.openOnGitHub(finding, line: line, pr: pr, sha: run.headSha) } : nil,
+                inEditor: model.editorFile(path: finding.path, pr: pr) != nil
+                    ? { model.openInEditor(path: finding.path, pr: pr, runID: run.id) } : nil
+            )
+            .tag(finding.id)
+        }
+
         let files = Dictionary(grouping: shown, by: \.path)
-        return List {
+        // Most certain first; findings with no stated confidence follow, and ties keep the agent's order.
+        let byConfidence = shown.enumerated().sorted {
+            let (a, b) = (Confidence($0.element.confidence), Confidence($1.element.confidence))
+            if a != b { return (a?.rawValue ?? -1) > (b?.rawValue ?? -1) }
+            return $0.offset < $1.offset
+        }.map(\.element)
+        return List(selection: $selected) {
             if !document.summary.isEmpty {
                 Section("Summary") {
                     Text(SafeMarkdown.attributed(document.summary)).textSelection(.enabled)
@@ -156,20 +210,14 @@ struct FindingsTab: View {
                         })
                 }
             }
-            ForEach(files.keys.sorted(), id: \.self) { path in
-                Section(path) {
-                    ForEach(files[path] ?? []) { finding in
-                        let item = planned[finding.id]
-                        let original = originals[finding.id] ?? finding
-                        FindingRow(
-                            finding: finding, planned: item,
-                            record: records.first { $0.findingId == finding.id && (item == nil || $0.fingerprint == item?.fingerprint) },
-                            selection: run.postMode == .triage
-                                ? selection(run.id, finding: original, included: !triage.excludedFindings.contains(finding.id))
-                                : nil,
-                            edit: run.postMode == .triage
-                                ? { editing = Editing(runID: run.id, original: original, shown: finding) } : nil
-                        )
+            if sortByConfidence {
+                Section("By confidence") {
+                    ForEach(byConfidence) { finding in row(finding) }
+                }
+            } else {
+                ForEach(files.keys.sorted(), id: \.self) { path in
+                    Section(path) {
+                        ForEach(files[path] ?? []) { finding in row(finding) }
                     }
                 }
             }
@@ -180,6 +228,39 @@ struct FindingsTab: View {
                     }
                 }
             }
+        }
+        // Only while the list has focus, so letters typed elsewhere stay letters.
+        .onKeyPress(characters: ["j", "k", "x", "e", "d"]) { press in
+            keyPressed(press.characters, run: run, order: sortByConfidence ? byConfidence : shown.sorted { ($0.path, $0.line) < ($1.path, $1.line) },
+                       held: held, originals: originals, planned: planned, triage: triage)
+        }
+    }
+
+    private func keyPressed(
+        _ key: String, run: RunRecord, order: [ReviewFinding], held: Bool, originals: [String: ReviewFinding],
+        planned: [String: PlannedFinding], triage: Triage
+    ) -> KeyPress.Result {
+        let ids = order.map(\.id)
+        switch key {
+        case "j", "k":
+            guard !ids.isEmpty else { return .ignored }
+            let index = selected.flatMap { ids.firstIndex(of: $0) }
+            let next = key == "j" ? (index.map { min($0 + 1, ids.count - 1) } ?? 0) : (index.map { max($0 - 1, 0) } ?? ids.count - 1)
+            selected = ids[next]
+            return .handled
+        default:
+            guard held, let id = selected, let shown = order.first(where: { $0.id == id }), let original = originals[id] else { return .ignored }
+            switch key {
+            case "x":
+                model.triage(run.id, about: original) {
+                    if $0.excludedFindings.contains(id) { $0.excludedFindings.remove(id) } else { $0.excludedFindings.insert(id) }
+                }
+            case "e":
+                editing = Editing(runID: run.id, original: original, shown: shown)
+            default:
+                if let item = planned[id] { dismissing = DismissRequest(runID: run.id, findings: [item]) }
+            }
+            return .handled
         }
     }
 
@@ -200,7 +281,7 @@ struct FindingsTab: View {
         let ignored = preview?.plan.ignored.first { $0.id == resolution.threadId }
         let excluded = model.posts[run.id]?.triage.excludedResolutions.contains(resolution.threadId) == true
         return HStack(alignment: .top) {
-            if run.postMode == .triage, reply != nil || excluded {
+            if run.status == .findingsReady, reply != nil || excluded {
                 Toggle("Reply and resolve", isOn: Binding(
                     get: { !excluded },
                     set: { included in
@@ -232,8 +313,15 @@ private struct FindingRow: View {
     let finding: ReviewFinding
     let planned: PlannedFinding?
     let record: FindingRecord?
+    let excerpt: HunkExcerpt?
+    let confidence: Confidence?
+    let isSelected: Bool
     let selection: Binding<Bool>?
     let edit: (() -> Void)?
+    let dismiss: (() -> Void)?
+    let undo: (() -> Void)?
+    let onGitHub: (() -> Void)?
+    let inEditor: (() -> Void)?
     @State private var expanded = false
 
     var body: some View {
@@ -243,15 +331,26 @@ private struct FindingRow: View {
             }
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let excerpt { ExcerptView(excerpt: excerpt) }
                     section("Problem", finding.problem)
                     section("Consequence", finding.consequence)
                     section("Recommendation", finding.recommendation)
                     if let suggestion = finding.suggestion {
-                        Text(suggestion).font(.callout.monospaced()).textSelection(.enabled)
-                            .padding(6).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Suggestion").font(.caption.bold())
+                            ExcerptView(excerpt: HunkExcerpt(
+                                header: "", rows: FindingContext.suggestionRows(quote: finding.quote, suggestion: suggestion),
+                                cutBefore: false, cutAfter: false
+                            ))
+                        }
                     }
-                    if let edit { Button("Edit…", action: edit) }
+                    HStack {
+                        if let edit { Button("Edit…", action: edit) }
+                        if let dismiss { Button("Dismiss…", action: dismiss).help("Don't raise this again on this pull request.") }
+                        if let onGitHub { Button("Open on GitHub", action: onGitHub) }
+                        if let inEditor { Button("Open in Editor", action: inEditor) }
+                    }
+                    .buttonStyle(.link)
                 }
                 .padding(.top, 4)
             } label: {
@@ -263,12 +362,19 @@ private struct FindingRow: View {
                             Tag("moved from line \(finding.line)")
                         }
                         Tag(finding.category)
+                        if let confidence {
+                            Tag("\(String(describing: confidence)) confidence")
+                                .help(finding.confidence.map { String(format: "%.2f", $0) } ?? "")
+                        }
                         Tag(status)
+                        if let undo { Button("Undo", action: undo).buttonStyle(.link).font(.caption) }
                     }
                     .foregroundStyle(.secondary)
                 }
             }
         }
+        .padding(.vertical, 1)
+        .background(isSelected ? Color.accentColor.opacity(0.06) : .clear)
     }
 
     @ViewBuilder
@@ -308,6 +414,7 @@ private struct FindingRow: View {
             case .dismissed: return "skipped: dismissed earlier"
             case .alreadyPosted: return "already posted"
             case .triagedOut: return "not selected"
+            case .dismissedByYou: return "skipped: you dismissed this"
             case .noRoom: return "didn't fit: post again to send it"
             }
         case nil: return "…"
@@ -382,6 +489,82 @@ private struct PayloadSheet: View {
                 }
             }
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+
+/// A few lines of diff, as plain text. The lines are the pull request's own, so nothing here is interpreted.
+private struct ExcerptView: View {
+    let excerpt: HunkExcerpt
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if excerpt.cutBefore { Text("…").foregroundStyle(.secondary) }
+            ForEach(Array(excerpt.rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: 6) {
+                    Text(number(row)).foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                    Text(sign(row) + row.text).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 4)
+                .background(background(row))
+                .overlay(alignment: .leading) {
+                    if row.quoted { Rectangle().fill(Color.accentColor).frame(width: 2) }
+                }
+            }
+            if excerpt.cutAfter { Text("…").foregroundStyle(.secondary) }
+        }
+        .font(.caption.monospaced())
+        .textSelection(.enabled)
+        .padding(.vertical, 4)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 4))
+    }
+
+    private func number(_ row: HunkExcerpt.Row) -> String {
+        (row.new ?? row.old).map(String.init) ?? ""
+    }
+
+    private func sign(_ row: HunkExcerpt.Row) -> String {
+        switch row.kind {
+        case .added: "+ "
+        case .removed: "- "
+        case .context: "  "
+        }
+    }
+
+    private func background(_ row: HunkExcerpt.Row) -> Color {
+        switch row.kind {
+        case .added: .green.opacity(row.quoted ? 0.28 : 0.14)
+        case .removed: .red.opacity(row.quoted ? 0.28 : 0.14)
+        case .context: row.quoted ? Color.accentColor.opacity(0.18) : .clear
+        }
+    }
+}
+
+private struct DismissSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let count: Int
+    let confirm: (String?) -> Void
+    @State private var reason = ""
+
+    var body: some View {
+        Form {
+            Text(count == 1 ? "Don't raise this finding again on this pull request?" : "Don't raise these \(count) findings again on this pull request?")
+                .font(.headline)
+            Text("Nothing is sent to GitHub. The finding returns if the code it quotes changes, and you can undo this from the Findings tab.")
+                .font(.callout).foregroundStyle(.secondary)
+            TextField("Why (optional; the next review is told)", text: $reason)
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Dismiss") {
+                    confirm(reason)
+                    dismiss()
+                }
+            }
         }
     }
 }
