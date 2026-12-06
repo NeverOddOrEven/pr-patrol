@@ -95,7 +95,17 @@ private struct OverviewTab: View {
                         LabeledContent {
                             Text(event.createdAt, format: .dateTime.month().day().hour().minute())
                         } label: {
-                            Text([event.actor, event.summary].compactMap { $0 }.joined(separator: ": "))
+                            let text = Text([event.actor, event.summary].compactMap { $0 }.joined(separator: ": "))
+                            if let thread = event.threadId {
+                                // The entry opens the conversation it is about.
+                                Button {
+                                    model.focusedThread = thread
+                                    model.detailTab = .threads
+                                } label: { text }
+                                    .buttonStyle(.link)
+                            } else {
+                                text
+                            }
                         }
                     }
                 }
@@ -127,10 +137,15 @@ private struct ThreadsTab: View {
         let conversation = (pr.detail?.comments ?? []).filter {
             pr.isMine || !viewer.isEmpty && $0.body.localizedCaseInsensitiveContains("@\(viewer)")
         }
+        ScrollViewReader { proxy in
         List {
             if !threads.isEmpty {
                 Section("Review threads") {
-                    ForEach(threads) { row($0, origin: tracked[$0.id]?.origin) }
+                    ForEach(threads) { thread in
+                        row(thread, origin: tracked[thread.id]?.origin)
+                            .id(thread.id)
+                            .background(model.focusedThread == thread.id ? Color.accentColor.opacity(0.12) : .clear)
+                    }
                 }
             }
             if !reviews.isEmpty {
@@ -154,6 +169,14 @@ private struct ThreadsTab: View {
                 ContentUnavailableView("No tracked threads", systemImage: "bubble.left.and.bubble.right")
             }
         }
+        .onAppear { scroll(proxy) }
+        .onChange(of: model.focusedThread) { scroll(proxy) }
+        }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy) {
+        guard let id = model.focusedThread else { return }
+        withAnimation { proxy.scrollTo(id, anchor: .center) }
     }
 
     private func shows(_ review: SubmittedReview) -> Bool {

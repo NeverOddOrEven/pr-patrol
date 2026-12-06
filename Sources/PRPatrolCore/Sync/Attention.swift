@@ -1,0 +1,162 @@
+import Foundation
+import GRDB
+
+/// Choices about one pull request that a poll must not overwrite.
+public struct PRPreferences: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "prPreferences"
+    public var prKey: String
+    public var pinned = false
+    /// Stays listed, with no badge and no notification.
+    public var muted = false
+    public var snoozeUntil: Date?
+    /// Set to the head at the time, so that a push ends the snooze.
+    public var snoozeSha: String?
+
+    public init(prKey: String) { self.prKey = prKey }
+
+    public var isDefault: Bool { !pinned && !muted && snoozeUntil == nil && snoozeSha == nil }
+
+    /// Snoozed until the date has passed, or until the head differs from the one that was snoozed.
+    public func isSnoozed(headSha: String, now: Date) -> Bool {
+        if let snoozeUntil, now < snoozeUntil { return true }
+        if let snoozeSha, snoozeSha == headSha { return true }
+        return false
+    }
+}
+
+public enum SnoozeKind: Sendable {
+    case untilNextPush, untilTomorrow
+}
+
+public enum AttentionReason: Equatable, Sendable {
+    /// Findings from a review wait to be posted or closed.
+    case findingsWaiting
+    case failedRun
+    case updatedSinceReview
+    /// A thread I'm in whose latest comment is someone else's.
+    case unansweredThread(count: Int)
+    /// Eligible and not reviewed yet; the date is when PR Patrol first saw it.
+    case notReviewed(seenSince: Date?)
+    // On my own pull requests.
+    case changesRequested
+    case approved
+    case newFeedback(count: Int)
+    // Not mine to act on.
+    case snoozed(until: Date?)
+    case awaitingReply(count: Int)
+    case awaitingReview
+
+    /// A few words for a list row.
+    public var title: String {
+        switch self {
+        case .findingsWaiting: "Findings waiting"
+        case .failedRun: "Review failed"
+        case .updatedSinceReview: "Updated since your review"
+        case .unansweredThread(let count): count == 1 ? "1 reply to answer" : "\(count) replies to answer"
+        case .notReviewed: "Not reviewed yet"
+        case .changesRequested: "Changes requested"
+        case .approved: "Approved"
+        case .newFeedback(let count): count == 1 ? "New feedback" : "\(count) new comments"
+        case .snoozed(let until): until.map { "Snoozed until \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Snoozed until the next push"
+        case .awaitingReply(let count): count == 1 ? "Waiting for a reply" : "Waiting for \(count) replies"
+        case .awaitingReview: "Waiting for review"
+        }
+    }
+}
+
+public enum AttentionGroup: String, CaseIterable, Sendable {
+    case yourMove = "Your move"
+    case waitingOnOthers = "Waiting on others"
+    case done = "Done"
+}
+
+/// Where a pull request needs me, worked out from what is stored. Every open, eligible pull request is in exactly one group.
+public struct Attention: Equatable, Sendable {
+    /// Nil for a pull request that isn't open and eligible, which is in none of the groups.
+    public var group: AttentionGroup?
+    public var reasons: [AttentionReason]
+
+    /// The line a row shows.
+    public var headline: String? { reasons.first?.title }
+
+    public static func of(_ overview: PROverview, now: Date) -> Attention {
+        let pr = overview.pr
+        guard pr.state == .open, pr.eligible else { return Attention(group: nil, reasons: []) }
+
+        if overview.preferences.isSnoozed(headSha: pr.headSha, now: now) {
+            return Attention(group: .waitingOnOthers, reasons: [.snoozed(until: overview.preferences.snoozeUntil.flatMap { now < $0 ? $0 : nil })])
+        }
+
+        var move: [AttentionReason] = []
+        var waiting: [AttentionReason] = []
+
+        if overview.pendingRun != nil {
+            move.append(.findingsWaiting)
+        } else if overview.latestRun?.status == .failed {
+            move.append(.failedRun)
+        }
+
+        let threads = threadsAwaiting(overview)
+        if threads.mine > 0 { move.append(.unansweredThread(count: threads.mine)) }
+
+        if pr.isMine {
+            switch pr.reviewDecision {
+            case "CHANGES_REQUESTED": move.append(.changesRequested)
+            case "APPROVED": move.append(.approved)
+            default: break
+            }
+            let feedback = overview.unseen.count { [.newFeedback, .threadReply, .mentioned, .reviewSubmitted].contains($0.type) }
+            if feedback > 0 { move.append(.newFeedback(count: feedback)) }
+            if move.isEmpty {
+                waiting.append(threads.theirs > 0 ? .awaitingReply(count: threads.theirs) : .awaitingReview)
+            }
+        } else {
+            switch PRChip.of(overview) {
+            case .updatedSinceReview: move.append(.updatedSinceReview)
+            case .eligible: move.append(.notReviewed(seenSince: pr.eligibleSince))
+            default: break
+            }
+            if move.isEmpty, threads.theirs > 0 { waiting.append(.awaitingReply(count: threads.theirs)) }
+        }
+
+        if !move.isEmpty { return Attention(group: .yourMove, reasons: move) }
+        if !waiting.isEmpty { return Attention(group: .waitingOnOthers, reasons: waiting) }
+        return Attention(group: .done, reasons: [])
+    }
+
+    /// Unresolved threads I'm in, split by whose comment came last. Unknown when the discussion hasn't been fetched.
+    static func threadsAwaiting(_ overview: PROverview) -> (mine: Int, theirs: Int) {
+        guard let viewer = overview.viewer, let threads = overview.pr.detail?.threads else { return (0, 0) }
+        let tracked = Set(overview.trackedThreads.filter { !$0.isResolved }.map(\.threadId))
+        var mine = 0, theirs = 0
+        for thread in threads where !thread.isResolved && tracked.contains(thread.id) {
+            guard let last = thread.comments.last else { continue }
+            if last.author.caseInsensitiveCompare(viewer) == .orderedSame { theirs += 1 } else { mine += 1 }
+        }
+        return (mine, theirs)
+    }
+}
+
+/// When "until tomorrow" ends: the next local 08:00.
+public enum Snooze {
+    public static func tomorrow(from now: Date, calendar: Calendar = .current) -> Date {
+        let start = calendar.startOfDay(for: now)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+        return calendar.date(byAdding: .hour, value: 8, to: tomorrow) ?? tomorrow.addingTimeInterval(8 * 3_600)
+    }
+}
+
+public enum DockBadge {
+    /// What the badge counts. Muted pull requests and repositories stay out of it.
+    public static func count(
+        _ overviews: [PROverview], mode: DockBadgeCounts, mutedRepositories: Set<String> = [], now: Date
+    ) -> Int {
+        overviews.count { overview in
+            guard !overview.preferences.muted, !mutedRepositories.contains(overview.pr.repoKey) else { return false }
+            switch mode {
+            case .yourMove: return Attention.of(overview, now: now).group == .yourMove
+            case .unseen: return !overview.unseen.isEmpty
+            }
+        }
+    }
+}

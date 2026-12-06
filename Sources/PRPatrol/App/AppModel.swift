@@ -11,6 +11,11 @@ final class AppModel {
     let library: HarnessLibrary
     var sidebar: SidebarItem = .needsAttention
     var selectedPR: String?
+    var searchText = ""
+    var sort = PRSort.updated
+    /// The thread an Activity entry pointed at, for the Threads tab to scroll to.
+    var focusedThread: String?
+    @ObservationIgnored var restTask: Task<Void, Never>?
     /// The PRs a clicked notification was about, listed in the sidebar until dismissed.
     var notificationKeys: [String] = []
     /// When polling last resumed after the screen unlocked or the Mac woke.
@@ -267,7 +272,7 @@ final class AppModel {
         // The poll that catches up after an unlock or wake gets one notification, not one per repository.
         let catchingUp = resumedAt.map { Date().timeIntervalSince($0) < 300 } ?? false
         resumedAt = nil
-        notifier.post(NotificationPlanner.plan(results, config: config.notifications, digest: catchingUp))
+        notifier.post(NotificationPlanner.plan(results, config: config.notifications, digest: catchingUp, muted: mutedKeys))
     }
 
     func reload() async {
@@ -283,7 +288,10 @@ final class AppModel {
     }
 
     private func updateDockBadge() {
-        let count = overviews.count { !$0.unseen.isEmpty }
+        let count = DockBadge.count(
+            overviews, mode: config.notifications.dockBadgeCounts,
+            mutedRepositories: Set(config.repositories.filter(\.muted).map { RepoRef($0).key }), now: Date()
+        )
         NSApp.dockTile.badgeLabel = config.notifications.dockBadge && count > 0 ? String(count) : nil
     }
 
@@ -295,7 +303,12 @@ final class AppModel {
 
     func overviews(in item: SidebarItem) -> [PROverview] {
         // The selected PR stays listed after reading it removes it from a filter.
-        overviews.filter { item.filter.includes($0, hasSession: hasSession($0.id)) || ($0.id == selectedPR && item == sidebar) }
+        let now = Date()
+        let listed = overviews.filter {
+            (item.filter.includes($0, hasSession: hasSession($0.id), now: now) || ($0.id == selectedPR && item == sidebar))
+                && PRListing.matches($0, query: searchText)
+        }
+        return PRListing.order(listed, by: sort)
     }
 
     func markSeen(_ prKey: String) {

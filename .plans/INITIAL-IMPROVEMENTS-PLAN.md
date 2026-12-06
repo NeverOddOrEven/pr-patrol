@@ -1,6 +1,6 @@
 # PR Patrol — Improvements Plan
 
-Status: **approved 2026-12-06; Phases 1–3 and work item C done (tests 203 → 274, 38 → 52 suites); running Phases 4–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
+Status: **approved 2026-12-06; Phases 1–4 and work item C done (tests 203 → 294, 38 → 56 suites); running Phases 5–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 
@@ -344,3 +344,9 @@ Plain language, each phase:
 - **Changed from the plan:** triage is one JSON document per run (`triage` table) rather than a row per finding, since `Triage` already holds its own consistency rules. A dismissal's "lapse" is the fingerprint itself (path, category, quote), so no second probe was needed; the existing thread probe is untouched.
 - **Compiled only:** the Findings tab (excerpts, confidence sort, checkboxes in every held run, Dismiss sheet, Undo, key shortcuts j/k/x/e/d, Open on GitHub / in Editor) and the two-button Nothing to Post dialog.
 - **Not done:** Open on GitHub is offered for right-side findings only (a left-side line number belongs to the merge base, not a commit I could name safely).
+
+### Phase 4 (2026-12-06)
+- **Works, checked by tests:** every reason on its own and combined; the group invariant over 2,304 generated states (each open eligible PR in exactly one group, reasons and group agree); snooze lapsing on a push and on the clock; "until tomorrow" as the next local 08:00; `eligibleSince` set once and never moved by later polls; preferences surviving polls; mute keeping a PR out of the badge and notifications; dock badge modes; search and sort (pinned first, stable); mark-latest-unseen.
+- **Compiled only:** the new sidebar entries, row reason/size/seen-ago lines, row menu (snooze, pin, mute, unseen), search field and sort picker, ⌘1–5 / ⌘O / ⌘J, J/K rest delay, Activity-to-thread jump, the repository "Left out right now" list and Muted toggle, the badge-mode setting, the menu bar's running/findings-ready sections.
+- **Changed from the plan:** line and file counts were already in `diffSummary` from Phase 2, so there was nothing to add to `MirrorManager` for them. Preferences are their own table rather than columns on `prs`, so a poll can never overwrite them. "Mark as Unseen" re-opens the latest event rather than inventing one. The default sidebar stays Needs Attention (D6 said "beside").
+- **Not done:** thread jump scrolls to and highlights the thread; it does not open it in an expanded form (the Threads tab has none).

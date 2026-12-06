@@ -94,6 +94,8 @@ private struct RepositoryEditor: View {
                     ForEach(model.config.github.hosts, id: \.host) { Text($0.host).tag($0.host) }
                 }
                 Toggle("Enabled", isOn: $draft.repository.enabled)
+                Toggle("Muted", isOn: $draft.repository.muted)
+                    .help("Stays listed, with no badge and no notification.")
                 Section("Eligibility for other people's PRs") {
                     TextField("Required labels", text: $required)
                     Picker("Needs", selection: $draft.repository.labelMatch) {
@@ -103,6 +105,15 @@ private struct RepositoryEditor: View {
                     TextField("Excluded labels", text: $excluded)
                     Toggle("Skip drafts", isOn: $draft.repository.skipDrafts)
                     TextField("Skip authors", text: $authors)
+                }
+                if !leftOut.isEmpty {
+                    Section("Left out right now") {
+                        ForEach(leftOut) { overview in
+                            LabeledContent("#\(String(overview.pr.number)) \(String(overview.pr.title.prefix(40)))") {
+                                Text(overview.pr.exclusion ?? "not eligible").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
                 Section("Review") {
                     TextField("Default harness", text: $draft.repository.defaultHarness)
@@ -127,6 +138,13 @@ private struct RepositoryEditor: View {
             authors = draft.repository.skipAuthors.joined(separator: ", ")
             excludedPaths = draft.repository.pathExcludes.joined(separator: ", ")
         }
+    }
+
+    /// Open pull requests this repository's rules keep out of the review queue, and why.
+    private var leftOut: [PROverview] {
+        guard draft.originalKey != nil else { return [] }
+        let key = draft.repository.key
+        return model.overviews.filter { $0.pr.repoKey == key && $0.pr.state == .open && !$0.pr.eligible && !$0.pr.isMine }
     }
 
     private func list(_ text: String) -> [String] {

@@ -5,15 +5,18 @@ struct PRListView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         let items = model.overviews(in: model.sidebar)
         VStack(spacing: 0) {
             if let error = model.configState.error {
                 ConfigErrorBanner(message: error)
             }
             List(items, selection: Binding(get: { model.selectedPR }, set: { select($0) })) { overview in
-                PRRow(overview: overview, sessionOpen: model.hasSession(overview.id))
+                PRRow(overview: overview, sessionOpen: model.hasSession(overview.id), attention: model.attention(overview))
                     .tag(overview.id)
+                    .contextMenu { PRMenu(overview: overview) }
             }
+            .searchable(text: $model.searchText, prompt: "Search title, repository, author, label")
             // Only while the list has focus, so letters typed elsewhere stay letters.
             .onKeyPress(characters: ["j", "k"]) { press in
                 model.moveSelection(by: press.characters == "j" ? 1 : -1)
@@ -29,6 +32,13 @@ struct PRListView: View {
         }
         .navigationTitle(model.sidebar.title)
         .toolbar {
+            ToolbarItem {
+                Picker("Sort", selection: $model.sort) {
+                    ForEach(PRSort.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .help("Pinned pull requests always come first.")
+            }
             ToolbarItem {
                 Button("Refresh", systemImage: "arrow.clockwise") { model.refresh() }
                     .disabled(model.pollStatus.isPolling || !model.pollStatus.inhibitors.isEmpty)
@@ -51,9 +61,36 @@ struct PRListView: View {
     }
 }
 
+/// What can be done to a pull request from its row.
+struct PRMenu: View {
+    @Environment(AppModel.self) private var model
+    let overview: PROverview
+
+    var body: some View {
+        let preferences = overview.preferences
+        if preferences.snoozeSha != nil || preferences.snoozeUntil != nil {
+            Button("Stop Snoozing") { model.clearSnooze(overview.id) }
+        } else {
+            Button("Snooze Until Next Push") { model.snooze(overview, .untilNextPush) }
+            Button("Snooze Until Tomorrow") { model.snooze(overview, .untilTomorrow) }
+        }
+        Divider()
+        Button(preferences.pinned ? "Unpin" : "Pin to Top") { model.togglePinned(overview) }
+        Button(preferences.muted ? "Unmute Pull Request" : "Mute Pull Request") { model.toggleMuted(overview) }
+        Button(model.isRepositoryMuted(overview.pr.repoKey) ? "Unmute \(overview.pr.repo)" : "Mute \(overview.pr.repo)") {
+            model.toggleRepositoryMuted(overview.pr.repoKey)
+        }
+        Divider()
+        Button("Mark as Unseen") { model.markUnseen(overview.id) }
+            .disabled(overview.unseen.isEmpty == false)
+        Button("Open on GitHub") { model.openWeb(overview.pr.url) }
+    }
+}
+
 private struct PRRow: View {
     let overview: PROverview
     let sessionOpen: Bool
+    let attention: Attention
 
     var body: some View {
         let pr = overview.pr
@@ -71,7 +108,11 @@ private struct PRRow: View {
                     Text(pr.createdAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text(pr.title).lineLimit(2)
+                HStack(spacing: 4) {
+                    if overview.preferences.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange) }
+                    if overview.preferences.muted { Image(systemName: "bell.slash").font(.caption2).foregroundStyle(.secondary) }
+                    Text(pr.title).lineLimit(2)
+                }
                 HStack(spacing: 4) {
                     Text(pr.author).font(.caption).foregroundStyle(.secondary)
                     if pr.isDraft { Tag("draft") }
@@ -87,6 +128,16 @@ private struct PRRow: View {
                     if activity.tracked > 0 { Label("\(activity.resolved)/\(activity.tracked)", systemImage: "checkmark.circle") }
                 }
                 .font(.caption)
+                if let reason = attention.headline {
+                    Text(reason).font(.caption).foregroundStyle(attention.group == .yourMove ? Color.accentColor : .secondary)
+                }
+                HStack(spacing: 8) {
+                    if let summary = pr.diffSummary { Text(summary.sizeLine) }
+                    if case .notReviewed(let since?) = attention.reasons.first {
+                        Text("seen \(since.formatted(.relative(presentation: .named, unitsStyle: .narrow)))")
+                    }
+                }
+                .font(.caption2).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 3)

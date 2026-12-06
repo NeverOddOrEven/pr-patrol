@@ -82,8 +82,16 @@ public struct PowerConfig: Codable, Equatable, Sendable {
     }
 }
 
+public enum DockBadgeCounts: String, Codable, Sendable {
+    /// Pull requests that need me.
+    case yourMove
+    /// Pull requests with activity I haven't looked at: what the badge counted before there was a choice.
+    case unseen
+}
+
 public struct NotificationConfig: Codable, Equatable, Sendable {
     public var dockBadge = true
+    public var dockBadgeCounts = DockBadgeCounts.yourMove
     public var dockBounce = false
     public var systemNotifications = false
     public var menuBarExtra = false
@@ -92,12 +100,13 @@ public struct NotificationConfig: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case dockBadge, dockBounce, systemNotifications, menuBarExtra, events
+        case dockBadge, dockBadgeCounts, dockBounce, systemNotifications, menuBarExtra, events
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
         try values.read(.dockBadge, into: &dockBadge)
+        try values.read(.dockBadgeCounts, into: &dockBadgeCounts)
         try values.read(.dockBounce, into: &dockBounce)
         try values.read(.systemNotifications, into: &systemNotifications)
         try values.read(.menuBarExtra, into: &menuBarExtra)
@@ -384,6 +393,8 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     public var harnesses: [String] = []
     public var agentOverrides = SettingsOverride()
     public var pathExcludes = ["**/*.lock", "vendor/**", "**/*.generated.*"]
+    /// Stays listed, with no badge and no notification.
+    public var muted = false
 
     public init(name: String, host: String = "github.com") {
         self.name = name
@@ -392,7 +403,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case name, host, enabled, requiredLabels, labelMatch, excludedLabels, skipDrafts, skipAuthors
-        case defaultHarness, harnesses, agentOverrides, pathExcludes
+        case defaultHarness, harnesses, agentOverrides, pathExcludes, muted
     }
 
     public init(from decoder: any Decoder) throws {
@@ -409,6 +420,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
         try values.read(.harnesses, into: &harnesses)
         try values.read(.agentOverrides, into: &agentOverrides)
         try values.read(.pathExcludes, into: &pathExcludes)
+        try values.read(.muted, into: &muted)
     }
 }
 

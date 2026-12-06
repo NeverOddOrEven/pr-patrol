@@ -71,7 +71,7 @@ extension AppModel {
         let current = selectedPR.flatMap { keys.firstIndex(of: $0) }
         let next = current.map { min(max($0 + step, 0), keys.count - 1) } ?? (step > 0 ? 0 : keys.count - 1)
         selectedPR = keys[next]
-        markSeen(keys[next])
+        markSeenAfterRest(keys[next])
     }
 }
 
@@ -101,6 +101,16 @@ struct ReviewCommands: Commands {
             Divider()
             Button("End Session…") { model.endSelectedSession() }
                 .keyboardShortcut(".")
+            Divider()
+            Button("Open on GitHub") { model.openSelectedOnGitHub() }
+                .keyboardShortcut("o")
+            Button("Next Unseen") { model.selectNextUnseen() }
+                .keyboardShortcut("j")
+            Divider()
+            ForEach(Array(DetailTab.allCases.enumerated()), id: \.element) { index, tab in
+                Button("Show \(tab.rawValue)") { model.detailTab = tab }
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+            }
         }
     }
 }

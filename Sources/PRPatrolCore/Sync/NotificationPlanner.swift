@@ -72,9 +72,12 @@ public enum NotificationPlanner {
         }
     }
 
-    public static func plan(_ events: [PolledEvent], config: NotificationConfig) -> [NotificationPlan] {
+    /// - Parameter muted: Keys of pull requests and repositories that stay listed but make no notification.
+    public static func plan(_ events: [PolledEvent], config: NotificationConfig, muted: Set<String> = []) -> [NotificationPlan] {
         guard config.systemNotifications else { return [] }
-        let wanted = events.filter { wants($0.event.type, config.events) }
+        let wanted = events.filter {
+            wants($0.event.type, config.events) && !muted.contains($0.pr.key) && !muted.contains($0.pr.repo.key)
+        }
         let byRepo = Dictionary(grouping: wanted, by: \.pr.repo.key)
         return byRepo.keys.sorted().compactMap { key -> NotificationPlan? in
             guard let group = byRepo[key], let first = group.first else { return nil }
@@ -106,8 +109,10 @@ public enum NotificationPlanner {
 
     /// A repository's first sync shows what is there without interrupting.
     /// - Parameter digest: Whether this poll follows an unlock or wake, where one notification beats one per repository.
-    public static func plan(_ polls: [RepoPollResult], config: NotificationConfig, digest: Bool = false) -> [NotificationPlan] {
-        let plans = plan(polls.filter { !$0.isFirstSync }.flatMap(\.events), config: config)
+    public static func plan(
+        _ polls: [RepoPollResult], config: NotificationConfig, digest: Bool = false, muted: Set<String> = []
+    ) -> [NotificationPlan] {
+        let plans = plan(polls.filter { !$0.isFirstSync }.flatMap(\.events), config: config, muted: muted)
         return digest ? Self.digest(plans).map { [$0] } ?? [] : plans
     }
 }

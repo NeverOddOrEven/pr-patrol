@@ -19,9 +19,27 @@ struct MenuBarList: View {
 
     var body: some View {
         let unseen = model.overviews.filter { !$0.unseen.isEmpty }
-        if unseen.isEmpty {
+        let running = model.activeSessions
+        let waiting = model.overviews.filter { $0.pendingRun != nil }
+        if !running.isEmpty {
+            Section("Running") {
+                ForEach(running) { session in
+                    if let overview = model.overviews.first(where: { $0.id == session.prKey }) {
+                        Button("\(overview.pr.repo)#\(String(overview.pr.number))  \(session.mode.rawValue)") { model.open(overview.id) }
+                    }
+                }
+            }
+        }
+        if !waiting.isEmpty {
+            Section("Findings ready") {
+                ForEach(waiting.prefix(10)) { overview in
+                    Button("\(overview.pr.repo)#\(String(overview.pr.number))  \(String(overview.pr.title.prefix(60)))") { model.open(overview.id) }
+                }
+            }
+        }
+        if unseen.isEmpty, running.isEmpty, waiting.isEmpty {
             Text("Nothing needs attention")
-        } else {
+        } else if !unseen.isEmpty {
             ForEach(unseen.prefix(10)) { overview in
                 Button("\(overview.pr.repo)#\(String(overview.pr.number))  \(String(overview.pr.title.prefix(60)))") {
                     model.open(overview.id)

@@ -48,6 +48,8 @@ public struct PRRecord: Codable, Equatable, Sendable, FetchableRecord, Persistab
     public var lastReviewedSha: String?
     /// The head and base the fingerprint was computed for.
     public var fingerprintedRevision: String?
+    /// When a poll first saw it eligible. Set once.
+    public var eligibleSince: Date?
 
     public var id: String { key }
 

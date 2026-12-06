@@ -12,13 +12,18 @@ public struct PROverview: Equatable, Sendable, Identifiable {
     public var pendingRun: RunRecord?
     /// How the newest run that was dealt with ended.
     public var latestClosure: RunClosure?
+    public var preferences: PRPreferences
+    /// Who I am on the pull request's host, once a poll has found out.
+    public var viewer: String?
 
     public var id: String { pr.key }
 
     public init(
         pr: PRRecord, unseen: [EventRecord], latestRun: RunRecord?, trackedThreads: [ThreadRecord],
-        pendingRun: RunRecord? = nil, latestClosure: RunClosure? = nil
+        pendingRun: RunRecord? = nil, latestClosure: RunClosure? = nil, preferences: PRPreferences? = nil, viewer: String? = nil
     ) {
+        self.preferences = preferences ?? PRPreferences(prKey: pr.key)
+        self.viewer = viewer
         self.pr = pr
         self.unseen = unseen
         self.latestRun = latestRun
@@ -173,7 +178,47 @@ public actor StateStore {
                 table.column("undoneAt", .datetime)
             }
         }
+        migrator.registerMigration("v8") { db in
+            try db.alter(table: "prs") { $0.add(column: "eligibleSince", .datetime) }
+            try db.create(table: "prPreferences") { table in
+                table.column("prKey", .text).primaryKey()
+                table.column("pinned", .boolean).notNull().defaults(to: false)
+                table.column("muted", .boolean).notNull().defaults(to: false)
+                table.column("snoozeUntil", .datetime)
+                table.column("snoozeSha", .text)
+            }
+        }
         return migrator
+    }
+
+    // MARK: Preferences
+
+    public func preferences(prKey: String) throws -> PRPreferences {
+        try database.read { try PRPreferences.fetchOne($0, key: prKey) } ?? PRPreferences(prKey: prKey)
+    }
+
+    /// Changes one pull request's preferences; a poll never touches them.
+    public func updatePreferences(prKey: String, _ change: @Sendable (inout PRPreferences) -> Void) throws {
+        try database.write { db in
+            var value = try PRPreferences.fetchOne(db, key: prKey) ?? PRPreferences(prKey: prKey)
+            change(&value)
+            if value.isDefault {
+                try PRPreferences.deleteOne(db, key: prKey)
+            } else {
+                try value.save(db)
+            }
+        }
+    }
+
+    /// Makes the latest activity unread again. Returns whether there was any.
+    @discardableResult
+    public func markLatestUnseen(prKey: String) throws -> Bool {
+        try database.write { db in
+            try db.execute(
+                sql: "UPDATE events SET seenAt = NULL WHERE id = (SELECT MAX(id) FROM events WHERE prKey = ?)", arguments: [prKey]
+            )
+            return db.changesCount > 0
+        }
     }
 
     // MARK: Triage and dismissals
@@ -277,6 +322,8 @@ public actor StateStore {
                 pr.lastReviewedSha = current.lastReviewedSha
                 pr.lastReviewedFingerprint = current.lastReviewedFingerprint
             }
+            // Noted the first time it is seen eligible, and not moved by later polls.
+            pr.eligibleSince = try PRRecord.fetchOne(db, key: pr.key)?.eligibleSince ?? (pr.eligible ? date : nil)
             try pr.save(db)
             for thread in threads {
                 var record = try ThreadRecord.fetchOne(db, key: thread.threadID)
@@ -337,11 +384,14 @@ public actor StateStore {
             let unseen = Dictionary(grouping: try EventRecord.filter(Column("seenAt") == nil).order(Column("id")).fetchAll(db), by: \.prKey)
             let runs = Dictionary(grouping: try RunRecord.order(Column("startedAt")).fetchAll(db), by: \.prKey)
             let threads = Dictionary(grouping: try ThreadRecord.fetchAll(db), by: \.prKey)
+            let preferences = Dictionary(try PRPreferences.fetchAll(db).map { ($0.prKey, $0) }, uniquingKeysWith: { first, _ in first })
+            let viewers = Dictionary(try RepoRecord.fetchAll(db).map { ($0.key, $0.viewerLogin) }, uniquingKeysWith: { first, _ in first })
             return try PRRecord.order(Column("updatedAt").desc).fetchAll(db).map {
                 let standing = PROverview.standing(of: runs[$0.key] ?? [])
                 return PROverview(
                     pr: $0, unseen: unseen[$0.key] ?? [], latestRun: runs[$0.key]?.last, trackedThreads: threads[$0.key] ?? [],
-                    pendingRun: standing.pending, latestClosure: standing.closure
+                    pendingRun: standing.pending, latestClosure: standing.closure, preferences: preferences[$0.key],
+                    viewer: viewers[$0.repoKey] ?? nil
                 )
             }
         }

@@ -82,6 +82,7 @@ power:
 
 notifications:
   dockBadge: true
+  dockBadgeCounts: yourMove             # yourMove | unseen
   dockBounce: false
   systemNotifications: false          # master switch for pop-ups; off by default
   menuBarExtra: false                 # §10
@@ -427,15 +428,16 @@ When `resolutions` marks a PR Patrol thread `fixed` and `resolveFixed` is on:
 
 ## 10. Notifications
 
-- Dock: `NSApp.dockTile.badgeLabel` = unseen PR count (empty at 0). Optional `NSApp.requestUserAttention(.informationalRequest)` when `dockBounce` is on.
+- Dock: `NSApp.dockTile.badgeLabel` = the number of pull requests that need me, or with `dockBadgeCounts: unseen` those with unseen activity (empty at 0). Muted pull requests and repositories are never counted and never notify, but stay listed. Optional `NSApp.requestUserAttention(.informationalRequest)` when `dockBounce` is on.
 - System pop-ups are off by default. Request UNUserNotificationCenter authorization only when the user turns them on. Per-event toggles. Coalesce to at most one notification per repo per poll; the first poll after an unlock or wake sends one digest instead. Click → opens that PR in the app, or, for several, lists them without marking any seen. My PRs' reviews and feedback have their own toggles. Actions: "Review with default harness", "Open on GitHub".
 - In interactive mode, "findings ready" shows as a Dock badge/bounce on the session tab, not a pop-up, unless enabled.
-- Optional `MenuBarExtra` with the unseen count and a quick PR list (off by default).
+- Optional `MenuBarExtra` with the unseen count and a quick PR list, plus the running sessions and the runs with findings ready (off by default).
 
 ## 11. UI
 
 Main window (`NavigationSplitView`):
-- Sidebar: Needs Attention (unseen), **My PRs**, All Eligible, one entry per repo (grouped by host), Sessions (running/interactive), History.
+- Sidebar: **Your Move**, Needs Attention (unseen), **Waiting on Others**, Done, **My PRs**, All Eligible, one entry per repo (grouped by host), Sessions (running/interactive), History. Every open, eligible pull request is in exactly one of Your Move, Waiting on Others and Done. Your Move holds what needs me: findings waiting to be posted or closed, a failed review, a push since my review, a thread whose last comment isn't mine, a pull request not reviewed yet, and on my own pull requests changes requested, an approval, or new feedback. Waiting on Others holds snoozed pull requests and ones where the next move is someone else's. A row says in a few words why it is where it is, and shows its size (lines and files) and how long ago it was first seen eligible.
+- A row's menu can snooze the pull request until the next push or until 08:00 tomorrow, pin it to the top, mute it or its repository, or mark its latest activity unseen. Pressing J or K marks a pull request seen only once the selection rests for about a second. The list can be searched and sorted. Activity entries that belong to a thread open it.
 - PR list rows: `repo#num`, title, author, age, labels, status chip (Eligible · Session open · Reviewing [elapsed] · Findings ready · Reviewed @sha (or "no findings") · Updated since review · Failed), thread activity (new replies, mentions, resolved m/k), unseen dot.
 - Detail pane, with tabs **Overview · Terminal · Findings · Threads · Runs**:
   - Overview: PR header, Open on GitHub, "Review" split button (click = default harness/agent/mode; menu lists harnesses; ⌥-click opens Run Options). On my PRs, also a review-status summary (approvals, changes requested, open threads).

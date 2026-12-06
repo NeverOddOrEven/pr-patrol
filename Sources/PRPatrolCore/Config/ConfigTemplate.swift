@@ -11,6 +11,7 @@ enum ConfigTemplate {
 
     notifications:
       dockBadge: true
+      dockBadgeCounts: yourMove           # yourMove | unseen
       dockBounce: false
       systemNotifications: false          # master switch for pop-ups
       menuBarExtra: false                 # unseen count and a quick PR list in the menu bar
@@ -87,6 +88,7 @@ enum ConfigTemplate {
     #     harnesses: []                   # allow-list; empty allows all
     #     agentOverrides: {}              # agent, orchestrator, mode, postMode
     #     pathExcludes: ["**/*.lock", "vendor/**", "**/*.generated.*"]
+    #     muted: false                    # stays listed, with no badge and no notification
 
     """
 }

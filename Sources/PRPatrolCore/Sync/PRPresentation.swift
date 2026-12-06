@@ -2,13 +2,17 @@ import Foundation
 
 public enum PRFilter: Hashable, Sendable {
     case needsAttention, myPRs, allEligible, sessions, history
+    case yourMove, waitingOnOthers, done
     case repository(key: String)
     /// A set of PRs picked out by a notification.
     case keys(Set<String>)
 
-    public func includes(_ overview: PROverview, hasSession: Bool) -> Bool {
+    public func includes(_ overview: PROverview, hasSession: Bool, now: Date = Date()) -> Bool {
         let pr = overview.pr
         switch self {
+        case .yourMove: return Attention.of(overview, now: now).group == .yourMove
+        case .waitingOnOthers: return Attention.of(overview, now: now).group == .waitingOnOthers
+        case .done: return Attention.of(overview, now: now).group == .done
         case .needsAttention: return !overview.unseen.isEmpty
         case .myPRs: return pr.isMine && pr.state == .open && pr.eligible
         case .allEligible: return pr.state == .open && pr.eligible

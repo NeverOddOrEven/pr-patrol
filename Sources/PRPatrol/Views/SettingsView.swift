@@ -66,6 +66,11 @@ private struct NotificationSettings: View {
     var body: some View {
         Section {
             Toggle("Dock badge", isOn: model.binding(\.notifications.dockBadge))
+            Picker("Badge counts", selection: model.binding(\.notifications.dockBadgeCounts)) {
+                Text("Pull requests that need me").tag(DockBadgeCounts.yourMove)
+                Text("Pull requests with unseen activity").tag(DockBadgeCounts.unseen)
+            }
+            .disabled(!model.config.notifications.dockBadge)
             Toggle("Bounce Dock icon", isOn: model.binding(\.notifications.dockBounce))
             Toggle("Menu bar item", isOn: model.binding(\.notifications.menuBarExtra))
             Toggle("System notifications", isOn: model.binding(\.notifications.systemNotifications))

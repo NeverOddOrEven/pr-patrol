@@ -88,7 +88,10 @@ open build/PRPatrol.app --args -prpatrolHome /path/to/scratch/home
 |---|---|
 | ⌘R | Refresh |
 | ⌘↩ / ⌘⇧↩ | Review the selected pull request / with options |
-| J / K | Next / previous pull request, when the list has focus |
+| J / K | Next / previous pull request, when the list has focus (marks it seen after a moment) |
+| ⌘J | Next pull request with unseen activity |
+| ⌘O | Open the selected pull request on GitHub |
+| ⌘1–⌘5 | Overview, Terminal, Findings, Threads, Runs |
 | ⌘T | Jump to the terminal |
 | ⌘⇧P | Post findings, if they are on screen; otherwise show them |
 | ⌘. | End the session or cancel the run |
@@ -103,7 +106,8 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 |---|---|---|
 | `pollIntervalMinutes` | `15` | How often to poll |
 | `power.preventIdleSleep` | `whileRunning` | `whileRunning` (app open), `whileReviewing` (any active session), or `never`. The display may still sleep |
-| `notifications.dockBadge` / `dockBounce` | `true` / `false` | Count of pull requests with unseen items / bounce on news |
+| `notifications.dockBadge` / `dockBounce` | `true` / `false` | Badge the Dock icon / bounce on news |
+| `notifications.dockBadgeCounts` | `yourMove` | What the badge counts: `yourMove` (pull requests that need you) or `unseen` (the old behaviour) |
 | `notifications.systemNotifications` | `false` | Master switch for pop-ups |
 | `notifications.menuBarExtra` | `false` | Menu bar item |
 | `notifications.events.*` | on, except `findingsReady` | `newPR`, `prUpdated`, `threadReply`, `threadResolved`, `mentioned`, `reviewFinished`, `reviewFailed`, `findingsReady`, and, for your own pull requests, `reviewSubmitted` and `newFeedback`, which follow `threadReply` until you set them |
@@ -137,6 +141,7 @@ Each entry in `repositories`:
 | `enabled` | `true` | |
 | `requiredLabels`, `labelMatch` | `["ready for review"]`, `all` | `all` or `any` |
 | `excludedLabels`, `skipAuthors` | `[]` | |
+| `muted` | `false` | Stays listed, with no badge and no notification |
 | `skipDrafts` | `true` | |
 | `defaultHarness`, `harnesses` | `deep-review`, `[]` | `harnesses` is an allow-list; empty allows all |
 | `agentOverrides` | `{}` | `agent`, `orchestrator`, `mode`, `postMode` |

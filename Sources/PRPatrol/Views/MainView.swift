@@ -3,12 +3,16 @@ import SwiftUI
 
 enum SidebarItem: Hashable {
     case needsAttention, myPRs, allEligible, sessions, history
+    case yourMove, waitingOnOthers, done
     case repository(key: String, name: String)
     case fromNotification(keys: [String])
 
     var title: String {
         switch self {
         case .needsAttention: "Needs Attention"
+        case .yourMove: "Your Move"
+        case .waitingOnOthers: "Waiting on Others"
+        case .done: "Done"
         case .myPRs: "My PRs"
         case .allEligible: "All Eligible"
         case .sessions: "Sessions"
@@ -21,6 +25,9 @@ enum SidebarItem: Hashable {
     var symbol: String {
         switch self {
         case .needsAttention: "bell.badge"
+        case .yourMove: "arrowshape.turn.up.right"
+        case .waitingOnOthers: "hourglass"
+        case .done: "checkmark.circle"
         case .myPRs: "person"
         case .allEligible: "tray.full"
         case .sessions: "terminal"
@@ -33,6 +40,9 @@ enum SidebarItem: Hashable {
     var filter: PRFilter {
         switch self {
         case .needsAttention: .needsAttention
+        case .yourMove: .yourMove
+        case .waitingOnOthers: .waitingOnOthers
+        case .done: .done
         case .myPRs: .myPRs
         case .allEligible: .allEligible
         case .sessions: .sessions
@@ -138,7 +148,12 @@ private struct Sidebar: View {
                 }
             }
             Section {
+                row(.yourMove)
                 row(.needsAttention)
+                row(.waitingOnOthers)
+                row(.done)
+            }
+            Section {
                 row(.myPRs)
                 row(.allEligible)
             }
@@ -163,7 +178,7 @@ private struct Sidebar: View {
 
     private func row(_ item: SidebarItem) -> some View {
         Label(item.title, systemImage: item.symbol)
-            .badge(item == .history ? 0 : model.overviews(in: item).count)
+            .badge(item == .history || item == .done ? 0 : model.overviews(in: item).count)
             .tag(item)
     }
 }
