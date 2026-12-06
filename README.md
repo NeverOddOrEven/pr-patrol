@@ -176,7 +176,7 @@ What PR Patrol does to narrow this:
 
 What it does **not** do:
 
-- **Stop prompt injection.** Code, comments, and descriptions are all read by the agent. Base-branch instruction files that import other files can pull in files from the pull request.
+- **Stop prompt injection.** Code, comments, and descriptions are all read by the agent. Base-branch instruction files that import other files can pull in files from the pull request; the briefing in Run Options flags an import of a file the pull request changes.
 - **Isolate your own settings.** Your user-level hooks, MCP servers, and permissions apply to review sessions. For Claude Code, `agents.claude.extraArgs: ["--strict-mcp-config"]` is the flag for leaving MCP servers out (its effect hasn't been tested here).
 - **Enforce `deniedCommands`.** Deny rules are friction. The same thing can be done another way, from a script or by spelling the command differently.
 - **Filter what gets posted.** Apart from blanking known token patterns, the agent's text is posted as written, under your name, including any `@mentions` and links. Use `triage` or `pending`, or the preview, where that matters.

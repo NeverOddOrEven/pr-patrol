@@ -57,17 +57,22 @@ public enum AgentConfigSanitizer {
         var mode: String
         var object: String
         var path: String
+        /// Nil for entries that aren't files (submodules).
+        var size: Int?
         var isSymlink: Bool { mode == "120000" }
         var isBlob: Bool { mode != "160000" }
     }
 
     static func tree(_ revision: String, git: GitRunner, gitDirectory: URL) async throws -> [Entry] {
-        let output = try await git.run(["--git-dir", gitDirectory.path, "ls-tree", "-r", "-z", "--full-tree", revision])
+        let output = try await git.run(["--git-dir", gitDirectory.path, "ls-tree", "-r", "-l", "-z", "--full-tree", revision])
         return String(decoding: output, as: UTF8.self).split(separator: "\0").compactMap { line in
             guard let tab = line.firstIndex(of: "\t") else { return nil }
+            // The size is padded with spaces, which splitting drops.
             let fields = line[..<tab].split(separator: " ").map(String.init)
-            guard fields.count == 3 else { return nil }
-            return Entry(mode: fields[0], object: fields[2], path: String(line[line.index(after: tab)...]))
+            guard fields.count == 4 else { return nil }
+            return Entry(
+                mode: fields[0], object: fields[2], path: String(line[line.index(after: tab)...]), size: Int(fields[3])
+            )
         }
     }
 
@@ -92,44 +97,122 @@ public enum AgentConfigSanitizer {
         return nil
     }
 
-    private static let sizeLimit = 2_000_000
+    static let sizeLimit = 2_000_000
 
-    public static func apply(
-        git: GitRunner, gitDirectory: URL, worktree: URL, headSha: String, baseSha: String
-    ) async throws {
-        let head = try await tree(headSha, git: git, gitDirectory: gitDirectory)
-        let base = try await tree(baseSha, git: git, gitDirectory: gitDirectory)
+    /// What preparing a worktree does about agent configuration, worked out without touching anything.
+    public struct Report: Codable, Equatable, Sendable {
+        public enum Skip: String, Codable, Sendable {
+            /// Over the size limit, so it isn't read.
+            case tooLarge
+            /// A link that leaves the repository, loops, or doesn't end at a file.
+            case brokenLink
+        }
+
+        /// A base-branch instruction file that is put into the worktree, or would be but for `skipped`.
+        public struct Inherited: Codable, Equatable, Sendable {
+            public var path: String
+            /// The content that is used: after following links inside the repository.
+            public var blob: String
+            public var size: Int?
+            public var isLink: Bool
+            /// Which agents read a file at this path (from `AgentInstructionFiles`).
+            public var readBy: [AgentKind]
+            public var skipped: Skip?
+        }
+
+        public var inherited: [Inherited]
+        /// Files in the PR's head that were removed from the worktree: configuration of every kind,
+        /// and the PR's own copy of each instruction file.
+        public var removed: [String]
+    }
+
+    struct Plan {
+        var report: Report
+        /// Base files to write, with where their content comes from.
+        var writes: [(path: String, source: Entry)]
+        var removals: [String]
+        /// Everything the PR has at a path that is removed or replaced, which git should be told to ignore.
+        var altered: Set<String>
+    }
+
+    /// Decides what `apply` will do, given the two trees. Reads only links, to follow them.
+    static func plan(
+        head: [Entry], base: [Entry], read: (Entry) async throws -> Data
+    ) async throws -> Plan {
         let baseByPath = Dictionary(base.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let headPaths = Set(head.map(\.path))
-        let directory = SafeDirectory(worktree)
         var altered: Set<String> = []
-
+        var removals: [String] = []
         for entry in head where classify(entry.path, isSymlink: entry.isSymlink) != nil {
-            try directory.remove(entry.path)
+            removals.append(entry.path)
             altered.insert(entry.path)
         }
 
-        func blob(_ entry: Entry) async throws -> Data {
-            try await git.run(["--git-dir", gitDirectory.path, "cat-file", "blob", entry.object])
-        }
+        var inherited: [Report.Inherited] = []
+        var writes: [(path: String, source: Entry)] = []
         for entry in base where classify(entry.path, isSymlink: entry.isSymlink) == .instructions && entry.isBlob {
-            guard let source = try await resolve(entry, in: baseByPath, read: blob) else { continue }
-            let data = try await blob(source)
-            guard data.count <= sizeLimit else { continue }
+            var item = Report.Inherited(
+                path: entry.path, blob: entry.object, size: entry.size, isLink: entry.isSymlink,
+                readBy: AgentInstructionFiles.readers(of: entry.path), skipped: nil
+            )
+            guard let source = try await resolve(entry, in: baseByPath, read: read) else {
+                item.skipped = .brokenLink
+                inherited.append(item)
+                continue
+            }
+            item.blob = source.object
+            item.size = source.size
+            if (source.size ?? Int.max) > sizeLimit {
+                item.skipped = .tooLarge
+                inherited.append(item)
+                continue
+            }
+            inherited.append(item)
             // A PR file standing where a folder is needed gets replaced, so it counts as altered.
             var prefix = ""
             for part in entry.path.split(separator: "/").dropLast() {
                 prefix += prefix.isEmpty ? String(part) : "/\(part)"
                 if headPaths.contains(prefix) { altered.insert(prefix) }
             }
-            try directory.write(data, to: entry.path)
             if headPaths.contains(entry.path) { altered.insert(entry.path) }
+            writes.append((entry.path, source))
+        }
+        return Plan(
+            report: Report(inherited: inherited, removed: removals.sorted()),
+            writes: writes, removals: removals, altered: altered
+        )
+    }
+
+    /// What preparing a worktree would do for these two commits, for showing before it happens.
+    public static func report(git: GitRunner, gitDirectory: URL, headSha: String, baseSha: String) async throws -> Report {
+        let head = try await tree(headSha, git: git, gitDirectory: gitDirectory)
+        let base = try await tree(baseSha, git: git, gitDirectory: gitDirectory)
+        return try await plan(head: head, base: base) { entry in
+            try await git.run(["--git-dir", gitDirectory.path, "cat-file", "blob", entry.object])
+        }.report
+    }
+
+    @discardableResult
+    public static func apply(
+        git: GitRunner, gitDirectory: URL, worktree: URL, headSha: String, baseSha: String
+    ) async throws -> Report {
+        let head = try await tree(headSha, git: git, gitDirectory: gitDirectory)
+        let base = try await tree(baseSha, git: git, gitDirectory: gitDirectory)
+        func blob(_ entry: Entry) async throws -> Data {
+            try await git.run(["--git-dir", gitDirectory.path, "cat-file", "blob", entry.object])
+        }
+        let plan = try await plan(head: head, base: base, read: blob)
+        let directory = SafeDirectory(worktree)
+        for path in plan.removals { try directory.remove(path) }
+        for write in plan.writes {
+            try directory.write(try await blob(write.source), to: write.path)
         }
 
         // Keeps the replacements from showing up as changes in the worktree.
-        if !altered.isEmpty {
-            let list = Data(altered.sorted().map { $0 + "\0" }.joined().utf8)
+        if !plan.altered.isEmpty {
+            let list = Data(plan.altered.sorted().map { $0 + "\0" }.joined().utf8)
             _ = try await git.run(["update-index", "--skip-worktree", "-z", "--stdin"], in: worktree, input: list)
         }
+        return plan.report
     }
 }

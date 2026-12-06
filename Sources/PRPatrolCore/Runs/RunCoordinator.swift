@@ -197,8 +197,7 @@ public actor RunCoordinator {
             throw RunError("The harness \(harnessID) isn't allowed for \(repository.name).")
         }
         let harness = try harnesses.load(harnessID)
-        let harnessSha = SHA256.hash(data: Data(try harnesses.text(of: harnessID).utf8))
-            .map { String(format: "%02x", $0) }.joined()
+        let harnessSha = try harnesses.sha256(of: harnessID)
         let settings = SettingsResolver.resolve(
             config: config, harness: harness.defaults.override,
             repository: repository.agentOverrides, run: request.overrides
@@ -274,6 +273,18 @@ public actor RunCoordinator {
         let environment = AgentEnvironment.make(
             base: await dependencies.shell.environment(), secrets: secrets, terminal: mode == .interactive
         )
+
+        // What the agent was given and how it starts, kept before it can change anything.
+        var launchRecord = BriefingBuilder.launchRecord(
+            adapter: adapter, settings: settings, config: config, worktree: prepared.url, sessionID: sessionID,
+            executable: location.path, composedModel: model
+        )
+        launchRecord.arguments = arguments
+        try artifacts.write(launchRecord, to: "launch.json", redactor: redactor)
+        try artifacts.write(InstructionsRecord(
+            analysis: prepared.analysis,
+            expected: ExpectedInstructionFiles.scan(agent: kind, worktree: prepared.url, home: FileManager.default.homeDirectoryForCurrentUser)
+        ), to: "instructions.json", redactor: redactor)
 
         run.headSha = prepared.fetched.headSha
         run.modelRequested = model

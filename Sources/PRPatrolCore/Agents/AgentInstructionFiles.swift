@@ -72,6 +72,16 @@ public enum AgentInstructionFiles {
 
     public static var all: [AgentInstructionSources] { AgentKind.allCases.map(sources(for:)) }
 
+    /// The agents that read a file at this path, matching the table's patterns at any depth, case-folded.
+    public static func readers(of path: String) -> [AgentKind] {
+        let folded = path.folding(options: .caseInsensitive, locale: nil).precomposedStringWithCanonicalMapping
+        return AgentKind.allCases.filter { agent in
+            sources(for: agent).repository.contains { entry in
+                PathGlob("**/" + entry.pattern.folding(options: .caseInsensitive, locale: nil)).matches(folded)
+            }
+        }
+    }
+
     // Claude Code 2.1.337, docs at code.claude.com/docs/en/memory. Imports and loading come from the docs;
     // the CLI itself was checked for `--help` only.
     static let claude = AgentInstructionSources(

@@ -75,6 +75,9 @@ private struct PRRow: View {
                 HStack(spacing: 4) {
                     Text(pr.author).font(.caption).foregroundStyle(.secondary)
                     if pr.isDraft { Tag("draft") }
+                    if pr.diffSummary?.touchesConfiguration == true {
+                        Tag("config").help("This PR changes agent files or pipelines.")
+                    }
                     ForEach(pr.labels.prefix(3), id: \.self) { Tag($0) }
                 }
                 HStack(spacing: 10) {

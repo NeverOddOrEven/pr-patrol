@@ -199,16 +199,70 @@ public actor MirrorManager {
     }
 }
 
+extension MirrorManager {
+    /// The caller holds the repository's lock.
+    func analysis(_ pr: PRRef, baseSha: String, headSha: String) async throws -> InstructionAnalysis {
+        try restoreConfiguration(of: pr.repo)
+        let mirror = paths.mirror(for: pr.repo)
+        let mergeBase = try await git.text(["--git-dir", mirror.path, "merge-base", baseSha, headSha])
+        return try await InstructionAnalysis.analyze(
+            git: git, gitDirectory: mirror, headSha: headSha, baseSha: baseSha, mergeBase: mergeBase
+        )
+    }
+}
+
 extension MirrorManager: ChangeFingerprinting {
     public func fingerprint(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) async throws -> String {
+        try await change(for: pr, host: host, baseRef: baseRef, headSha: headSha).fingerprint
+    }
+
+    public func change(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) async throws -> ChangeFingerprint {
         try await exclusively(pr.repo) { [self] in
             let fetched = try await fetch(pr, host: host, baseRef: baseRef)
             let mirror = paths.mirror(for: pr.repo)
             let mergeBase = fetched.headSha == headSha
                 ? fetched.mergeBase
                 : try await git.text(["--git-dir", mirror.path, "merge-base", fetched.baseSha, headSha])
-            return try await DiffFingerprint.compute(git: git, gitDirectory: mirror, from: mergeBase, to: headSha)
+            return try await DiffFingerprint.change(git: git, gitDirectory: mirror, from: mergeBase, to: headSha)
         }
+    }
+}
+
+/// What a PR changes, in a form that tells whether it changed (`fingerprint`) and roughly how much (`summary`).
+public struct ChangeFingerprint: Equatable, Sendable {
+    public var fingerprint: String
+    public var summary: DiffSummary?
+
+    public init(fingerprint: String, summary: DiffSummary? = nil) {
+        self.fingerprint = fingerprint
+        self.summary = summary
+    }
+}
+
+/// The size of a change and the files in it that deserve a second look. Stored with the PR.
+public struct DiffSummary: Codable, Equatable, Sendable {
+    public var files = 0
+    public var additions = 0
+    public var deletions = 0
+    public var binaryFiles = 0
+    /// Files that configure an agent CLI (instructions, hooks, servers, skills), capped.
+    public var agentConfig: [String] = []
+    /// Files that define builds and pipelines, capped.
+    public var ci: [String] = []
+
+    public static let listLimit = 20
+
+    public init() {}
+
+    public var touchesConfiguration: Bool { !agentConfig.isEmpty || !ci.isEmpty }
+
+    /// Paths of pipelines, which a PR can use to run code with the repository's credentials.
+    static func isPipeline(_ path: String) -> Bool {
+        let folded = path.folding(options: .caseInsensitive, locale: nil).precomposedStringWithCanonicalMapping
+        let parts = folded.split(separator: "/").map(String.init)
+        if let index = parts.firstIndex(of: ".github"), parts.count > index + 1, parts[index + 1] == "workflows" { return true }
+        if parts.contains(".circleci") || parts.contains(".buildkite") { return true }
+        return ["jenkinsfile", ".gitlab-ci.yml", "azure-pipelines.yml", "bitrise.yml"].contains(parts.last ?? "")
     }
 }
 
@@ -217,6 +271,10 @@ public enum DiffFingerprint {
     static let options = ["--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--diff-algorithm=myers"]
 
     public static func compute(git: GitRunner, gitDirectory: URL, from base: String, to head: String) async throws -> String {
+        try await change(git: git, gitDirectory: gitDirectory, from: base, to: head).fingerprint
+    }
+
+    public static func change(git: GitRunner, gitDirectory: URL, from base: String, to head: String) async throws -> ChangeFingerprint {
         func diff(_ extra: [String]) async throws -> Data {
             try await git.run(["--git-dir", gitDirectory.path, "diff"] + options + extra + [base, head, "--"])
         }
@@ -227,7 +285,51 @@ public enum DiffFingerprint {
         let numbers = String(decoding: try await diff(["--numstat", "-z"]), as: UTF8.self)
         let summary = summarize(raw: raw, binary: binaryPaths(numbers))
         let digest = SHA256.hash(data: Data("\(patchID)\n\(summary)".utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        return ChangeFingerprint(
+            fingerprint: digest.map { String(format: "%02x", $0) }.joined(),
+            summary: summarizeChange(raw: raw, numstat: numbers)
+        )
+    }
+
+    /// File and line counts, and which files configure an agent or a pipeline.
+    static func summarizeChange(raw: String, numstat: String) -> DiffSummary {
+        var summary = DiffSummary()
+        var fields = raw.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)[...]
+        var agent: [String] = []
+        var pipelines: [String] = []
+        while let header = fields.popFirst() {
+            let parts = header.dropFirst().split(separator: " ").map(String.init)
+            guard header.hasPrefix(":"), parts.count == 5 else { continue }
+            let status = String(parts[4].prefix(1))
+            var paths: [String] = []
+            for _ in 0..<(status == "R" || status == "C" ? 2 : 1) {
+                if let path = fields.popFirst() { paths.append(path) }
+            }
+            summary.files += 1
+            let symlink = parts[1] == "120000" || parts[0] == "120000"
+            for path in paths {
+                if AgentConfigSanitizer.classify(path, isSymlink: symlink) != nil, !agent.contains(path) { agent.append(path) }
+                if DiffSummary.isPipeline(path), !pipelines.contains(path) { pipelines.append(path) }
+            }
+        }
+        summary.agentConfig = Array(agent.sorted().prefix(DiffSummary.listLimit))
+        summary.ci = Array(pipelines.sorted().prefix(DiffSummary.listLimit))
+        var counts = numstat.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)[...]
+        while let entry = counts.popFirst() {
+            let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 3 else { continue }
+            if parts[2].isEmpty {
+                _ = counts.popFirst()
+                _ = counts.popFirst()
+            }
+            if parts[0] == "-" {
+                summary.binaryFiles += 1
+            } else {
+                summary.additions += Int(parts[0]) ?? 0
+                summary.deletions += Int(parts[1]) ?? 0
+            }
+        }
+        return summary
     }
 
     /// Modes, status, and paths per file. Blob IDs are left out because they change when the base

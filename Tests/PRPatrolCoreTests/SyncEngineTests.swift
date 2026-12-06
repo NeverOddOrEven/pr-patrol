@@ -5,9 +5,9 @@ import Testing
 private actor Fingerprints: ChangeFingerprinting {
     var byHead: [String: String] = [:]
     func set(_ fingerprint: String, for head: String) { byHead[head] = fingerprint }
-    func fingerprint(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) throws -> String {
+    func change(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) throws -> ChangeFingerprint {
         guard let value = byHead[headSha] else { throw ProcessFailure(message: "fetch failed") }
-        return value
+        return ChangeFingerprint(fingerprint: value)
     }
 }
 

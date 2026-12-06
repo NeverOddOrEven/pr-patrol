@@ -46,6 +46,7 @@ private struct OverviewTab: View {
     @Environment(AppModel.self) private var model
     let overview: PROverview
     @State private var events: [EventRecord] = []
+    @State private var briefing: ReviewBriefing?
 
     var body: some View {
         let pr = overview.pr
@@ -59,6 +60,22 @@ private struct OverviewTab: View {
                 HStack {
                     ReviewButton(pr: pr)
                     Button("Open on GitHub", systemImage: "safari") { model.openWeb(pr.url) }
+                }
+            }
+            if let summary = pr.diffSummary, summary.touchesConfiguration {
+                Section("Changes to configuration") {
+                    if !summary.agentConfig.isEmpty {
+                        LabeledContent("Agent files", value: summary.agentConfig.joined(separator: ", "))
+                    }
+                    if !summary.ci.isEmpty {
+                        LabeledContent("Pipelines", value: summary.ci.joined(separator: ", "))
+                    }
+                }
+            }
+            if !pr.isMine, let briefing {
+                Section("Review") {
+                    LabeledContent("Defaults", value: "\(briefing.harnessName) · \(briefing.defaults)")
+                    BriefingView(briefing: briefing)
                 }
             }
             if pr.isMine {
@@ -87,6 +104,7 @@ private struct OverviewTab: View {
         .formStyle(.grouped)
         .task(id: overview) {
             events = (try? await model.services?.state.events(prKey: pr.key)) ?? []
+            briefing = await model.defaultBriefing(prKey: pr.key)
         }
     }
 

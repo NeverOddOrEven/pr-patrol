@@ -1,6 +1,6 @@
 # PR Patrol — Improvements Plan
 
-Status: **approved 2026-12-06; Phase 1 done (tests 203 → 224, 38 → 40 suites), waiting for the go-ahead on Phase 2.** Written 2026-12-06 against `dd9ae40` on `build`.
+Status: **approved 2026-12-06; Phases 1–2 done (tests 203 → 239, 38 → 45 suites); running Phases 3–8 unattended.** Written 2026-12-06 against `dd9ae40` on `build`.
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 

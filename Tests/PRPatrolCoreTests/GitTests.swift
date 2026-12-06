@@ -615,3 +615,52 @@ extension RunArtifactTests {
         ])
     }
 }
+
+@Suite struct DiffSummaryTests {
+    @Test func countsFilesAndLinesAndNamesTheSensitiveOnes() {
+        let raw = [
+            ":100644 100644 aaa bbb M", "src/a.swift",
+            ":000000 100644 000 ccc A", ".claude/settings.json",
+            ":000000 100644 000 ddd A", ".github/workflows/ci.yml",
+            ":100644 000000 eee 000 D", "CLAUDE.md",
+            ":100644 100644 fff ggg R090", "old/AGENTS.md", "new/AGENTS.md",
+            ":100644 100644 hhh iii M", "image.png",
+        ].joined(separator: "\0") + "\0"
+        let numstat = ["3\t1\tsrc/a.swift", "5\t0\t.claude/settings.json", "2\t2\t.github/workflows/ci.yml", "0\t4\tCLAUDE.md",
+                       "1\t1\t", "old/AGENTS.md", "new/AGENTS.md", "-\t-\timage.png"].joined(separator: "\0") + "\0"
+        let summary = DiffFingerprint.summarizeChange(raw: raw, numstat: numstat)
+        #expect(summary.files == 6)
+        #expect(summary.additions == 11)
+        #expect(summary.deletions == 8)
+        #expect(summary.binaryFiles == 1)
+        #expect(summary.agentConfig == [".claude/settings.json", "CLAUDE.md", "new/AGENTS.md", "old/AGENTS.md"])
+        #expect(summary.ci == [".github/workflows/ci.yml"])
+        #expect(summary.touchesConfiguration)
+    }
+
+    @Test func anOrdinaryChangeTouchesNothingSensitive() {
+        let raw = ":100644 100644 aaa bbb M\0src/a.swift\0"
+        let summary = DiffFingerprint.summarizeChange(raw: raw, numstat: "1\t1\tsrc/a.swift\0")
+        #expect(!summary.touchesConfiguration)
+        #expect(summary.files == 1)
+    }
+
+    @Test func pipelineFilesAreRecognisedWhateverTheirCase() {
+        for path in [".GitHub/Workflows/x.yml", "Jenkinsfile", "pkg/.circleci/config.yml", ".gitlab-ci.yml"] {
+            #expect(DiffSummary.isPipeline(path), "\(path)")
+        }
+        #expect(!DiffSummary.isPipeline(".github/CODEOWNERS"))
+    }
+
+    @Test func aPollKeepsTheSummaryAndTheStoreRoundTripsIt() async throws {
+        let state = try StateStore()
+        let ref = PRRef(repo: RepoRef(host: "github.com", owner: "o", name: "r"), number: 1)
+        var pr = PRRecord(ref: ref, summary: PullRequestSummary(number: 1, title: "t", author: "a"), eligibility: Eligibility(isMine: false, exclusion: nil))
+        var summary = DiffSummary()
+        summary.files = 2
+        summary.agentConfig = ["CLAUDE.md"]
+        pr.diffSummary = summary
+        try await state.save(pr)
+        #expect(try await state.pr(ref.key)?.diffSummary == summary)
+    }
+}

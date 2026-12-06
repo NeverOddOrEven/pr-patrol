@@ -19,6 +19,7 @@ struct RunOptionsSheet: View {
     @State private var modelName: String?
     @State private var effort: String?
     @State private var context: String?
+    @State private var briefing: ReviewBriefing?
 
     private var repository: RepositoryConfig? {
         let key = model.overviews.first { $0.id == request.prKey }?.pr.repoKey
@@ -93,12 +94,19 @@ struct RunOptionsSheet: View {
                 field("Context", text: $context, resolved: settings.context.value, source: settings.context.source,
                       suggestions: model.knownContexts(for: kind))
             }
+            if let briefing {
+                Section { BriefingView(briefing: briefing) }
+            }
             if let problem {
                 Text(problem).foregroundStyle(.red)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 520)
+        .frame(width: 560, height: 620)
+        .task(id: BriefingKey(harness: chosenHarness, settings: settings)) {
+            guard let harness = harnesses.first(where: { $0.id == chosenHarness }) else { briefing = nil; return }
+            briefing = await model.briefing(prKey: request.prKey, harness: harness, settings: settings)
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
@@ -108,6 +116,24 @@ struct RunOptionsSheet: View {
                 }
                 .disabled(problem != nil)
             }
+        }
+    }
+
+    private struct BriefingKey: Equatable {
+        var harness: String
+        var agent: AgentKind
+        var mode: SessionMode
+        var model: String?
+        var effort: String
+        var context: String
+
+        init(harness: String, settings: ResolvedSettings) {
+            self.harness = harness
+            agent = settings.agent.value
+            mode = settings.mode.value
+            model = settings.model.value
+            effort = settings.effort.value
+            context = settings.context.value
         }
     }
 

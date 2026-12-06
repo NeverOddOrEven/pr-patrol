@@ -2,7 +2,7 @@ import Foundation
 
 /// Computes the fingerprint of a PR's change content (SPEC §5).
 public protocol ChangeFingerprinting: Sendable {
-    func fingerprint(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) async throws -> String
+    func change(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) async throws -> ChangeFingerprint
 }
 
 /// Hears about PRs that were closed or merged.
@@ -183,9 +183,10 @@ public actor SyncEngine {
         do {
             guard let record = try await store.pr(item.ref.key), record.fingerprintedRevision != record.revision
             else { return }
-            let fingerprint = try await fingerprinter.fingerprint(
+            let change = try await fingerprinter.change(
                 for: item.ref, host: item.host, baseRef: item.summary.baseRefName, headSha: item.summary.headOid
             )
+            let fingerprint = change.fingerprint
             let baseline = record.lastReviewedFingerprint ?? record.lastSeenFingerprint
             // A change of mind about the same content (a rebase, or a revert to it) stays quiet.
             let changed = baseline != nil && fingerprint != baseline && fingerprint != record.diffFingerprint
@@ -195,6 +196,7 @@ public actor SyncEngine {
                 ? [PatrolEvent(.updated, summary: "The change was updated")] : []
             try await store.modifyPR(item.ref.key, adding: events, at: now()) {
                 $0.diffFingerprint = fingerprint
+                $0.diffSummary = change.summary
                 $0.lastSeenFingerprint = fingerprint
                 $0.fingerprintedRevision = revision
             }
@@ -218,6 +220,7 @@ public actor SyncEngine {
         if let previous {
             record.detail = previous.detail
             record.diffFingerprint = previous.diffFingerprint
+            record.diffSummary = previous.diffSummary
             record.lastSeenFingerprint = previous.lastSeenFingerprint
             record.lastReviewedFingerprint = previous.lastReviewedFingerprint
             record.lastReviewedSha = previous.lastReviewedSha

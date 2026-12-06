@@ -207,6 +207,39 @@ extension AppModel {
         }
     }
 
+    /// What a review of this PR would be told, from what the last poll saw of it.
+    func briefing(prKey: String, harness: Harness, settings: ResolvedSettings) async -> ReviewBriefing? {
+        guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr else { return nil }
+        return await BriefingBuilder.make(
+            pr: pr, harness: harness, settings: settings, config: config, paths: paths, mirrors: services.mirrors
+        )
+    }
+
+    /// The briefing for a review started with no changes to the defaults.
+    func defaultBriefing(prKey: String) async -> ReviewBriefing? {
+        guard let pr = overviews.first(where: { $0.id == prKey })?.pr,
+              let repository = config.repositories.first(where: { RepoRef($0).key == pr.repoKey }),
+              let harness = library.entries.compactMap(\.harness).first(where: { $0.id == repository.defaultHarness })
+        else { return nil }
+        let settings = SettingsResolver.resolve(
+            config: config, harness: harness.defaults.override, repository: repository.agentOverrides, run: SettingsOverride()
+        )
+        return await briefing(prKey: prKey, harness: harness, settings: settings)
+    }
+
+    /// Whether the harness a run used has been edited since.
+    func harnessChanged(since run: RunRecord) -> Bool {
+        guard !run.harnessSha.isEmpty, let current = try? HarnessStore(paths: paths).sha256(of: run.harnessId) else { return false }
+        return current != run.harnessSha
+    }
+
+    /// What a finished run was given, as saved with it.
+    func runRecord(_ run: RunRecord) -> (launch: LaunchRecord?, instructions: InstructionsRecord?) {
+        guard let directory = runDirectory(run) else { return (nil, nil) }
+        let artifacts = RunArtifacts(directory)
+        return (artifacts.launch, artifacts.instructions)
+    }
+
     func runDirectory(_ run: RunRecord) -> URL? {
         guard let ref = overviews.first(where: { $0.id == run.prKey })?.pr.ref else { return nil }
         return paths.runDirectory(for: ref, runID: run.id)

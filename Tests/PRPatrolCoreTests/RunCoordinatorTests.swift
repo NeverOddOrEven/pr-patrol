@@ -135,6 +135,16 @@ private func contents(_ url: URL) -> String {
         #expect(meta.harnessSha256.count == 64)
         #expect(meta.headSha == run.headSha)
 
+        // What the run was given is kept with it.
+        let artifacts = RunArtifacts(directory)
+        let launch = try #require(artifacts.launch)
+        #expect(launch.executable == fakeAgent)
+        #expect(launch.arguments.first == PromptRenderer.initialPrompt)
+        #expect(launch.arguments.contains("-p"))
+        #expect(launch.mode == .headless)
+        let instructions = try #require(artifacts.instructions)
+        #expect(instructions.analysis.headSha == run.headSha)
+
         let arguments = contents(directory.appending(path: "agent-files/fake-args.txt"))
         #expect(arguments.hasPrefix("Read .prpatrol/prompt.md and follow it exactly.\n-p\n"))
         let environment = contents(directory.appending(path: "agent-files/fake-env.txt"))
@@ -190,6 +200,19 @@ private func contents(_ url: URL) -> String {
         #expect(overview.pendingRun?.id == first)
         #expect(PRChip.of(overview) == .findingsReady)
         #expect(overview.pr.lastReviewedSha == nil)
+    }
+
+    @Test func theLaunchRecordNeverCarriesATokenOrTheEnvironment() async throws {
+        let world = try await RunWorld()
+        try await world.config.update { $0.agents.claude.extraArgs = ["--fake=ok", "--note=\(FixedTokens.value)"] }
+        let id = try await world.headless()
+        _ = try await world.wait(id)
+        try await world.idle()
+        let text = contents(world.directory(id).appending(path: "launch.json"))
+        #expect(text.contains("--note="))
+        #expect(!text.contains(FixedTokens.value))
+        #expect(!text.contains("LEAKY"))
+        #expect(!contents(world.directory(id).appending(path: "instructions.json")).contains(FixedTokens.value))
     }
 
     @Test func reviewingAgainKeepsWhatTheRunUsed() async throws {

@@ -3,6 +3,10 @@ import Foundation
 public struct PreparedWorktree: Equatable, Sendable {
     public var url: URL
     public var fetched: FetchedPR
+    /// What was done about agent configuration, and what the PR does to it.
+    public var analysis: InstructionAnalysis
+
+    public var sanitizer: AgentConfigSanitizer.Report { analysis.files }
 }
 
 /// Checks PRs out for review and cleans up after them.
@@ -43,15 +47,23 @@ public struct WorktreeManager: Sendable {
             _ = try await git.run(
                 ["--git-dir", mirror.path, "worktree", "add", "--quiet", "--detach", "--force", worktree.path, fetched.headSha]
             )
-            try await AgentConfigSanitizer.apply(
+            let report = try await AgentConfigSanitizer.apply(
                 git: git, gitDirectory: mirror, worktree: worktree, headSha: fetched.headSha, baseSha: fetched.baseSha
+            )
+            // A record of it must never stop a review from starting.
+            let analysis = (try? await InstructionAnalysis.analyze(
+                git: git, gitDirectory: mirror, headSha: fetched.headSha, baseSha: fetched.baseSha,
+                mergeBase: fetched.mergeBase, report: report
+            )) ?? InstructionAnalysis(
+                headSha: fetched.headSha, baseSha: fetched.baseSha, mergeBase: fetched.mergeBase, files: report,
+                changes: [], imports: [], truncated: true
             )
             var context = context
             context.headSha = fetched.headSha
             context.baseSha = fetched.baseSha
             context.mergeBase = fetched.mergeBase
             try await writeContext(context, threads: threads, into: worktree, mirror: mirror)
-            return PreparedWorktree(url: worktree, fetched: fetched)
+            return PreparedWorktree(url: worktree, fetched: fetched, analysis: analysis)
         }
     }
 

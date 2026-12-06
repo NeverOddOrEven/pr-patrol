@@ -24,6 +24,7 @@ private struct RunRow: View {
     let overview: PROverview
     let run: RunRecord
     let isActive: Bool
+    @State private var showsRecord = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -32,6 +33,7 @@ private struct RunRow: View {
                 Tag(run.agent.rawValue)
                 Tag(run.mode.rawValue)
                 Tag(status)
+                if model.harnessChanged(since: run) { Tag("harness edited").help("The harness has been edited since this run.") }
                 Spacer()
                 Text(run.startedAt, format: .dateTime.month().day().hour().minute())
                 if let ended = run.endedAt {
@@ -60,8 +62,19 @@ private struct RunRow: View {
                 if let directory = model.runDirectory(run) {
                     Button("Reveal Files") { model.reveal(directory) }
                 }
+                Button(showsRecord ? "Hide Setup" : "Show Setup") { showsRecord.toggle() }
             }
             .buttonStyle(.link)
+            if showsRecord {
+                let record = model.runRecord(run)
+                if record.launch == nil && record.instructions == nil {
+                    Text("This run was made before its setup was kept.").font(.caption).foregroundStyle(.secondary)
+                }
+                if let launch = record.launch { LaunchDetail(launch: launch) }
+                if let instructions = record.instructions {
+                    InstructionDetail(analysis: instructions.analysis, expected: instructions.expected, agent: run.agent)
+                }
+            }
         }
         .padding(.vertical, 4)
     }

@@ -41,6 +41,8 @@ public struct PRRecord: Codable, Equatable, Sendable, FetchableRecord, Persistab
     /// The latest discussion fetched, if any.
     public var detail: PullRequestDetail?
     public var diffFingerprint: String?
+    /// How big the change is and which sensitive files it touches, from the same pass as the fingerprint.
+    public var diffSummary: DiffSummary?
     public var lastSeenFingerprint: String?
     public var lastReviewedFingerprint: String?
     public var lastReviewedSha: String?

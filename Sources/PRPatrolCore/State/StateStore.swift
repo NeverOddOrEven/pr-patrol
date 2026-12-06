@@ -150,6 +150,9 @@ public actor StateStore {
                 $0.add(column: "closedAs", .text)
             }
         }
+        migrator.registerMigration("v6") { db in
+            try db.alter(table: "prs") { $0.add(column: "diffSummary", .text) }
+        }
         return migrator
     }
 

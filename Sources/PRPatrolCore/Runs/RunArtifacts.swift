@@ -93,6 +93,17 @@ public struct RunArtifacts: Sendable {
         try SafeDirectory(directory).write(try encoder.encode(value), to: name, permissions: 0o600)
     }
 
+    /// Like `write`, for what describes the agent's setup: nothing in it may carry a secret out.
+    public func write<Value: Encodable>(_ value: Value, to name: String, redactor: Redactor) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        try SafeDirectory(directory).write(redactor.redact(try encoder.encode(value)), to: name, permissions: 0o600)
+    }
+
+    public var instructions: InstructionsRecord? { try? read(InstructionsRecord.self, from: "instructions.json") }
+    public var launch: LaunchRecord? { try? read(LaunchRecord.self, from: "launch.json") }
+
     public func read<Value: Decodable>(_ type: Value.Type, from name: String) throws -> Value? {
         guard let data = try SafeDirectory(directory).read(name, limit: Self.fileLimit) else { return nil }
         let decoder = JSONDecoder()

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One file in `harnesses/`, whether or not it parses.
@@ -50,6 +51,11 @@ public struct HarnessStore: Sendable {
             }
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The hash recorded with a run, to tell later whether the harness has changed.
+    public func sha256(of id: String) throws -> String {
+        SHA256.hash(data: Data(try text(of: id).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     public func text(of id: String) throws -> String {
