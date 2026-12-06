@@ -1,0 +1,144 @@
+import Foundation
+import Testing
+@testable import PRPatrolCore
+
+@Suite struct ContainmentTests {
+    private let temporary: TemporaryDirectory
+    private let root: URL
+
+    init() throws {
+        temporary = try TemporaryDirectory()
+        root = temporary.path("root")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    @Test func acceptsPathsBelowTheDirectory() throws {
+        try temporary.write("x", to: "root/a/b")
+        #expect(AppPaths.isContained(root.appending(path: "a/b"), in: root))
+        #expect(AppPaths.isContained(root.appending(path: "not/yet/created"), in: root))
+    }
+
+    @Test(arguments: ["root", "root-sibling/file", "root/../elsewhere", "elsewhere"])
+    func rejectsPathsThatAreNotBelowIt(relative: String) {
+        #expect(!AppPaths.isContained(temporary.url.appending(path: relative), in: root))
+    }
+
+    @Test func rejectsASymlinkThatLeavesTheDirectory() throws {
+        let outside = temporary.path("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: root.appending(path: "link"), withDestinationURL: outside)
+        #expect(!AppPaths.isContained(root.appending(path: "link/file"), in: root))
+    }
+
+    @Test func rejectsADanglingSymlink() throws {
+        try FileManager.default.createSymbolicLink(
+            at: root.appending(path: "dangling"), withDestinationURL: temporary.path("nowhere")
+        )
+        #expect(!AppPaths.isContained(root.appending(path: "dangling"), in: root))
+        #expect(!AppPaths.isContained(root.appending(path: "dangling/file"), in: root))
+    }
+}
+
+@Suite struct RedactorTests {
+    @Test(arguments: [
+        "ghp_0123456789abcdefghij0123456789ABCDEF",
+        "gho_0123456789abcdefghij0123456789ABCDEF",
+        "github_pat_11ABCDEFG0123456789_abcdefghijklmnop",
+        "sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
+    ])
+    func removesRecognizableTokens(token: String) {
+        #expect(Redactor().redact("before \(token) after") == "before [redacted] after")
+    }
+
+    @Test(arguments: [
+        #"request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")"#,
+        "curl -H 'Authorization: Bearer $TOKEN'",
+        "Authorization: token <your token>",
+        #"let url = "https://\(user):\(password)@example.com""#,
+        "https://{user}:{password}@example.com",
+    ])
+    func leavesCodeThatOnlyNamesACredential(line: String) {
+        #expect(Redactor().redact(line) == line)
+    }
+
+    @Test func removesCredentialsInHeadersAndURLs() {
+        let redactor = Redactor()
+        #expect(redactor.redact("Authorization: Bearer abc.def") == "Authorization: Bearer [redacted]")
+        #expect(
+            redactor.redact("https://x-access-token:secretvalue@github.com/o/r")
+                == "https://[redacted]@github.com/o/r"
+        )
+    }
+
+    @Test func removesRegisteredSecretsButLeavesCommitHashes() {
+        var redactor = Redactor()
+        let classic = "0123456789012345678901234567890123456789"
+        let sha = "a525d56a525d56a525d56a525d56a525d56a525d"
+        redactor.register(secret: classic)
+        #expect(redactor.redact("\(classic) at \(sha)") == "[redacted] at \(sha)")
+    }
+}
+
+@Suite struct FileLoggerTests {
+    @Test func writesRedactedLinesToADatedFile() async throws {
+        let temporary = try TemporaryDirectory()
+        let logger = FileLogger(directory: temporary.url, now: { Date(timeIntervalSince1970: 1_700_000_000) })
+        await logger.log(.info, "token ghp_0123456789abcdefghij0123456789ABCDEF")
+        await logger.log(.error, "first\nsecond")
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: temporary.url.path)
+        let name = try #require(files.first)
+        #expect(files.count == 1)
+        #expect(name.wholeMatch(of: /prpatrol-2023-11-1[45]\.log/) != nil)
+
+        let lines = try String(contentsOf: temporary.path(name), encoding: .utf8).split(separator: "\n")
+        #expect(lines.count == 3)
+        #expect(lines[0].hasSuffix("INFO token [redacted]"))
+        #expect(lines[1].hasSuffix("ERROR first"))
+        #expect(lines[2] == "    second")
+    }
+}
+
+@Suite struct RootRelocatorTests {
+    private let temporary: TemporaryDirectory
+
+    init() throws {
+        temporary = try TemporaryDirectory()
+        try temporary.write("config", to: "old/config.yaml")
+        try temporary.write("run", to: "old/runs/o/r/meta.json")
+        try temporary.write("mine", to: "old/notes.txt")
+    }
+
+    private func exists(_ relative: String) -> Bool {
+        FileManager.default.fileExists(atPath: temporary.path(relative).path)
+    }
+
+    @Test func movesOnlyPRPatrolsOwnEntries() throws {
+        try RootRelocator.move(from: temporary.path("old"), to: temporary.path("new"))
+        #expect(exists("new/config.yaml"))
+        #expect(exists("new/runs/o/r/meta.json"))
+        #expect(!exists("old/config.yaml"))
+        #expect(exists("old/notes.txt"))
+    }
+
+    @Test func refusesToOverwriteExistingData() throws {
+        try temporary.write("other", to: "new/config.yaml")
+        #expect(throws: RootRelocator.Failure.destinationOccupied(["config.yaml"])) {
+            try RootRelocator.move(from: temporary.path("old"), to: temporary.path("new"))
+        }
+        #expect(exists("old/runs/o/r/meta.json"))
+    }
+
+    @Test(arguments: ["old/inside", "OLD/inside", ""])
+    func refusesNestedDestinations(relative: String) {
+        #expect(throws: RootRelocator.Failure.nested) {
+            try RootRelocator.move(from: temporary.path("old"), to: temporary.url.appending(path: relative))
+        }
+    }
+
+    @Test func refusesTheSameDirectory() {
+        #expect(throws: RootRelocator.Failure.sameDirectory) {
+            try RootRelocator.move(from: temporary.path("old"), to: temporary.path("old"))
+        }
+    }
+}

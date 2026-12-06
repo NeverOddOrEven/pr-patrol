@@ -1,0 +1,413 @@
+import Foundation
+
+// MARK: - Enumerations
+
+public enum AgentKind: String, Codable, Sendable, CaseIterable {
+    case cursor, claude, copilot
+}
+
+public enum SessionMode: String, Codable, Sendable, CaseIterable {
+    case interactive, headless
+}
+
+public enum PostMode: String, Codable, Sendable, CaseIterable {
+    case comment, pending, triage
+}
+
+public enum InteractivePost: String, Codable, Sendable, CaseIterable {
+    case confirm, auto
+}
+
+public enum Severity: String, Codable, Sendable, CaseIterable {
+    case critical, high, medium, low, nit
+}
+
+public enum SleepPolicy: String, Codable, Sendable, CaseIterable {
+    case whileRunning, whileReviewing, never
+}
+
+public enum AuthMethod: String, Codable, Sendable, CaseIterable {
+    case ghCLI, keychainToken
+}
+
+public enum LabelMatch: String, Codable, Sendable, CaseIterable {
+    case all, any
+}
+
+// MARK: - config.yaml (SPEC §4)
+
+public struct Config: Codable, Equatable, Sendable {
+    public var pollIntervalMinutes = 15
+    public var power = PowerConfig()
+    public var notifications = NotificationConfig()
+    public var github = GitHubConfig()
+    public var ownPRs = OwnPRConfig()
+    public var agents = AgentsConfig()
+    public var review = ReviewConfig()
+    public var storage = StorageConfig()
+    public var repositories: [RepositoryConfig] = []
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case pollIntervalMinutes, power, notifications, github, ownPRs, agents, review, storage, repositories
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.pollIntervalMinutes, into: &pollIntervalMinutes)
+        try values.read(.power, into: &power)
+        try values.read(.notifications, into: &notifications)
+        try values.read(.github, into: &github)
+        try values.read(.ownPRs, into: &ownPRs)
+        try values.read(.agents, into: &agents)
+        try values.read(.review, into: &review)
+        try values.read(.storage, into: &storage)
+        try values.read(.repositories, into: &repositories)
+    }
+}
+
+public struct PowerConfig: Codable, Equatable, Sendable {
+    public var preventIdleSleep = SleepPolicy.whileRunning
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case preventIdleSleep
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.preventIdleSleep, into: &preventIdleSleep)
+    }
+}
+
+public struct NotificationConfig: Codable, Equatable, Sendable {
+    public var dockBadge = true
+    public var dockBounce = false
+    public var systemNotifications = false
+    public var events = NotificationEvents()
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case dockBadge, dockBounce, systemNotifications, events
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.dockBadge, into: &dockBadge)
+        try values.read(.dockBounce, into: &dockBounce)
+        try values.read(.systemNotifications, into: &systemNotifications)
+        try values.read(.events, into: &events)
+    }
+}
+
+public struct NotificationEvents: Codable, Equatable, Sendable {
+    public var newPR = true
+    public var prUpdated = true
+    public var threadReply = true
+    public var threadResolved = true
+    public var mentioned = true
+    public var reviewFinished = true
+    public var reviewFailed = true
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case newPR, prUpdated, threadReply, threadResolved, mentioned, reviewFinished, reviewFailed
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.newPR, into: &newPR)
+        try values.read(.prUpdated, into: &prUpdated)
+        try values.read(.threadReply, into: &threadReply)
+        try values.read(.threadResolved, into: &threadResolved)
+        try values.read(.mentioned, into: &mentioned)
+        try values.read(.reviewFinished, into: &reviewFinished)
+        try values.read(.reviewFailed, into: &reviewFailed)
+    }
+}
+
+public struct GitHubConfig: Codable, Equatable, Sendable {
+    public var hosts = [GitHubHost(host: "github.com")]
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case hosts
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.hosts, into: &hosts)
+    }
+}
+
+public struct GitHubHost: Codable, Equatable, Sendable {
+    public var host: String
+    public var auth = AuthMethod.ghCLI
+
+    public init(host: String, auth: AuthMethod = .ghCLI) {
+        self.host = host
+        self.auth = auth
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case host, auth
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        host = try values.decode(String.self, forKey: .host)
+        try values.read(.auth, into: &auth)
+    }
+}
+
+public struct OwnPRConfig: Codable, Equatable, Sendable {
+    public var enabled = true
+    public var requireLabel = false
+    public var includeDrafts = true
+    public var trackAllFeedback = true
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, requireLabel, includeDrafts, trackAllFeedback
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.enabled, into: &enabled)
+        try values.read(.requireLabel, into: &requireLabel)
+        try values.read(.includeDrafts, into: &includeDrafts)
+        try values.read(.trackAllFeedback, into: &trackAllFeedback)
+    }
+}
+
+public struct AgentsConfig: Codable, Equatable, Sendable {
+    public var defaultAgent = AgentKind.cursor
+    public var claude = AgentConfig()
+    public var cursor = AgentConfig()
+    public var copilot = AgentConfig()
+    public var deniedCommands = ["gh", "curl", "wget", "git push"]
+
+    public init() {}
+
+    public subscript(kind: AgentKind) -> AgentConfig {
+        get {
+            switch kind {
+            case .claude: claude
+            case .cursor: cursor
+            case .copilot: copilot
+            }
+        }
+        set {
+            switch kind {
+            case .claude: claude = newValue
+            case .cursor: cursor = newValue
+            case .copilot: copilot = newValue
+            }
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case defaultAgent = "default"
+        case claude, cursor, copilot, deniedCommands
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.defaultAgent, into: &defaultAgent)
+        try values.read(.claude, into: &claude)
+        try values.read(.cursor, into: &cursor)
+        try values.read(.copilot, into: &copilot)
+        try values.read(.deniedCommands, into: &deniedCommands)
+    }
+}
+
+public struct AgentConfig: Codable, Equatable, Sendable {
+    /// `auto`, or an absolute or `~/` path.
+    public var binary = "auto"
+    public var orchestrator = OrchestratorConfig()
+    public var extraArgs: [String] = []
+    public var timeoutMinutes = 60
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case binary, orchestrator, extraArgs, timeoutMinutes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.binary, into: &binary)
+        try values.read(.orchestrator, into: &orchestrator)
+        try values.read(.extraArgs, into: &extraArgs)
+        try values.read(.timeoutMinutes, into: &timeoutMinutes)
+    }
+}
+
+public struct OrchestratorConfig: Codable, Equatable, Sendable {
+    /// Nil leaves the choice to the agent CLI.
+    public var model: String?
+    public var effort = "high"
+    public var context = "default"
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case model, effort, context
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.model, into: &model)
+        try values.read(.effort, into: &effort)
+        try values.read(.context, into: &context)
+    }
+}
+
+public struct ReviewConfig: Codable, Equatable, Sendable {
+    public var mode = SessionMode.interactive
+    public var maxConcurrent = 2
+    public var postMode = PostMode.comment
+    public var interactivePost = InteractivePost.confirm
+    public var minSeverity = Severity.low
+    public var maxInlineComments = 30
+    public var attributionFooter = true
+    public var resolveFixed = true
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case mode, maxConcurrent, postMode, interactivePost, minSeverity, maxInlineComments
+        case attributionFooter, resolveFixed
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.mode, into: &mode)
+        try values.read(.maxConcurrent, into: &maxConcurrent)
+        try values.read(.postMode, into: &postMode)
+        try values.read(.interactivePost, into: &interactivePost)
+        try values.read(.minSeverity, into: &minSeverity)
+        try values.read(.maxInlineComments, into: &maxInlineComments)
+        try values.read(.attributionFooter, into: &attributionFooter)
+        try values.read(.resolveFixed, into: &resolveFixed)
+    }
+}
+
+public struct StorageConfig: Codable, Equatable, Sendable {
+    public var runRetentionDays = 90
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case runRetentionDays
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.runRetentionDays, into: &runRetentionDays)
+    }
+}
+
+public struct RepositoryConfig: Codable, Equatable, Sendable {
+    /// `owner/repo`.
+    public var name: String
+    public var host = "github.com"
+    public var enabled = true
+    public var requiredLabels = ["ready for review"]
+    public var labelMatch = LabelMatch.all
+    public var excludedLabels: [String] = []
+    public var skipDrafts = true
+    public var skipAuthors: [String] = []
+    public var defaultHarness = "deep-review"
+    /// Allow-list; empty allows every harness.
+    public var harnesses: [String] = []
+    public var agentOverrides = SettingsOverride()
+    public var pathExcludes = ["**/*.lock", "vendor/**", "**/*.generated.*"]
+
+    public init(name: String, host: String = "github.com") {
+        self.name = name
+        self.host = host
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, host, enabled, requiredLabels, labelMatch, excludedLabels, skipDrafts, skipAuthors
+        case defaultHarness, harnesses, agentOverrides, pathExcludes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        try values.read(.host, into: &host)
+        try values.read(.enabled, into: &enabled)
+        try values.read(.requiredLabels, into: &requiredLabels)
+        try values.read(.labelMatch, into: &labelMatch)
+        try values.read(.excludedLabels, into: &excludedLabels)
+        try values.read(.skipDrafts, into: &skipDrafts)
+        try values.read(.skipAuthors, into: &skipAuthors)
+        try values.read(.defaultHarness, into: &defaultHarness)
+        try values.read(.harnesses, into: &harnesses)
+        try values.read(.agentOverrides, into: &agentOverrides)
+        try values.read(.pathExcludes, into: &pathExcludes)
+    }
+}
+
+/// One layer of settings precedence: harness defaults, a repository, or a single run.
+public struct SettingsOverride: Codable, Equatable, Sendable {
+    public var agent: AgentKind?
+    public var orchestrator: OrchestratorOverride?
+    public var mode: SessionMode?
+    public var postMode: PostMode?
+
+    public init(
+        agent: AgentKind? = nil,
+        orchestrator: OrchestratorOverride? = nil,
+        mode: SessionMode? = nil,
+        postMode: PostMode? = nil
+    ) {
+        self.agent = agent
+        self.orchestrator = orchestrator
+        self.mode = mode
+        self.postMode = postMode
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agent, orchestrator, mode, postMode
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.agent, into: &agent)
+        try values.read(.orchestrator, into: &orchestrator)
+        try values.read(.mode, into: &mode)
+        try values.read(.postMode, into: &postMode)
+    }
+}
+
+public struct OrchestratorOverride: Codable, Equatable, Sendable {
+    public var model: String?
+    public var effort: String?
+    public var context: String?
+
+    public init(model: String? = nil, effort: String? = nil, context: String? = nil) {
+        self.model = model
+        self.effort = effort
+        self.context = context
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case model, effort, context
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.model, into: &model)
+        try values.read(.effort, into: &effort)
+        try values.read(.context, into: &context)
+    }
+}

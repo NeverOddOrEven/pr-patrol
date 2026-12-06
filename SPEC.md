@@ -30,7 +30,7 @@ Terminology: the **orchestrator** is the single agent session PR Patrol launches
 
 ## 2. Tech constraints
 
-- Swift 6, SwiftUI (AppKit where SwiftUI falls short). Deployment target **macOS 26.0** (my machine runs 26.6.2); use current APIs freely, no back-deployment shims. Requires the matching current Xcode.
+- Swift 6, SwiftUI (AppKit where SwiftUI falls short). Deployment target **macOS 26.0** (my machine runs 26.6.2); use current APIs freely, no back-deployment shims. Requires the matching current Xcode, with its Metal Toolchain component (`xcodebuild -downloadComponent MetalToolchain`) for SwiftTerm, which is pinned to 1.21.0.
 - Swift Package Manager (`Package.swift`, no XcodeGen): logic in a `PRPatrolCore` library, with a thin app target. Provide a `Makefile`: `make build`, `make test`, `make run`, `make install` (copies the .app to `~/Applications`), `make verify-agents` (§7.4).
 - The Makefile assembles the `.app` (Info.plist, icon, resources and dependency resource bundles in `Contents/Resources`, loaded through `Bundle.main`) and signs it. Running from Xcode launches a bare executable, so use `make run` for anything that needs the bundle.
 - Must be a real `.app` bundle with a bundle identifier (needed for the Dock badge, UNUserNotificationCenter, SMAppService). No App Sandbox: the app spawns CLIs and hosts a pseudo-terminal.

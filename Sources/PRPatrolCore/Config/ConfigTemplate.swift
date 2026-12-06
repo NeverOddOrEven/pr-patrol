@@ -1,0 +1,86 @@
+/// The commented `config.yaml` written on first launch. It must decode to `Config()`.
+enum ConfigTemplate {
+    static let text = """
+    # PR Patrol configuration. Edits are picked up while the app runs.
+    # Saving from the app rewrites this file and drops comments.
+
+    pollIntervalMinutes: 15
+
+    power:
+      preventIdleSleep: whileRunning      # whileRunning | whileReviewing | never
+
+    notifications:
+      dockBadge: true
+      dockBounce: false
+      systemNotifications: false          # master switch for pop-ups
+      events:
+        newPR: true
+        prUpdated: true
+        threadReply: true
+        threadResolved: true
+        mentioned: true
+        reviewFinished: true
+        reviewFailed: true
+
+    github:
+      hosts:
+        - host: github.com
+          auth: ghCLI                     # ghCLI | keychainToken
+        # - host: github.example.com      # GitHub Enterprise Server
+        #   auth: ghCLI
+
+    ownPRs:
+      enabled: true
+      requireLabel: false
+      includeDrafts: true
+      trackAllFeedback: true
+
+    agents:
+      default: cursor                     # cursor | claude | copilot
+      claude:
+        binary: auto                      # or a full path
+        orchestrator: { effort: high, context: default }   # add model: to pin one
+        extraArgs: []
+        timeoutMinutes: 60                # headless only
+      cursor:
+        binary: auto
+        orchestrator: { effort: high, context: default }
+        extraArgs: []
+        timeoutMinutes: 60
+      copilot:
+        binary: auto
+        orchestrator: { effort: high, context: default }
+        extraArgs: []
+        timeoutMinutes: 60
+      deniedCommands: [gh, curl, wget, git push]
+
+    review:
+      mode: interactive                   # interactive | headless
+      maxConcurrent: 2
+      postMode: comment                   # comment | pending | triage
+      interactivePost: confirm            # confirm | auto
+      minSeverity: low                    # critical | high | medium | low | nit
+      maxInlineComments: 30
+      attributionFooter: true
+      resolveFixed: true
+
+    storage:
+      runRetentionDays: 90
+
+    repositories: []
+    # repositories:
+    #   - name: owner/repo
+    #     host: github.com
+    #     enabled: true
+    #     requiredLabels: ["ready for review"]
+    #     labelMatch: all                 # all | any
+    #     excludedLabels: []
+    #     skipDrafts: true
+    #     skipAuthors: []
+    #     defaultHarness: deep-review
+    #     harnesses: []                   # allow-list; empty allows all
+    #     agentOverrides: {}              # agent, orchestrator, mode, postMode
+    #     pathExcludes: ["**/*.lock", "vendor/**", "**/*.generated.*"]
+
+    """
+}

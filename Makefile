@@ -1,0 +1,46 @@
+APP_NAME      := PRPatrol
+CONFIG        ?= release
+BUILD_DIR     := build
+APP           := $(BUILD_DIR)/$(APP_NAME).app
+INSTALL_DIR   ?= $(HOME)/Applications
+SIGN_IDENTITY ?= PRPatrol Dev
+
+.PHONY: build test run install verify-agents clean
+
+build:
+	swift build -c $(CONFIG)
+	@set -e; \
+	bin="$$(swift build -c $(CONFIG) --show-bin-path)"; \
+	rm -rf "$(APP)"; \
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"; \
+	cp "$$bin/$(APP_NAME)" "$(APP)/Contents/MacOS/"; \
+	cp Resources/Info.plist "$(APP)/Contents/"; \
+	cp Resources/AppIcon.icns "$(APP)/Contents/Resources/"; \
+	for bundle in "$$bin"/*.bundle; do \
+		if [ -d "$$bundle" ]; then cp -R "$$bundle" "$(APP)/Contents/Resources/"; fi; \
+	done; \
+	if security find-identity -v -p codesigning | grep -qF '"$(SIGN_IDENTITY)"'; then \
+		identity="$(SIGN_IDENTITY)"; \
+	else \
+		identity="-"; echo 'No "$(SIGN_IDENTITY)" certificate found; signing ad-hoc.'; \
+	fi; \
+	codesign --force --sign "$$identity" "$(APP)"; \
+	codesign --verify --strict "$(APP)"; \
+	echo "Built $(APP)"
+
+test:
+	swift test
+
+run: build
+	open "$(APP)"
+
+install: build
+	mkdir -p "$(INSTALL_DIR)"
+	rm -rf "$(INSTALL_DIR)/$(APP_NAME).app"
+	cp -R "$(APP)" "$(INSTALL_DIR)/"
+
+verify-agents:
+	@echo "verify-agents is not implemented until Phase 5." >&2; exit 1
+
+clean:
+	rm -rf "$(BUILD_DIR)" .build

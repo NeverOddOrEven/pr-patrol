@@ -1,0 +1,104 @@
+import Testing
+@testable import PRPatrolCore
+
+private func problems(in yaml: String) -> String {
+    do {
+        _ = try ConfigCodec.decode(yaml)
+        return ""
+    } catch {
+        return error.localizedDescription
+    }
+}
+
+@Suite struct ConfigCodecTests {
+    @Test func firstRunTemplateMatchesTheDefaults() throws {
+        #expect(try ConfigCodec.decode(ConfigTemplate.text) == Config())
+    }
+
+    @Test func omittedSettingsKeepTheirDefaults() throws {
+        let config = try ConfigCodec.decode("""
+        pollIntervalMinutes: 5
+        repositories:
+          - name: org/repo
+        """)
+        #expect(config.pollIntervalMinutes == 5)
+        #expect(config.review == ReviewConfig())
+        #expect(config.agents.deniedCommands == ["gh", "curl", "wget", "git push"])
+        let repository = try #require(config.repositories.first)
+        #expect(repository.host == "github.com")
+        #expect(repository.requiredLabels == ["ready for review"])
+        #expect(repository.skipDrafts)
+    }
+
+    @Test func readsHostsAndRepositoryOverrides() throws {
+        let config = try ConfigCodec.decode("""
+        github:
+          hosts:
+            - host: github.com
+            - host: github.example.com
+              auth: keychainToken
+        agents:
+          default: claude
+          cursor:
+            binary: ~/.local/bin/cursor-agent
+            orchestrator: { model: some-slug }
+        repositories:
+          - name: org/repo
+            host: github.example.com
+            labelMatch: any
+            agentOverrides:
+              agent: cursor
+              orchestrator: { effort: low }
+              postMode: triage
+        """)
+        #expect(config.github.hosts.map(\.auth) == [.ghCLI, .keychainToken])
+        #expect(config.agents.defaultAgent == .claude)
+        #expect(config.agents.cursor.orchestrator.model == "some-slug")
+        #expect(config.agents.cursor.orchestrator.effort == "high")
+        let overrides = try #require(config.repositories.first).agentOverrides
+        #expect(overrides.agent == .cursor)
+        #expect(overrides.orchestrator?.effort == "low")
+        #expect(overrides.postMode == .triage)
+    }
+
+    @Test func encodingRoundTrips() throws {
+        var config = Config()
+        config.agents.claude.orchestrator.model = "opus"
+        config.agents.copilot.extraArgs = ["--flag", "yes", "1"]
+        var repository = RepositoryConfig(name: "org/repo")
+        repository.agentOverrides = SettingsOverride(agent: .claude, mode: .headless)
+        config.repositories = [repository]
+        #expect(try ConfigCodec.decode(ConfigCodec.encode(config)) == config)
+    }
+
+    @Test(arguments: [
+        ("pollIntervalMinute: 5", "unknown key \"pollIntervalMinute\""),
+        ("review: { postmode: triage }", "review: unknown key \"postmode\""),
+        ("review: { postMode: approve }", "review.postMode"),
+        ("pollIntervalMinutes: soon", "pollIntervalMinutes"),
+        ("repositories: [ { host: github.com } ]", "missing required key \"name\""),
+        ("review: [", "Invalid YAML"),
+        ("", "config.yaml is empty"),
+        ("# only a comment", "config.yaml is empty"),
+    ])
+    func rejectsMalformedFiles(yaml: String, expected: String) {
+        #expect(problems(in: yaml).contains(expected))
+    }
+
+    @Test(arguments: [
+        ("pollIntervalMinutes: 0", "pollIntervalMinutes"),
+        ("review: { maxConcurrent: 0 }", "maxConcurrent"),
+        ("agents: { cursor: { binary: cursor-agent } }", "agents.cursor.binary"),
+        ("github: { hosts: [] }", "at least one host"),
+        ("github: { hosts: [ { host: 'https://github.com' } ] }", "bare host name"),
+        ("repositories: [ { name: ../escape } ]", "owner/repo"),
+        ("repositories: [ { name: org/.. } ]", "owner/repo"),
+        ("repositories: [ { name: org/repo, host: other.example.com } ]", "isn't in github.hosts"),
+        ("repositories: [ { name: org/repo }, { name: Org/Repo } ]", "listed twice"),
+        ("repositories: [ { name: org/repo, defaultHarness: ../x } ]", "valid harness id"),
+        ("repositories: [ { name: org/repo, harnesses: [ quick ] } ]", "allow-list"),
+    ])
+    func rejectsInvalidSettings(yaml: String, expected: String) {
+        #expect(problems(in: yaml).contains(expected))
+    }
+}

@@ -1,0 +1,74 @@
+import Foundation
+
+public enum ConfigValidator {
+    public static func problems(in config: Config) -> [String] {
+        var problems: [String] = []
+        func require(_ condition: Bool, _ message: @autoclosure () -> String) {
+            if !condition { problems.append(message()) }
+        }
+
+        require(config.pollIntervalMinutes >= 1, "pollIntervalMinutes must be at least 1.")
+        require(config.review.maxConcurrent >= 1, "review.maxConcurrent must be at least 1.")
+        require(config.review.maxInlineComments >= 0, "review.maxInlineComments can't be negative.")
+        require(config.storage.runRetentionDays >= 0, "storage.runRetentionDays can't be negative.")
+
+        for kind in AgentKind.allCases {
+            let agent = config.agents[kind]
+            require(agent.timeoutMinutes >= 1, "agents.\(kind.rawValue).timeoutMinutes must be at least 1.")
+            require(
+                agent.binary == "auto" || agent.binary.hasPrefix("/") || agent.binary.hasPrefix("~/"),
+                "agents.\(kind.rawValue).binary must be \"auto\" or a full path."
+            )
+        }
+        require(
+            config.agents.deniedCommands.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
+            "agents.deniedCommands can't contain empty entries."
+        )
+
+        var hosts: Set<String> = []
+        require(!config.github.hosts.isEmpty, "github.hosts needs at least one host.")
+        for entry in config.github.hosts {
+            require(isHostName(entry.host), "github.hosts: \"\(entry.host)\" must be a bare host name.")
+            require(hosts.insert(entry.host.lowercased()).inserted, "github.hosts lists \(entry.host) twice.")
+        }
+
+        var repositories: Set<String> = []
+        for repository in config.repositories {
+            let label = "repositories: \(repository.name)"
+            require(isRepositoryName(repository.name), "\(label) must look like owner/repo.")
+            require(
+                hosts.contains(repository.host.lowercased()),
+                "\(label) uses host \(repository.host), which isn't in github.hosts."
+            )
+            require(
+                repositories.insert("\(repository.host)/\(repository.name)".lowercased()).inserted,
+                "\(label) is listed twice."
+            )
+            for harness in [repository.defaultHarness] + repository.harnesses {
+                require(isHarnessID(harness), "\(label): \"\(harness)\" isn't a valid harness id.")
+            }
+            require(
+                repository.harnesses.isEmpty || repository.harnesses.contains(repository.defaultHarness),
+                "\(label): defaultHarness isn't in the harnesses allow-list."
+            )
+        }
+        return problems
+    }
+
+    // Host, owner, repository, and harness names all become path components or URL parts.
+
+    static func isHostName(_ value: String) -> Bool {
+        value.wholeMatch(of: /[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?/) != nil
+    }
+
+    static func isRepositoryName(_ value: String) -> Bool {
+        guard let match = value.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]*\/([A-Za-z0-9._-]+)/) else {
+            return false
+        }
+        return match.1 != "." && match.1 != ".."
+    }
+
+    public static func isHarnessID(_ value: String) -> Bool {
+        value.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil
+    }
+}
