@@ -19,8 +19,11 @@ build:
 	for bundle in "$$bin"/*.bundle; do \
 		if [ -d "$$bundle" ]; then cp -R "$$bundle" "$(APP)/Contents/Resources/"; fi; \
 	done; \
-	if security find-identity -v -p codesigning | grep -qF '"$(SIGN_IDENTITY)"'; then \
+	if [ "$(SIGN_IDENTITY)" = "-" ]; then \
+		identity="-"; \
+	elif security find-identity -v -p codesigning | grep -qF '"$(SIGN_IDENTITY)"'; then \
 		identity="$(SIGN_IDENTITY)"; \
+		echo 'Signing with "$(SIGN_IDENTITY)". If macOS asks about the key, choose Always Allow.'; \
 	else \
 		identity="-"; echo 'No "$(SIGN_IDENTITY)" certificate found; signing ad-hoc.'; \
 	fi; \

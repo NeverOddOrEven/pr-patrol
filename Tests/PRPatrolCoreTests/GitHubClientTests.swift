@@ -1,0 +1,166 @@
+import Foundation
+import Testing
+@testable import PRPatrolCore
+
+private struct StaticTokens: TokenProviding {
+    let value: @Sendable (GitHubHost) -> String
+    func token(for host: GitHubHost) -> String { value(host) }
+    func invalidate(host: String) {}
+}
+
+private actor StubTransport: HTTPTransport {
+    private var responses: [(Int, [String: String], String)]
+    private(set) var requests: [URLRequest] = []
+
+    init(_ responses: [(Int, [String: String], String)]) {
+        self.responses = responses
+    }
+
+    func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        guard !responses.isEmpty else { throw GitHubError.invalidResponse("unexpected request") }
+        let (status, headers, body) = responses.removeFirst()
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
+        return (Data(body.utf8), response)
+    }
+}
+
+private func client(_ transport: StubTransport, host: String = "github.com") -> LiveGitHubClient {
+    LiveGitHubClient(
+        host: GitHubHost(host: host), tokens: StaticTokens { "token-for-\($0.host)" },
+        transport: transport, writeSpacing: .zero
+    )
+}
+
+private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
+
+@Suite struct GitHubClientTests {
+    @Test func derivesEnterpriseURLs() {
+        let cloud = GitHubEndpoints(host: "github.com")
+        #expect(cloud.rest.absoluteString == "https://api.github.com")
+        #expect(cloud.graphQL.absoluteString == "https://api.github.com/graphql")
+        let enterprise = GitHubEndpoints(host: "github.example.com")
+        #expect(enterprise.rest.absoluteString == "https://github.example.com/api/v3")
+        #expect(enterprise.graphQL.absoluteString == "https://github.example.com/api/graphql")
+        #expect(enterprise.cloneURL(for: repo) == "https://github.example.com/o/r.git")
+    }
+
+    @Test func eachHostHasItsOwnTokenAndIdentity() async throws {
+        let transport = StubTransport([
+            (200, [:], #"{"data":{"viewer":{"login":"cloud-me"}}}"#),
+            (200, [:], #"{"data":{"viewer":{"login":"work-me"}}}"#),
+        ])
+        #expect(try await client(transport).viewerLogin() == "cloud-me")
+        #expect(try await client(transport, host: "ghe.example.com").viewerLogin() == "work-me")
+        let requests = await transport.requests
+        #expect(requests.map { $0.url?.host } == ["api.github.com", "ghe.example.com"])
+        #expect(requests.map { $0.value(forHTTPHeaderField: "Authorization") } == [
+            "Bearer token-for-github.com", "Bearer token-for-ghe.example.com",
+        ])
+    }
+
+    @Test func paginatesThePullRequestList() async throws {
+        func page(_ number: Int, next: Bool) -> String {
+            """
+            {"data":{"repository":{"viewerPermission":"WRITE","pullRequests":{
+              "pageInfo":{"hasNextPage":\(next),"endCursor":"c\(number)"},
+              "nodes":[{"number":\(number),"title":"t","url":"u","author":null,"isDraft":false,
+                "labels":{"nodes":[{"name":"x"}]},"headRefOid":"h","headRefName":"f","baseRefName":"main",
+                "baseRefOid":"b","updatedAt":"2026-01-01T00:00:00Z","createdAt":"2026-01-01T00:00:00Z",
+                "headRepository":null,"reviewDecision":null}]}},
+              "rateLimit":{"remaining":42,"resetAt":"2026-01-01T01:00:00Z","cost":1}}}
+            """
+        }
+        let transport = StubTransport([(200, [:], page(1, next: true)), (200, [:], page(2, next: false))])
+        let subject = client(transport)
+        let snapshot = try await subject.openPullRequests(in: repo)
+        #expect(snapshot.pullRequests.map(\.number) == [1, 2])
+        #expect(snapshot.pullRequests[0].author == "ghost")
+        #expect(await subject.rateLimit()?.remaining == 42)
+        let second = try #require(await transport.requests.last?.httpBody)
+        #expect(String(decoding: second, as: UTF8.self).contains(#""cursor":"c1""#))
+    }
+
+    @Test func retriesOnceWithAFreshTokenAfter401() async throws {
+        let transport = StubTransport([(401, [:], "{}"), (401, [:], "{}")])
+        await #expect(throws: GitHubError.unauthorized(host: "github.com")) {
+            try await client(transport).viewerLogin()
+        }
+        #expect(await transport.requests.count == 2)
+    }
+
+    @Test func recognizesSingleSignOnRateLimitAndValidationFailures() async {
+        let cases: [(Int, [String: String], String, GitHubError)] = [
+            (403, ["X-GitHub-SSO": "required; url=https://sso.example"], "{}", .ssoRequired(url: "https://sso.example")),
+            (403, ["X-RateLimit-Remaining": "0"], "{}", .rateLimited(resetAt: nil)),
+            (403, [:], #"{"message":"no"}"#, .forbidden("no")),
+            (422, [:], #"{"message":"Unprocessable","errors":["line must be part of the diff"]}"#, .validationFailed("Unprocessable; line must be part of the diff")),
+            (200, [:], #"{"data":null,"errors":[{"message":"Resource protected by organization SAML enforcement.","type":"FORBIDDEN"}]}"#, .ssoRequired(url: nil)),
+        ]
+        for (status, headers, body, expected) in cases {
+            await #expect(throws: expected) {
+                try await client(StubTransport([(status, headers, body)])).viewerLogin()
+            }
+        }
+    }
+
+    @Test func sendsTheReviewPayloadAsGitHubExpectsIt() async throws {
+        let transport = StubTransport([(200, [:], #"{"id":7,"state":"COMMENTED","html_url":"u"}"#)])
+        let request = ReviewRequest(commitID: "abc", body: "b", event: "COMMENT", comments: [
+            ReviewCommentDraft(path: "f", line: 3, side: "RIGHT", startLine: 2, startSide: "RIGHT", body: "c"),
+        ])
+        let created = try await client(transport).createReview(request, on: PRRef(repo: repo, number: 5))
+        #expect(created.databaseId == 7)
+        let sent = try #require(await transport.requests.first)
+        #expect(sent.url?.absoluteString == "https://api.github.com/repos/o/r/pulls/5/reviews")
+        let json = try #require(try JSONSerialization.jsonObject(with: sent.httpBody!) as? [String: Any])
+        #expect(json["commit_id"] as? String == "abc")
+        let comment = try #require((json["comments"] as? [[String: Any]])?.first)
+        #expect(comment["start_line"] as? Int == 2)
+        #expect(comment["start_side"] as? String == "RIGHT")
+    }
+}
+
+@Suite struct ProcessRunnerTests {
+    private let runner = SystemProcessRunner()
+
+    @Test func passesArgumentsWithoutAShell() async throws {
+        let result = try await runner.run(ProcessSpec(executable: "/bin/echo", arguments: ["$(id)", "; true"]))
+        #expect(result.outputText == "$(id) ; true\n")
+        #expect(result.succeeded)
+    }
+
+    @Test func capturesStatusInputAndLargeOutput() async throws {
+        let input = Data(String(repeating: "x", count: 1_000_000).utf8)
+        let result = try await runner.run(ProcessSpec(executable: "/bin/cat", input: input))
+        #expect(result.standardOutput == input)
+        #expect(try await runner.run(ProcessSpec(executable: "/usr/bin/false")).status == 1)
+    }
+
+    @Test func timesOutAndTakesTheWholeGroupWithIt() async throws {
+        let started = ContinuousClock.now
+        let result = try await runner.run(
+            ProcessSpec(executable: "/bin/sh", arguments: ["-c", "sleep 30 & sleep 30"]), timeout: .milliseconds(300)
+        )
+        #expect(result.timedOut)
+        #expect(ContinuousClock.now - started < .seconds(10))
+    }
+
+    @Test func refusesToRunWhenTheDirectoryIsMissing() async {
+        await #expect(throws: ProcessFailure.self) {
+            try await runner.run(ProcessSpec(executable: "/bin/pwd", currentDirectory: URL(filePath: "/nonexistent-dir")))
+        }
+    }
+
+    @Test func parsesOutputBetweenMarkers() {
+        #expect(LoginShell.between("M", in: "Restored session\nMvalueM\nSaving") == "value")
+        #expect(LoginShell.between("M", in: "noise M only") == nil)
+    }
+
+    @Test func findsExecutablesThroughTheLoginShell() async {
+        let shell = LoginShell(shell: "/bin/zsh")
+        #expect(await shell.locate("git")?.hasSuffix("/git") == true)
+        #expect(await shell.locate("definitely-not-a-command-xyz") == nil)
+        #expect(await shell.environment()["PATH"]?.isEmpty == false)
+    }
+}

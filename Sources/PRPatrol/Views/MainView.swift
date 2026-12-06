@@ -3,7 +3,7 @@ import SwiftUI
 
 enum SidebarItem: Hashable {
     case needsAttention, myPRs, allEligible, sessions, history
-    case repository(host: String, name: String)
+    case repository(key: String, name: String)
 
     var title: String {
         switch self {
@@ -26,50 +26,36 @@ enum SidebarItem: Hashable {
         case .repository: "folder"
         }
     }
+
+    var filter: PRFilter {
+        switch self {
+        case .needsAttention: .needsAttention
+        case .myPRs: .myPRs
+        case .allEligible: .allEligible
+        case .sessions: .sessions
+        case .history: .history
+        case .repository(let key, _): .repository(key: key)
+        }
+    }
 }
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
-    @State private var selection: SidebarItem? = .needsAttention
 
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            List(selection: $selection) {
-                Section {
-                    row(.needsAttention)
-                    row(.myPRs)
-                    row(.allEligible)
-                }
-                ForEach(model.config.github.hosts, id: \.host) { host in
-                    let repositories = model.config.repositories.filter {
-                        $0.host.caseInsensitiveCompare(host.host) == .orderedSame
-                    }
-                    if !repositories.isEmpty {
-                        Section(host.host) {
-                            ForEach(repositories, id: \.name) { repository in
-                                row(.repository(host: repository.host, name: repository.name))
-                            }
-                        }
-                    }
-                }
-                Section {
-                    row(.sessions)
-                    row(.history)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 190, ideal: 220)
+        } content: {
+            PRListView()
+                .navigationSplitViewColumnWidth(min: 300, ideal: 380)
         } detail: {
-            VStack(spacing: 0) {
-                if let error = model.configState.error {
-                    ConfigErrorBanner(message: error)
-                }
-                ContentUnavailableView(
-                    (selection ?? .needsAttention).title,
-                    systemImage: (selection ?? .needsAttention).symbol,
-                    description: Text(emptyDescription)
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let overview = model.selectedOverview {
+                PRDetailView(overview: overview)
+                    .id(overview.id)
+            } else {
+                ContentUnavailableView("No pull request selected", systemImage: "arrow.triangle.pull")
             }
         }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
@@ -78,15 +64,41 @@ struct MainView: View {
             Text(model.failure ?? "")
         }
     }
+}
 
-    private var emptyDescription: String {
-        model.config.repositories.isEmpty
-            ? "Add repositories to config.yaml. Pull requests appear once polling is built."
-            : "Pull requests appear once polling is built."
+private struct Sidebar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List(selection: Binding(get: { model.sidebar }, set: { if let item = $0 { model.sidebar = item } })) {
+            Section {
+                row(.needsAttention)
+                row(.myPRs)
+                row(.allEligible)
+            }
+            ForEach(model.config.github.hosts, id: \.host) { host in
+                let repositories = model.config.repositories.filter {
+                    $0.host.caseInsensitiveCompare(host.host) == .orderedSame
+                }
+                if !repositories.isEmpty {
+                    Section(host.host) {
+                        ForEach(repositories, id: \.name) { repository in
+                            row(.repository(key: RepoRef(repository).key, name: repository.name))
+                        }
+                    }
+                }
+            }
+            Section {
+                row(.sessions)
+                row(.history)
+            }
+        }
     }
 
     private func row(_ item: SidebarItem) -> some View {
-        Label(item.title, systemImage: item.symbol).tag(item)
+        Label(item.title, systemImage: item.symbol)
+            .badge(item == .history ? 0 : model.overviews(in: item).count)
+            .tag(item)
     }
 }
 
@@ -95,20 +107,29 @@ struct ConfigErrorBanner: View {
     let message: String
 
     var body: some View {
-        HStack(alignment: .top) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.yellow)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("config.yaml has an error. Still using the last valid settings.")
-                    .bold()
-                Text(message)
-                    .font(.callout.monospaced())
-                    .textSelection(.enabled)
-            }
-            Spacer()
+        Banner(symbol: "exclamationmark.triangle.fill", tint: .yellow) {
+            Text("config.yaml has an error. Still using the last valid settings.").bold()
+            Text(message).font(.callout.monospaced()).textSelection(.enabled)
+        } actions: {
             Button("Open config.yaml") { model.openConfigFile() }
         }
-        .padding()
-        .background(.yellow.opacity(0.12))
+    }
+}
+
+struct Banner<Content: View, Actions: View>: View {
+    let symbol: String
+    let tint: Color
+    @ViewBuilder let content: Content
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        HStack(alignment: .top) {
+            Image(systemName: symbol).foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 4) { content }
+            Spacer()
+            actions
+        }
+        .padding(10)
+        .background(tint.opacity(0.12))
     }
 }

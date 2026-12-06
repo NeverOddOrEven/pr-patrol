@@ -1,0 +1,215 @@
+import Foundation
+import GRDB
+
+public struct RepoRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "repos"
+    public var key: String
+    public var host: String
+    public var name: String
+    public var lastPollAt: Date?
+    public var lastError: String?
+    public var viewerLogin: String?
+    public var viewerPermission: String?
+}
+
+public struct PRRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord, Identifiable {
+    public static let databaseTableName = "prs"
+    public var key: String
+    public var repoKey: String
+    public var host: String
+    public var repo: String
+    public var number: Int
+    public var title: String
+    public var url: String
+    public var author: String
+    public var isMine: Bool
+    public var headSha: String
+    public var headRef: String
+    public var baseRef: String
+    public var baseSha: String
+    public var headRepository: String?
+    public var isDraft: Bool
+    public var labels: [String]
+    public var state: PullRequestState
+    public var eligible: Bool
+    public var exclusion: String?
+    public var createdAt: Date
+    public var updatedAt: Date
+    public var reviewDecision: String?
+    /// The latest discussion fetched, if any.
+    public var detail: PullRequestDetail?
+    public var diffFingerprint: String?
+    public var lastSeenFingerprint: String?
+    public var lastReviewedFingerprint: String?
+    public var lastReviewedSha: String?
+    /// The head and base the fingerprint was computed for.
+    public var fingerprintedRevision: String?
+
+    public var id: String { key }
+
+    public var ref: PRRef {
+        let parts = repo.split(separator: "/", maxSplits: 1).map(String.init)
+        return PRRef(repo: RepoRef(host: host, owner: parts[0], name: parts.count > 1 ? parts[1] : ""), number: number)
+    }
+
+    public init(ref: PRRef, summary: PullRequestSummary, eligibility: Eligibility) {
+        key = ref.key
+        repoKey = ref.repo.key
+        host = ref.repo.host
+        repo = ref.repo.fullName
+        number = ref.number
+        title = summary.title
+        url = summary.url
+        author = summary.author
+        isMine = eligibility.isMine
+        headSha = summary.headOid
+        headRef = summary.headRefName
+        baseRef = summary.baseRefName
+        baseSha = summary.baseOid
+        headRepository = summary.headRepository
+        isDraft = summary.isDraft
+        labels = summary.labels
+        state = .open
+        eligible = eligibility.isEligible
+        exclusion = eligibility.exclusion
+        createdAt = summary.createdAt
+        updatedAt = summary.updatedAt
+        reviewDecision = summary.reviewDecision
+    }
+
+    public var revision: String { "\(headSha) \(baseRef)" }
+}
+
+public struct ThreadRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "threads"
+    public var threadId: String
+    public var prKey: String
+    public var origin: ThreadOrigin
+    public var isResolved: Bool
+    public var lastCommentId: String?
+    public var resolvedByPRPatrol: Bool
+    /// Set once the quoted code of a PR Patrol finding has changed, after which a match is a new problem.
+    public var quoteChanged: Bool
+
+    public init(
+        threadId: String, prKey: String, origin: ThreadOrigin, isResolved: Bool,
+        lastCommentId: String? = nil, resolvedByPRPatrol: Bool = false, quoteChanged: Bool = false
+    ) {
+        self.threadId = threadId
+        self.prKey = prKey
+        self.origin = origin
+        self.isResolved = isResolved
+        self.lastCommentId = lastCommentId
+        self.resolvedByPRPatrol = resolvedByPRPatrol
+        self.quoteChanged = quoteChanged
+    }
+}
+
+public struct EventRecord: Codable, Equatable, Sendable, FetchableRecord, MutablePersistableRecord, Identifiable {
+    public static let databaseTableName = "events"
+    public var id: Int64?
+    public var prKey: String
+    public var type: EventType
+    public var actor: String?
+    public var summary: String
+    public var threadId: String?
+    public var createdAt: Date
+    public var seenAt: Date?
+
+    public mutating func didInsert(_ inserted: InsertionSuccess) {
+        id = inserted.rowID
+    }
+}
+
+public enum RunStatus: String, Codable, Sendable {
+    case preparing, queued, running, findingsReady, posted, finished, failed, cancelled
+
+    public var isActive: Bool { self == .preparing || self == .queued || self == .running }
+}
+
+public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord, Identifiable {
+    public static let databaseTableName = "runs"
+    public var id: String
+    public var prKey: String
+    public var harnessId: String
+    public var harnessSha: String
+    public var agent: AgentKind
+    public var mode: SessionMode
+    public var sessionId: String?
+    public var modelRequested: String?
+    public var modelReported: String?
+    public var effort: String
+    public var context: String
+    public var postMode: PostMode
+    public var status: RunStatus
+    public var startedAt: Date
+    public var endedAt: Date?
+    public var headSha: String
+    public var reviewId: Int?
+    public var error: String?
+
+    public init(
+        id: String, prKey: String, harnessId: String, harnessSha: String = "", agent: AgentKind,
+        mode: SessionMode, sessionId: String? = nil, modelRequested: String? = nil, effort: String = "high",
+        context: String = "default", postMode: PostMode = .comment, status: RunStatus = .preparing,
+        startedAt: Date, headSha: String
+    ) {
+        self.id = id
+        self.prKey = prKey
+        self.harnessId = harnessId
+        self.harnessSha = harnessSha
+        self.agent = agent
+        self.mode = mode
+        self.sessionId = sessionId
+        self.modelRequested = modelRequested
+        self.effort = effort
+        self.context = context
+        self.postMode = postMode
+        self.status = status
+        self.startedAt = startedAt
+        self.headSha = headSha
+    }
+}
+
+public enum FindingStatus: String, Codable, Sendable {
+    case posted, overflow, skipped, duplicate, dismissed, triagedOut
+}
+
+public struct FindingRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "findings"
+    public var runId: String
+    public var findingId: String
+    public var prKey: String
+    public var fingerprint: String
+    public var path: String
+    public var requestedLine: Int
+    public var postedLine: Int?
+    public var anchorCorrected: Bool
+    public var severity: Severity
+    public var category: String
+    public var quote: String
+    public var status: FindingStatus
+    public var commentId: Int?
+    public var threadId: String?
+
+    public init(
+        runId: String, findingId: String, prKey: String, fingerprint: String, path: String,
+        requestedLine: Int, postedLine: Int? = nil, anchorCorrected: Bool = false, severity: Severity,
+        category: String, quote: String, status: FindingStatus, commentId: Int? = nil, threadId: String? = nil
+    ) {
+        self.runId = runId
+        self.findingId = findingId
+        self.prKey = prKey
+        self.fingerprint = fingerprint
+        self.path = path
+        self.requestedLine = requestedLine
+        self.postedLine = postedLine
+        self.anchorCorrected = anchorCorrected
+        self.severity = severity
+        self.category = category
+        self.quote = quote
+        self.status = status
+        self.commentId = commentId
+        self.threadId = threadId
+    }
+}

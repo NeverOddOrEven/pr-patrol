@@ -5,12 +5,21 @@ import SwiftUI
 final class AppModel {
     private(set) var paths: AppPaths
     private(set) var configState = ConfigState()
+    private(set) var overviews: [PROverview] = []
+    private(set) var repoRecords: [RepoRecord] = []
+    private(set) var pollStatus = PollStatus()
+    var sidebar: SidebarItem = .needsAttention
+    var selectedPR: String?
+    var detailTab: DetailTab = .overview
     /// A failed startup or user action, shown until dismissed.
     var failure: String?
 
+    @ObservationIgnored private(set) var services: Services?
+    @ObservationIgnored private var scheduler: PollScheduler?
     @ObservationIgnored private var store: ConfigStore
     @ObservationIgnored private var logger: FileLogger
-    @ObservationIgnored private var subscription: Task<Void, Never>?
+    @ObservationIgnored private var subscriptions: [Task<Void, Never>] = []
+    @ObservationIgnored private var monitor: SessionMonitor?
 
     /// Also settable for one launch with `-prpatrolHome <path>`.
     private static let homeKey = "prpatrolHome"
@@ -26,25 +35,166 @@ final class AppModel {
         logger = FileLogger(directory: paths.logs)
     }
 
+    // MARK: Lifecycle
+
     func start() async {
         do {
             let state = try await store.start()
             configState = state
             await logger.log(.info, "PR Patrol started. Home: \(paths.root.path)")
             await report(state)
+            let services = try Services(paths: paths, configStore: store, logger: logger)
+            self.services = services
+            try await services.state.failInterruptedRuns(at: Date())
         } catch {
             await fail("Couldn't open the PR Patrol home at \(paths.root.path): \(error.localizedDescription)")
             return
         }
+        await reload()
+        await startPolling()
         let states = await store.states()
-        subscription = Task { [weak self] in
+        subscriptions.append(Task { [weak self] in
             for await state in states {
                 guard let self, state != configState else { continue }
                 configState = state
                 await report(state)
+                await scheduler?.reschedule()
+                await reload()
+            }
+        })
+    }
+
+    private func startPolling() async {
+        let configStore = store
+        let scheduler = PollScheduler(
+            interval: { Double(await configStore.current.config.pollIntervalMinutes) * 60 },
+            poll: { [weak self] in await self?.performPoll() ?? PollOutcome(failed: false) }
+        )
+        self.scheduler = scheduler
+        let statuses = await scheduler.states()
+        subscriptions.append(Task { [weak self] in
+            for await status in statuses {
+                guard let self else { return }
+                if status.inhibitors != pollStatus.inhibitors {
+                    let reasons = status.inhibitors.map(\.rawValue).sorted().joined(separator: ", ")
+                    await logger.log(.info, reasons.isEmpty ? "Polling resumed." : "Polling paused: \(reasons).")
+                }
+                pollStatus = status
+            }
+        })
+        monitor = SessionMonitor { inhibitor, active in
+            Task { await scheduler.set(inhibitor, active: active) }
+        }
+        await scheduler.start()
+    }
+
+    private func stopServices() async {
+        subscriptions.forEach { $0.cancel() }
+        subscriptions = []
+        monitor?.stop()
+        monitor = nil
+        await scheduler?.stop()
+        scheduler = nil
+        await store.stop()
+        services = nil
+        overviews = []
+        repoRecords = []
+        selectedPR = nil
+    }
+
+    func changeHome(to destination: URL, movingData: Bool) async {
+        await stopServices()
+        do {
+            if movingData {
+                try RootRelocator.move(from: paths.root, to: destination)
+            }
+            paths = AppPaths(root: destination)
+            UserDefaults.standard.set(destination.path, forKey: Self.homeKey)
+        } catch {
+            await fail("Couldn't change the PR Patrol home: \(error.localizedDescription)")
+        }
+        store = ConfigStore(paths: paths)
+        logger = FileLogger(directory: paths.logs)
+        configState = ConfigState()
+        await start()
+    }
+
+    // MARK: Polling
+
+    func refresh() {
+        Task { await scheduler?.pollNow() }
+    }
+
+    private func performPoll() async -> PollOutcome {
+        guard let services else { return PollOutcome(failed: false) }
+        let config = await services.configStore.current.config
+        let results = await services.engine.poll(config: config)
+        for result in results {
+            if let error = result.error {
+                await services.logger.log(.error, "Polling \(result.repo.fullName) failed: \(error)")
             }
         }
+        await reload()
+        announce(results)
+        return PollOutcome(
+            failed: results.contains { $0.error != nil },
+            rateLimit: results.compactMap(\.rateLimit).min { $0.remaining < $1.remaining }
+        )
     }
+
+    private func announce(_ results: [RepoPollResult]) {
+        let news = results.filter { !$0.isFirstSync }.flatMap(\.events)
+        if !news.isEmpty, config.notifications.dockBounce {
+            NSApp.requestUserAttention(.informationalRequest)
+        }
+    }
+
+    func reload() async {
+        guard let services else { return }
+        do {
+            overviews = try await services.state.overviews()
+            repoRecords = try await services.state.repos()
+        } catch {
+            await fail("Couldn't read the state database: \(error.localizedDescription)")
+        }
+        updateDockBadge()
+    }
+
+    private func updateDockBadge() {
+        let count = overviews.count { !$0.unseen.isEmpty }
+        NSApp.dockTile.badgeLabel = config.notifications.dockBadge && count > 0 ? String(count) : nil
+    }
+
+    // MARK: Selection
+
+    var selectedOverview: PROverview? {
+        overviews.first { $0.id == selectedPR }
+    }
+
+    func overviews(in item: SidebarItem) -> [PROverview] {
+        // The selected PR stays listed after reading it removes it from a filter.
+        overviews.filter { item.filter.includes($0, hasSession: hasSession($0.id)) || ($0.id == selectedPR && item == sidebar) }
+    }
+
+    func hasSession(_ prKey: String) -> Bool {
+        false
+    }
+
+    func markSeen(_ prKey: String) {
+        Task {
+            try? await services?.state.markSeen(prKey: prKey, at: Date())
+            await reload()
+        }
+    }
+
+    func markAllSeen() {
+        Task {
+            try? await services?.state.markAllSeen(at: Date())
+            await reload()
+        }
+    }
+
+    // MARK: Configuration
 
     func update(_ change: @escaping @Sendable (inout Config) -> Void) {
         Task {
@@ -69,23 +219,7 @@ final class AppModel {
         )
     }
 
-    func changeHome(to destination: URL, movingData: Bool) async {
-        subscription?.cancel()
-        await store.stop()
-        do {
-            if movingData {
-                try RootRelocator.move(from: paths.root, to: destination)
-            }
-            paths = AppPaths(root: destination)
-            UserDefaults.standard.set(destination.path, forKey: Self.homeKey)
-        } catch {
-            await fail("Couldn't change the PR Patrol home: \(error.localizedDescription)")
-        }
-        store = ConfigStore(paths: paths)
-        logger = FileLogger(directory: paths.logs)
-        configState = ConfigState()
-        await start()
-    }
+    // MARK: Helpers
 
     func openConfigFile() {
         NSWorkspace.shared.open(paths.configFile)
@@ -93,6 +227,12 @@ final class AppModel {
 
     func reveal(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    /// Opens only web links: URLs here arrive from GitHub.
+    func openWeb(_ string: String) {
+        guard let url = URL(string: string), url.scheme == "https" else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private func report(_ state: ConfigState) async {
@@ -103,8 +243,30 @@ final class AppModel {
         }
     }
 
-    private func fail(_ message: String) async {
+    func fail(_ message: String) async {
         failure = message
         await logger.log(.error, message)
+    }
+}
+
+// MARK: - GitHub settings
+
+extension AppModel {
+    func forgetGitHubIdentity(host: String) async {
+        await services?.tokens.invalidate(host: host)
+        await services?.clients.reset()
+    }
+
+    func testConnection(_ host: GitHubHost) async -> String {
+        guard let services else { return "PR Patrol hasn't finished starting." }
+        await forgetGitHubIdentity(host: host.host)
+        do {
+            let client = await services.clients.client(for: host)
+            let login = try await client.viewerLogin()
+            let version = try await client.serverVersion()
+            return "Signed in as \(login)." + (version.map { " GitHub Enterprise Server \($0)." } ?? "")
+        } catch {
+            return error.localizedDescription
+        }
     }
 }

@@ -1,0 +1,206 @@
+import Foundation
+
+/// Computes the fingerprint of a PR's change content (SPEC §5).
+public protocol ChangeFingerprinting: Sendable {
+    func fingerprint(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) async throws -> String
+}
+
+/// Hears about PRs that were closed or merged.
+public protocol ClosedPRHandling: Sendable {
+    func pullRequestClosed(_ pr: PRRef) async
+}
+
+public struct PolledEvent: Equatable, Sendable {
+    public var pr: PRRef
+    public var title: String
+    public var event: PatrolEvent
+}
+
+public struct RepoPollResult: Sendable {
+    public var repo: RepoRef
+    public var events: [PolledEvent] = []
+    /// The first sync of a repository shows what is there without interrupting.
+    public var isFirstSync = false
+    public var error: String?
+    public var rateLimit: RateLimit?
+}
+
+public actor SyncEngine {
+    private let store: StateStore
+    private let clients: any GitHubClientProviding
+    private let fingerprinter: (any ChangeFingerprinting)?
+    private let closedHandler: (any ClosedPRHandling)?
+    private let now: @Sendable () -> Date
+
+    public init(
+        store: StateStore,
+        clients: any GitHubClientProviding,
+        fingerprinter: (any ChangeFingerprinting)? = nil,
+        closedHandler: (any ClosedPRHandling)? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.store = store
+        self.clients = clients
+        self.fingerprinter = fingerprinter
+        self.closedHandler = closedHandler
+        self.now = now
+    }
+
+    public func poll(config: Config) async -> [RepoPollResult] {
+        var results: [RepoPollResult] = []
+        for repository in config.repositories where repository.enabled {
+            if Task.isCancelled { break }
+            results.append(await poll(repository, config: config))
+        }
+        return results
+    }
+
+    public func poll(_ repository: RepositoryConfig, config: Config) async -> RepoPollResult {
+        let repo = RepoRef(repository)
+        var result = RepoPollResult(repo: repo)
+        var record = (try? await store.repo(repo.key))
+            ?? RepoRecord(key: repo.key, host: repo.host, name: repo.fullName)
+        guard let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(repo.host) == .orderedSame }) else {
+            result.error = "\(repo.host) isn't in github.hosts."
+            return result
+        }
+        let client = await clients.client(for: host)
+        result.isFirstSync = record.lastPollAt == nil
+        let previousPoll = record.lastPollAt
+        let started = now()
+        do {
+            let viewer = try await client.viewerLogin()
+            let snapshot = try await client.openPullRequests(in: repo)
+            let known = try await store.prs(inRepo: repo.key)
+            let byNumber = Dictionary(uniqueKeysWithValues: known.map { ($0.number, $0) })
+
+            var evaluated: [(summary: PullRequestSummary, eligibility: Eligibility)] = []
+            var needsDetail: [Int] = []
+            for summary in snapshot.pullRequests {
+                let eligibility = Eligibility.evaluate(summary, repository: repository, ownPRs: config.ownPRs, viewer: viewer)
+                evaluated.append((summary, eligibility))
+                var tracked = false
+                if let previous = byNumber[summary.number] {
+                    tracked = !(try await store.threads(prKey: previous.key)).isEmpty
+                }
+                if eligibility.isEligible || tracked { needsDetail.append(summary.number) }
+            }
+
+            let open = Set(snapshot.pullRequests.map(\.number))
+            var dropped: [PRRecord] = []
+            for previous in known where previous.state == .open && !open.contains(previous.number) {
+                dropped.append(previous)
+            }
+            let fetched = try await client.pullRequestDetails(needsDetail + dropped.map(\.number), in: repo)
+            let details = Dictionary(fetched.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+
+            for (summary, eligibility) in evaluated {
+                let ref = PRRef(repo: repo, number: summary.number)
+                let previous = byNumber[summary.number]
+                let events = try await process(
+                    ref: ref, summary: summary, eligibility: eligibility, previous: previous,
+                    detail: details[summary.number], viewer: viewer, host: host, config: config,
+                    previousPoll: previousPoll
+                )
+                result.events += events.map { PolledEvent(pr: ref, title: summary.title, event: $0) }
+            }
+
+            for previous in dropped {
+                // Without an answer the PR is left as it was and asked about again next time.
+                guard let detail = details[previous.number], detail.state != .open else { continue }
+                var closed = previous
+                closed.state = detail.state
+                closed.eligible = false
+                closed.detail = detail
+                let threads = try await store.threads(prKey: previous.key)
+                let followed = previous.eligible || !threads.isEmpty
+                let event = PatrolEvent(
+                    detail.state == .merged ? .merged : .closed,
+                    summary: detail.state == .merged ? "Merged" : "Closed"
+                )
+                try await store.commit(pr: closed, threads: [], seen: [], events: followed ? [event] : [], at: now())
+                if followed {
+                    result.events.append(PolledEvent(pr: previous.ref, title: previous.title, event: event))
+                }
+                await closedHandler?.pullRequestClosed(previous.ref)
+            }
+
+            record.lastPollAt = started
+            record.lastError = nil
+            record.viewerLogin = viewer
+            record.viewerPermission = snapshot.viewerPermission
+        } catch {
+            result.error = error.localizedDescription
+            record.lastError = error.localizedDescription
+        }
+        result.rateLimit = await client.rateLimit()
+        do {
+            try await store.save(record)
+        } catch {
+            result.error = error.localizedDescription
+        }
+        return result
+    }
+
+    private func process(
+        ref: PRRef, summary: PullRequestSummary, eligibility: Eligibility, previous: PRRecord?,
+        detail: PullRequestDetail?, viewer: String, host: GitHubHost, config: Config, previousPoll: Date?
+    ) async throws -> [PatrolEvent] {
+        var record = PRRecord(ref: ref, summary: summary, eligibility: eligibility)
+        if let previous {
+            record.detail = previous.detail
+            record.diffFingerprint = previous.diffFingerprint
+            record.lastSeenFingerprint = previous.lastSeenFingerprint
+            record.lastReviewedFingerprint = previous.lastReviewedFingerprint
+            record.lastReviewedSha = previous.lastReviewedSha
+            record.fingerprintedRevision = previous.fingerprintedRevision
+        }
+
+        var events: [PatrolEvent] = []
+        let reopened = previous.map { $0.state != .open } ?? false
+        // Opening or labelling your own PR is your doing, so it isn't news.
+        if eligibility.isEligible, !eligibility.isMine, previous?.eligible != true || reopened {
+            events.append(PatrolEvent(.newEligible, actor: summary.author, summary: "Ready for review"))
+        }
+
+        if let fingerprinter, eligibility.isEligible, record.fingerprintedRevision != record.revision {
+            // A failure leaves the revision unrecorded, so the next poll tries again.
+            if let fingerprint = try? await fingerprinter.fingerprint(
+                for: ref, host: host, baseRef: summary.baseRefName, headSha: summary.headOid
+            ) {
+                let baseline = record.lastReviewedFingerprint ?? record.lastSeenFingerprint
+                // A change of mind about the same content (a rebase, or a revert to it) stays quiet.
+                let changed = baseline != nil && fingerprint != baseline && fingerprint != record.diffFingerprint
+                if changed, !events.contains(where: { $0.type == .newEligible }) {
+                    events.append(PatrolEvent(.updated, summary: "The change was updated"))
+                }
+                record.diffFingerprint = fingerprint
+                record.lastSeenFingerprint = fingerprint
+                record.fingerprintedRevision = record.revision
+            }
+        }
+
+        var tracked: [TrackedThread] = []
+        var seen: Set<String> = []
+        if let detail {
+            let threads = try await store.threads(prKey: ref.key)
+            let known = Dictionary(uniqueKeysWithValues: threads.map {
+                ($0.threadId, TrackedThread(threadID: $0.threadId, origin: $0.origin, isResolved: $0.isResolved))
+            })
+            let output = EventDiffer.diff(.init(
+                detail: detail, viewer: viewer, isMine: eligibility.isMine, isEligible: eligibility.isEligible,
+                trackAllFeedback: config.ownPRs.trackAllFeedback, known: known,
+                seen: try await store.seenItems(prKey: ref.key),
+                baseline: previous?.detail == nil ? (previousPoll ?? .distantFuture) : nil,
+                resolvedByPRPatrol: Set(threads.filter(\.resolvedByPRPatrol).map(\.threadId))
+            ))
+            record.detail = detail
+            tracked = output.tracked
+            seen = output.seen
+            events += output.events
+        }
+
+        try await store.commit(pr: record, threads: tracked, seen: seen, events: events, at: now())
+        return events
+    }
+}

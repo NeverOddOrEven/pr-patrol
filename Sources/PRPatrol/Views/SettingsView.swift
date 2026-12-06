@@ -55,19 +55,6 @@ private struct GeneralSettings: View {
     }
 }
 
-private struct GitHubSettings: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Section("Hosts") {
-            ForEach(model.config.github.hosts, id: \.host) { host in
-                LabeledContent(host.host, value: host.auth.rawValue)
-            }
-        }
-        EditInFileSection()
-    }
-}
-
 private struct AgentSettings: View {
     @Environment(AppModel.self) private var model
 
@@ -75,22 +62,6 @@ private struct AgentSettings: View {
         Section {
             EnumPicker("Default agent", selection: model.binding(\.agents.defaultAgent))
             LabeledContent("Denied commands", value: model.config.agents.deniedCommands.joined(separator: ", "))
-        }
-        EditInFileSection()
-    }
-}
-
-private struct RepositorySettings: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Section("Repositories") {
-            if model.config.repositories.isEmpty {
-                Text("None configured.").foregroundStyle(.secondary)
-            }
-            ForEach(model.config.repositories, id: \.name) { repository in
-                LabeledContent(repository.name, value: repository.enabled ? repository.host : "disabled")
-            }
         }
         EditInFileSection()
     }
@@ -115,7 +86,7 @@ private struct NotificationSettings: View {
             Toggle("Bounce Dock icon", isOn: model.binding(\.notifications.dockBounce))
             Toggle("System notifications", isOn: model.binding(\.notifications.systemNotifications))
         } footer: {
-            Text("Settings are saved, but nothing is delivered yet.")
+            Text("System notifications ask for permission when first turned on.")
         }
         Section("Events") {
             Toggle("New pull request", isOn: model.binding(\.notifications.events.newPR))

@@ -1,0 +1,226 @@
+import Foundation
+import Testing
+@testable import PRPatrolCore
+
+private actor Fingerprints: ChangeFingerprinting {
+    var byHead: [String: String] = [:]
+    func set(_ fingerprint: String, for head: String) { byHead[head] = fingerprint }
+    func fingerprint(for pr: PRRef, host: GitHubHost, baseRef: String, headSha: String) throws -> String {
+        guard let value = byHead[headSha] else { throw ProcessFailure(message: "fetch failed") }
+        return value
+    }
+}
+
+private actor Closures: ClosedPRHandling {
+    var closed: [PRRef] = []
+    func pullRequestClosed(_ pr: PRRef) { closed.append(pr) }
+}
+
+private struct Harness {
+    let github = MockGitHub()
+    let clock = TestClock()
+    let fingerprints = Fingerprints()
+    let closures = Closures()
+    let store: StateStore
+    let engine: SyncEngine
+    var config = Config()
+
+    init() throws {
+        store = try StateStore()
+        engine = SyncEngine(
+            store: store, clients: MockClients(mock: github), fingerprinter: fingerprints,
+            closedHandler: closures, now: { [clock] in clock.now }
+        )
+        config.repositories = [RepositoryConfig(name: "org/repo")]
+    }
+
+    @discardableResult
+    func poll() async -> RepoPollResult {
+        clock.advance(900)
+        return await engine.poll(config: config)[0]
+    }
+}
+
+private func pr(_ number: Int, author: String = "other", head: String = "h1", labels: [String] = ["ready for review"]) -> PullRequestSummary {
+    PullRequestSummary(number: number, title: "PR \(number)", author: author, labels: labels, headOid: head)
+}
+
+@Suite struct SyncEngineTests {
+    @Test func theFirstSyncShowsEligiblePRsQuietly() async throws {
+        let harness = try Harness()
+        await harness.github.set(pullRequests: [pr(1), pr(2, labels: []), pr(3, author: "me")])
+        let first = await harness.poll()
+        #expect(first.isFirstSync)
+        #expect(first.events.map(\.pr.number) == [1])
+        let overviews = try await harness.store.overviews()
+        #expect(overviews.filter { !$0.unseen.isEmpty }.map(\.pr.number) == [1])
+        #expect(overviews.count == 3)
+        // Only eligible PRs have their discussion fetched.
+        #expect(await harness.github.detailRequests == [[1, 3]])
+    }
+
+    @Test func addingTheLabelIsNewsOnce() async throws {
+        let harness = try Harness()
+        await harness.github.set(pullRequests: [pr(2, labels: [])])
+        await harness.poll()
+        await harness.github.set(pullRequests: [pr(2)])
+        let second = await harness.poll()
+        #expect(!second.isFirstSync)
+        #expect(second.events.map(\.event.type) == [.newEligible])
+        #expect(await harness.poll().events.isEmpty)
+    }
+
+    @Test func rebasesAreSilentAndRealChangesAreNot() async throws {
+        let harness = try Harness()
+        await harness.fingerprints.set("same", for: "h1")
+        await harness.fingerprints.set("same", for: "rebased")
+        await harness.fingerprints.set("different", for: "pushed")
+        await harness.github.set(pullRequests: [pr(1)])
+        await harness.poll()
+
+        await harness.github.set(pullRequests: [pr(1, head: "rebased")])
+        #expect(await harness.poll().events.isEmpty)
+        #expect(try await harness.store.pr("github.com/org/repo#1")?.headSha == "rebased")
+
+        await harness.github.set(pullRequests: [pr(1, head: "pushed")])
+        #expect(await harness.poll().events.map(\.event.type) == [.updated])
+        #expect(await harness.poll().events.isEmpty)
+    }
+
+    @Test func updatesAreMeasuredAgainstTheLastReview() async throws {
+        let harness = try Harness()
+        await harness.fingerprints.set("reviewed", for: "h1")
+        await harness.fingerprints.set("changed", for: "h2")
+        await harness.fingerprints.set("reviewed", for: "h3")
+        await harness.github.set(pullRequests: [pr(1)])
+        await harness.poll()
+        try await harness.store.modifyPR("github.com/org/repo#1") { $0.lastReviewedFingerprint = "reviewed" }
+
+        await harness.github.set(pullRequests: [pr(1, head: "h2")])
+        #expect(await harness.poll().events.map(\.event.type) == [.updated])
+        // Reverting to what was reviewed leaves nothing new to look at.
+        await harness.github.set(pullRequests: [pr(1, head: "h3")])
+        #expect(await harness.poll().events.isEmpty)
+    }
+
+    @Test func aFailedFingerprintIsRetried() async throws {
+        let harness = try Harness()
+        await harness.fingerprints.set("a", for: "h1")
+        await harness.github.set(pullRequests: [pr(1)])
+        await harness.poll()
+        await harness.github.set(pullRequests: [pr(1, head: "h2")])
+        #expect(await harness.poll().events.isEmpty)
+        await harness.fingerprints.set("b", for: "h2")
+        #expect(await harness.poll().events.map(\.event.type) == [.updated])
+    }
+
+    @Test func mergedPRsRaiseAnEventAndAreHandedToCleanup() async throws {
+        let harness = try Harness()
+        await harness.github.set(pullRequests: [pr(1)])
+        await harness.poll()
+        await harness.github.set(pullRequests: [])
+        await harness.github.set(detail: PullRequestDetail(number: 1, state: .merged))
+        #expect(await harness.poll().events.map(\.event.type) == [.merged])
+        #expect(await harness.closures.closed.map(\.number) == [1])
+        let stored = try await harness.store.pr("github.com/org/repo#1")
+        #expect(stored?.state == .merged)
+        #expect(await harness.poll().events.isEmpty)
+    }
+
+    @Test func trackedThreadsKeepRaisingEventsAfterTheLabelGoes() async throws {
+        let harness = try Harness()
+        let mine = ThreadComment(id: "1", author: "me", body: "note")
+        await harness.github.set(pullRequests: [pr(1)])
+        await harness.github.set(detail: PullRequestDetail(number: 1, threads: [ReviewThread(id: "t", comments: [mine])]))
+        await harness.poll()
+
+        let reply = ThreadComment(id: "2", author: "other", body: "done", createdAt: harness.clock.now + 10)
+        await harness.github.set(pullRequests: [pr(1, labels: [])])
+        await harness.github.set(detail: PullRequestDetail(number: 1, threads: [ReviewThread(id: "t", comments: [mine, reply])]))
+        #expect(await harness.poll().events.map(\.event.type) == [.threadReply])
+    }
+
+    @Test func errorsAreRecordedPerRepository() async throws {
+        let harness = try Harness()
+        await harness.github.set(listError: .ssoRequired(url: "https://example.invalid/sso"))
+        let result = await harness.poll()
+        #expect(result.error?.contains("single sign-on") == true)
+        let repo = try await harness.store.repo("github.com/org/repo")
+        #expect(repo?.lastError == result.error)
+        #expect(repo?.lastPollAt == nil)
+    }
+
+    @Test func markingSeenClearsTheBadge() async throws {
+        let harness = try Harness()
+        await harness.github.set(pullRequests: [pr(1), pr(2)])
+        await harness.poll()
+        try await harness.store.markSeen(prKey: "github.com/org/repo#1", at: harness.clock.now)
+        #expect(try await harness.store.overviews().count { !$0.unseen.isEmpty } == 1)
+        try await harness.store.markAllSeen(at: harness.clock.now)
+        #expect(try await harness.store.overviews().count { !$0.unseen.isEmpty } == 0)
+    }
+}
+
+@Suite struct PollScheduleTests {
+    private let now = Date(timeIntervalSince1970: 100_000)
+
+    private func next(last: TimeInterval?, failures: Int = 0, limit: RateLimit? = nil) -> TimeInterval {
+        PollSchedule.next(
+            lastPoll: last.map { now.addingTimeInterval(-$0) }, interval: 900, failures: failures,
+            rateLimit: limit, now: now, jitter: 0
+        ).timeIntervalSince(now)
+    }
+
+    @Test func catchUpRule() {
+        #expect(next(last: nil) == 0)
+        #expect(next(last: 1000) <= 0)
+        #expect(next(last: 300) == 600)
+    }
+
+    @Test func backsOffOnErrorsUpToALimit() {
+        #expect(next(last: 0, failures: 1) == 900)
+        #expect(next(last: 0, failures: 2) == 1800)
+        #expect(next(last: 0, failures: 20) == 3600)
+    }
+
+    @Test func waitsOutALowRateLimit() {
+        let reset = now.addingTimeInterval(3000)
+        #expect(next(last: 0, limit: RateLimit(remaining: 10, resetAt: reset, cost: 1)) == 3000)
+        #expect(next(last: 0, limit: RateLimit(remaining: 4000, resetAt: reset, cost: 1)) == 900)
+    }
+}
+
+private actor Count {
+    var value = 0
+    func add() { value += 1 }
+}
+
+@Suite struct PollSchedulerTests {
+    @Test func neverPollsWhileInhibited() async throws {
+        let polls = Count()
+        let scheduler = PollScheduler(interval: { 3600 }, poll: { await polls.add(); return PollOutcome(failed: false) })
+        await scheduler.set(.screenLocked, active: true)
+        await scheduler.start()
+        await scheduler.pollNow()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await polls.value == 0)
+        #expect(await scheduler.current.nextPoll == nil)
+
+        await scheduler.set(.asleep, active: true)
+        await scheduler.set(.screenLocked, active: false)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await polls.value == 0)
+
+        await scheduler.set(.asleep, active: false)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await polls.value == 1)
+
+        // Unlocking again within the interval waits for the scheduled time.
+        await scheduler.set(.screenLocked, active: true)
+        await scheduler.set(.screenLocked, active: false)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await polls.value == 1)
+        #expect(await scheduler.current.nextPoll != nil)
+        await scheduler.stop()
+    }
+}

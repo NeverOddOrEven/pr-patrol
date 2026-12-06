@@ -1,0 +1,102 @@
+import Foundation
+
+public enum PRFilter: Hashable, Sendable {
+    case needsAttention, myPRs, allEligible, sessions, history
+    case repository(key: String)
+
+    public func includes(_ overview: PROverview, hasSession: Bool) -> Bool {
+        let pr = overview.pr
+        switch self {
+        case .needsAttention: return !overview.unseen.isEmpty
+        case .myPRs: return pr.isMine && pr.state == .open && pr.eligible
+        case .allEligible: return pr.state == .open && pr.eligible
+        case .sessions: return hasSession
+        case .history: return pr.state != .open || overview.latestRun != nil
+        case .repository(let key): return pr.repoKey == key && pr.state == .open && pr.eligible
+        }
+    }
+}
+
+public enum PRChip: Equatable, Sendable {
+    case eligible, notEligible(String)
+    case sessionOpen
+    case reviewing(since: Date)
+    case findingsReady
+    case reviewed(sha: String)
+    case updatedSinceReview
+    case failed
+    case closed, merged
+
+    public static func of(_ overview: PROverview, sessionOpen: Bool = false) -> PRChip {
+        let pr = overview.pr
+        if pr.state == .merged { return .merged }
+        if pr.state == .closed { return .closed }
+        let run = overview.latestRun
+        if let run, run.status.isActive, run.mode == .headless { return .reviewing(since: run.startedAt) }
+        if run?.status == .findingsReady { return .findingsReady }
+        if sessionOpen { return .sessionOpen }
+        if run?.status == .failed { return .failed }
+        if let reviewed = pr.lastReviewedSha {
+            if let last = pr.lastReviewedFingerprint, let current = pr.diffFingerprint {
+                return last == current ? .reviewed(sha: shortSHA(reviewed)) : .updatedSinceReview
+            }
+            return reviewed == pr.headSha ? .reviewed(sha: shortSHA(reviewed)) : .updatedSinceReview
+        }
+        return pr.eligible ? .eligible : .notEligible(pr.exclusion ?? "not eligible")
+    }
+
+    public var title: String {
+        switch self {
+        case .eligible: "Eligible"
+        case .notEligible(let why): "Not eligible: \(why)"
+        case .sessionOpen: "Session open"
+        case .reviewing: "Reviewing"
+        case .findingsReady: "Findings ready"
+        case .reviewed(let sha): "Reviewed @\(sha)"
+        case .updatedSinceReview: "Updated since review"
+        case .failed: "Failed"
+        case .closed: "Closed"
+        case .merged: "Merged"
+        }
+    }
+}
+
+public func shortSHA(_ sha: String) -> String {
+    String(sha.prefix(7))
+}
+
+public struct ThreadActivity: Equatable, Sendable {
+    public var newReplies: Int
+    public var mentions: Int
+    public var resolved: Int
+    public var tracked: Int
+
+    public init(_ overview: PROverview) {
+        newReplies = overview.unseen.count { $0.type == .threadReply || $0.type == .newFeedback }
+        mentions = overview.unseen.count { $0.type == .mentioned }
+        resolved = overview.trackedThreads.count(where: \.isResolved)
+        tracked = overview.trackedThreads.count
+    }
+}
+
+/// Where a PR's reviews stand, for the author.
+public struct ReviewStanding: Equatable, Sendable {
+    public var approvals: [String]
+    public var changesRequested: [String]
+    public var openThreads: Int
+
+    public init(_ pr: PRRecord) {
+        var verdicts: [String: String] = [:]
+        let reviews = (pr.detail?.reviews ?? []).sorted { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+        for review in reviews where review.author.caseInsensitiveCompare(pr.author) != .orderedSame {
+            switch review.state {
+            case "APPROVED", "CHANGES_REQUESTED": verdicts[review.author] = review.state
+            case "DISMISSED": verdicts[review.author] = nil
+            default: break
+            }
+        }
+        approvals = verdicts.filter { $0.value == "APPROVED" }.keys.sorted()
+        changesRequested = verdicts.filter { $0.value == "CHANGES_REQUESTED" }.keys.sorted()
+        openThreads = pr.detail?.threads.count { !$0.isResolved } ?? 0
+    }
+}

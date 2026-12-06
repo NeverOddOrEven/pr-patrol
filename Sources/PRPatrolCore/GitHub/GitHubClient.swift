@@ -1,0 +1,52 @@
+import Foundation
+
+public enum GitHubError: LocalizedError, Equatable {
+    case unauthorized(host: String)
+    case ssoRequired(url: String?)
+    case forbidden(String)
+    case notFound(String)
+    case validationFailed(String)
+    case rateLimited(resetAt: Date?)
+    case server(status: Int, message: String)
+    case graphQL([String])
+    case unsupported(String)
+    case invalidResponse(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unauthorized(let host):
+            "GitHub rejected the token for \(host). Sign in again (gh auth login --hostname \(host)) or update the stored token."
+        case .ssoRequired(let url):
+            "The token isn't authorized for this organization's single sign-on." + (url.map { " Authorize it at \($0)" } ?? "")
+        case .forbidden(let message): "GitHub refused the request: \(message)"
+        case .notFound(let what): "Not found, or the token can't see it: \(what)"
+        case .validationFailed(let message): "GitHub rejected the request as invalid: \(message)"
+        case .rateLimited(let reset):
+            "GitHub rate limit reached." + (reset.map { " Resets at \($0.formatted(date: .omitted, time: .shortened))." } ?? "")
+        case .server(let status, let message): "GitHub returned \(status): \(message)"
+        case .graphQL(let messages): messages.joined(separator: "\n")
+        case .unsupported(let message): message
+        case .invalidResponse(let message): "Unexpected response from GitHub: \(message)"
+        }
+    }
+}
+
+/// Everything PR Patrol asks of one GitHub host.
+public protocol GitHubClient: Sendable {
+    func viewerLogin() async throws -> String
+    func openPullRequests(in repo: RepoRef) async throws -> RepositorySnapshot
+    func pullRequestDetails(_ numbers: [Int], in repo: RepoRef) async throws -> [PullRequestDetail]
+    /// Nil on github.com.
+    func serverVersion() async throws -> String?
+    func rateLimit() async -> RateLimit?
+
+    func pendingReviewID(on pr: PRRef, by login: String) async throws -> Int?
+    func createReview(_ request: ReviewRequest, on pr: PRRef) async throws -> CreatedReview
+    func comments(inReview reviewID: Int, on pr: PRRef) async throws -> [PostedComment]
+    func reply(toComment commentID: Int, body: String, on pr: PRRef) async throws -> PostedComment
+    func resolveThread(id: String) async throws
+}
+
+public protocol GitHubClientProviding: Sendable {
+    func client(for host: GitHubHost) async -> any GitHubClient
+}
