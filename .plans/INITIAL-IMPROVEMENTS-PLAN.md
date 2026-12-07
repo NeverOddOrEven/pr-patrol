@@ -1,6 +1,6 @@
 # PR Patrol — Improvements Plan
 
-Status: **approved 2026-12-06; Phases 1–8 and work item C done (tests 203 → 332, 38 → 68 suites). Waiting on the owner's weigh-in on the open items in the Phase 8 report, then the owner triggers the review.** Written 2026-12-06 against `dd9ae40` on `build`.
+Status: **approved 2026-12-06; Phases 1–8 and work item C done (tests 203 → 332, 38 → 68 suites). Owner weighed in 2026-12-07 and the remainder is done (see "Weigh-in" at the end of §9); the owner triggers the review.** Written 2026-12-06 against `dd9ae40` on `build`.
 
 This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this plan carried everything in it. Every requirement, rule and "done when" from the brief is below, so this is the only document to re-read on resume or after context compaction. `SPEC.md` is back at the repository root (moved out of `.plans/archive/` on 2026-12-06, see D8).
 
@@ -380,3 +380,12 @@ Plain language, each phase:
 - **Not run by hand:** the whole of the new UI (compiled and driven through its Core logic only). The launch smoke test was refused by the auto-mode check in Phase 2 and I did not work around it, so `make run` has not been done for any phase.
 - **Live:** one write to `NeverOddOrEven/pr-patrol-sandbox` PR #2 (a comment thread, replied to and resolved). Nothing else was written outside this repository.
 - **Next:** you weigh in on the open items; I finish what remains; you trigger the Fable 5.2 review. I have not started it.
+
+### Weigh-in (2026-12-07)
+Owner decisions on the Phase 8 open items, and what was done:
+- **Grok trust:** per-repository opt-in, default off: `repositories[].grok.trust`.
+- **Grok hardening:** per-repository opt-in, default off: `grok.hardened` (`--no-memory` and `--deny 'Read(**/.grok/auth.json)'`) and `grok.sandbox` (`workspace`, `read-only` or `strict`, validated). Flags and cautions are sourced and dated in `docs/agent-cli-notes.md`. Not run against a real Grok review. `strict` reads only the working directory, so it probably stops git reaching the mirror; `read-only` blocks writes to the working directory. Try on the sandbox repo first.
+- **SPEC.md:** condensed as a whole to outcomes (516 → 203 lines), with the new decisions in §4, §7.4 and §14. Section numbers 3–11 are unchanged, so code comments citing them still hold; the old §12 (state schema), §14 (phases) and §16 (stretch list) are gone or reduced to "Not built". The earlier text of this plan that cites those sections is historical.
+- **D5 badge:** stays out. **Open on GitHub** stays right-side only. **Thread jump** stays scroll-only. **Default sidebar** stays Needs Attention.
+- **`make run`:** retried as asked and it was allowed this time. The app launched on a fresh home: it created `~/PRPatrol`, applied all nine migrations (v1–v9), seeded the two shipped harnesses (`deep-review` and `recheck`), logged "config.yaml loaded with 0 repositories", and stayed up until I stopped it. **No UI was driven:** a window screenshot was refused by the system (no screen-recording permission) and I did not work around it. So the new screens are still unseen in a running app.
+- **Tests:** 335 in 68 suites pass (three added: Grok opt-ins applied only when asked, other agents ignoring them, config decode and validation).
