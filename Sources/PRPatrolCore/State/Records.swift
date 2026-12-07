@@ -221,6 +221,23 @@ public enum FindingStatus: String, Codable, Sendable {
     case posted, overflow, skipped, duplicate, dismissed, triagedOut
 }
 
+/// A GitHub user's profile name as last looked up, so that people show by name. Host and login are lowercase.
+public struct PersonRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "people"
+    public var host: String
+    public var login: String
+    /// Nil when the user has no name set, or the login isn't a user's.
+    public var name: String?
+    public var checkedAt: Date
+
+    public init(host: String, login: String, name: String?, checkedAt: Date) {
+        self.host = host.lowercased()
+        self.login = login.lowercased()
+        self.name = name
+        self.checkedAt = checkedAt
+    }
+}
+
 /// A finding the user said not to raise again on a pull request. It matches by fingerprint, which comes from the
 /// path, category and quoted code, so it lapses on its own once that code changes. Nothing about it goes to GitHub.
 public struct DismissalRecord: Codable, Equatable, Sendable, FetchableRecord, MutablePersistableRecord, Identifiable {

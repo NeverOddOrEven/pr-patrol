@@ -78,6 +78,10 @@ public struct Config: Codable, Equatable, Sendable {
     public func defaultHarness(for repository: RepositoryConfig) -> String {
         repository.defaultHarness ?? review.defaultHarness
     }
+
+    public func permissions(for repository: RepositoryConfig?) -> PermissionsConfig {
+        repository?.permissions.applied(to: agents.permissions) ?? agents.permissions
+    }
 }
 
 public struct PowerConfig: Codable, Equatable, Sendable {
@@ -236,7 +240,7 @@ public struct AgentsConfig: Codable, Equatable, Sendable {
     public var cursor = AgentConfig()
     public var copilot = AgentConfig()
     public var grok = AgentConfig()
-    public var deniedCommands = ["gh", "curl", "wget", "git push"]
+    public var permissions = PermissionsConfig()
 
     public init() {}
 
@@ -261,16 +265,106 @@ public struct AgentsConfig: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case defaultAgent = "default"
-        case claude, cursor, copilot, grok, deniedCommands
+        case claude, cursor, copilot, grok, permissions
+    }
+
+    /// `deniedCommands` sat here before `permissions` held it.
+    private enum DecodingKeys: String, CodingKey {
+        case defaultAgent = "default"
+        case claude, cursor, copilot, grok, permissions, deniedCommands
     }
 
     public init(from decoder: any Decoder) throws {
-        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        let values = try decoder.strictContainer(keyedBy: DecodingKeys.self)
         try values.read(.defaultAgent, into: &defaultAgent)
         try values.read(.claude, into: &claude)
         try values.read(.cursor, into: &cursor)
         try values.read(.copilot, into: &copilot)
         try values.read(.grok, into: &grok)
+        try values.read(.permissions, into: &permissions)
+        if let legacy = try values.decodeIfPresent([String].self, forKey: .deniedCommands) {
+            let given = try? values.nestedContainer(keyedBy: PermissionsConfig.CodingKeys.self, forKey: .permissions)
+            if given?.contains(.deniedCommands) != true { permissions.deniedCommands = legacy }
+        }
+    }
+}
+
+public enum PermissionMode: String, Codable, Sendable, CaseIterable {
+    /// Only the allowed commands run without asking: a terminal session asks about the rest, and a headless run
+    /// refuses them.
+    case restricted
+    /// Every command but the denied ones runs without asking.
+    case standard
+    /// Every folder and website too, where a tool would otherwise ask.
+    case allowAll
+}
+
+/// What a reviewing agent may do without asking, set once for every tool. A repository can replace any part.
+public struct PermissionsConfig: Codable, Equatable, Sendable {
+    public var mode = PermissionMode.standard
+    /// Folders outside the worktree the agent may use: absolute or `~/` paths.
+    public var directories: [String] = []
+    /// Websites the agent may fetch without asking, in the tools that would ask.
+    public var urls: [String] = []
+    /// The commands that run without asking in restricted mode.
+    public var allowedCommands = ["git diff", "git log", "git show", "git blame", "rg", "ls"]
+    public var deniedCommands = ["gh", "curl", "wget", "git push"]
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case mode, directories, urls, allowedCommands, deniedCommands
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.mode, into: &mode)
+        try values.read(.directories, into: &directories)
+        try values.read(.urls, into: &urls)
+        try values.read(.allowedCommands, into: &allowedCommands)
+        try values.read(.deniedCommands, into: &deniedCommands)
+    }
+}
+
+/// A repository's replacements for parts of `agents.permissions`. A part left out follows the global one.
+public struct PermissionsOverride: Codable, Equatable, Sendable {
+    public var mode: PermissionMode?
+    public var directories: [String]?
+    public var urls: [String]?
+    public var allowedCommands: [String]?
+    public var deniedCommands: [String]?
+
+    public init(
+        mode: PermissionMode? = nil, directories: [String]? = nil, urls: [String]? = nil,
+        allowedCommands: [String]? = nil, deniedCommands: [String]? = nil
+    ) {
+        self.mode = mode
+        self.directories = directories
+        self.urls = urls
+        self.allowedCommands = allowedCommands
+        self.deniedCommands = deniedCommands
+    }
+
+    public func applied(to base: PermissionsConfig) -> PermissionsConfig {
+        var result = base
+        if let mode { result.mode = mode }
+        if let directories { result.directories = directories }
+        if let urls { result.urls = urls }
+        if let allowedCommands { result.allowedCommands = allowedCommands }
+        if let deniedCommands { result.deniedCommands = deniedCommands }
+        return result
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mode, directories, urls, allowedCommands, deniedCommands
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.mode, into: &mode)
+        try values.read(.directories, into: &directories)
+        try values.read(.urls, into: &urls)
+        try values.read(.allowedCommands, into: &allowedCommands)
         try values.read(.deniedCommands, into: &deniedCommands)
     }
 }
@@ -438,6 +532,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     /// Allow-list; empty allows every harness.
     public var harnesses: [String] = []
     public var agentOverrides = SettingsOverride()
+    public var permissions = PermissionsOverride()
     public var pathExcludes = ["**/*.lock", "vendor/**", "**/*.generated.*"]
     /// Stays listed, with no badge and no notification.
     public var muted = false
@@ -453,7 +548,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case name, host, enabled, requiredLabels, labelMatch, excludedLabels, skipDrafts, skipAuthors
-        case defaultHarness, harnesses, agentOverrides, pathExcludes, muted, instructionExcludes, grok
+        case defaultHarness, harnesses, agentOverrides, permissions, pathExcludes, muted, instructionExcludes, grok
     }
 
     public init(from decoder: any Decoder) throws {
@@ -469,6 +564,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
         try values.read(.defaultHarness, into: &defaultHarness)
         try values.read(.harnesses, into: &harnesses)
         try values.read(.agentOverrides, into: &agentOverrides)
+        try values.read(.permissions, into: &permissions)
         try values.read(.pathExcludes, into: &pathExcludes)
         try values.read(.muted, into: &muted)
         try values.read(.instructionExcludes, into: &instructionExcludes)

@@ -82,7 +82,7 @@ import Testing
         #expect(briefing.launch.arguments.first == PromptRenderer.initialPrompt)
         #expect(briefing.launch.arguments.contains("--dangerously-skip-permissions"))
         #expect(briefing.launch.arguments.last == "--verbose")
-        #expect(briefing.launch.deniedCommands == config.agents.deniedCommands)
+        #expect(briefing.launch.deniedCommands == config.agents.permissions.deniedCommands)
         #expect(briefing.summary == "Deep review + contract v\(PromptRenderer.contractVersion) · 2 inherited files (2 read by claude) · PR changes agent files")
         // The worktree is what the briefing described.
         #expect(briefing.analysis?.files == prepared.sanitizer)

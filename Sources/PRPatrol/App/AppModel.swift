@@ -23,6 +23,12 @@ final class AppModel {
     var detailTab: DetailTab = .overview
     /// Kept here so the main window can open Settings at a particular tab.
     var settingsTab = SettingsTab.general
+    /// GitHub profile names by lowercase host, then lowercase login.
+    var profileNames: [String: [String: String]] = [:]
+    /// Logins already looked up or being looked up this launch, as `host/login`.
+    @ObservationIgnored private var namesAsked: Set<String> = []
+    /// When a host whose last lookup failed may be asked again, by lowercase host.
+    @ObservationIgnored private var namesRetryAfter: [String: Date] = [:]
     /// A failed startup or user action, shown until dismissed.
     var failure: String?
     let terminals = TerminalSessions()
@@ -304,6 +310,7 @@ final class AppModel {
                 return unwatched
             }
             repoRecords = try await services.state.repos()
+            for (host, logins) in loginsShown() { lookUpNames(logins, host: host) }
             usedCopilotModels = Set(try await services.state.allRuns().filter { $0.agent == .copilot }.compactMap(\.modelRequested))
         } catch {
             await fail("Couldn't read the state database: \(error.localizedDescription)")
@@ -394,6 +401,22 @@ final class AppModel {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
+    func openFolder(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    func copyPath(_ url: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
+    }
+
+    /// The pull request's checkout, while there is one.
+    func worktree(prKey: String) -> URL? {
+        guard let ref = overviews.first(where: { $0.id == prKey })?.pr.ref else { return nil }
+        let url = paths.worktree(for: ref)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     /// Opens only web links: URLs here arrive from GitHub.
     func openWeb(_ string: String) {
         guard let url = URL(string: string), url.scheme == "https" else { return }
@@ -473,6 +496,63 @@ extension AppModel {
             .filter { !$0.isEmpty && $0 != adapter.unpinnedModel }.sorted()
     }
 
+    // MARK: Names
+
+    /// A GitHub user's profile name, or the login when there's none.
+    func displayName(_ login: String, host: String) -> String {
+        profileNames[host.lowercased()]?[login.lowercased()] ?? login
+    }
+
+    /// "Name (@login)", or the login alone.
+    func identity(_ login: String, host: String) -> String {
+        let name = displayName(login, host: host)
+        return name == login ? login : "\(name) (@\(login))"
+    }
+
+    /// The people each host's pull requests show, by host.
+    private func loginsShown() -> [String: Set<String>] {
+        var logins: [String: Set<String>] = [:]
+        for pr in overviews.map(\.pr) {
+            var people = [pr.author]
+            if let detail = pr.detail {
+                people += detail.comments.map(\.author) + detail.reviews.map(\.author)
+                people += detail.threads.flatMap(\.comments).map(\.author) + [detail.closedBy].compactMap { $0 }
+            }
+            logins[pr.host.lowercased(), default: []].formUnion(people)
+        }
+        return logins
+    }
+
+    /// Looks up the names of logins not asked about yet this launch. Each is looked up on GitHub at most weekly,
+    /// and one whose lookup failed is asked about again, a few minutes later at the earliest.
+    func lookUpNames(_ logins: some Sequence<String>, host: String) {
+        let host = host.lowercased()
+        let fresh = Set(logins.map { $0.lowercased() }).filter { !namesAsked.contains("\(host)/\($0)") }
+        guard let services, !fresh.isEmpty || profileNames[host] == nil,
+              Date() >= namesRetryAfter[host] ?? .distantPast,
+              let entry = config.github.hosts.first(where: { $0.host.lowercased() == host })
+        else { return }
+        let asked = fresh.map { "\(host)/\($0)" }
+        namesAsked.formUnion(asked)
+        Task {
+            let client = await services.clients.client(for: entry)
+            guard let lookup = try? await ProfileNames(store: services.state).refresh(fresh, host: host, client: client) else {
+                namesAsked.subtract(asked)
+                namesRetryAfter[host] = Date().addingTimeInterval(300)
+                return
+            }
+            // Merged, not replaced: a lookup that overlapped this one read the store before this one wrote to it.
+            var names = profileNames[host] ?? [:]
+            for login in fresh.subtracting(lookup.unanswered) where lookup.names[login] == nil { names[login] = nil }
+            names.merge(lookup.names) { _, new in new }
+            profileNames[host] = names
+            if !lookup.unanswered.isEmpty {
+                namesAsked.subtract(lookup.unanswered.map { "\(host)/\($0)" })
+                namesRetryAfter[host] = Date().addingTimeInterval(300)
+            }
+        }
+    }
+
     /// Leaves Review Harnesses for a list of pull requests, for something that selects one: the detail column shows a
     /// pull request only there. The selected one stays listed in Sessions even before its session starts.
     func showPullRequests() {
@@ -505,7 +585,9 @@ extension AppModel {
                 detectedAgents[agent] = nil
                 continue
             }
-            guard detectedAgents[agent]?.location != location else { continue }
+            // A model list the CLI cut short, as when signed out, is read again: signing in changes it and not the CLI.
+            guard detectedAgents[agent]?.location != location || detectedAgents[agent]?.capabilities.modelsNote != nil
+            else { continue }
             detectedAgents[agent] = DetectedAgent(location: location, capabilities: await discovery.capabilities(agent, location: location))
         }
         toolsDetected = true

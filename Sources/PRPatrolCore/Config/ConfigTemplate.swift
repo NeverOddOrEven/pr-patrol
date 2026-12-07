@@ -64,7 +64,12 @@ enum ConfigTemplate {
         orchestrator: { effort: high, context: default }
         extraArgs: []
         timeoutMinutes: 60
-      deniedCommands: [gh, curl, wget, git push]
+      permissions:                        # for every tool and harness; a repository can replace any part
+        mode: standard                    # restricted | standard | allowAll
+        directories: []                   # folders outside the worktree the agent may use: absolute or ~/ paths
+        urls: []                          # sites Copilot may fetch without asking
+        allowedCommands: [git diff, git log, git show, git blame, rg, ls]   # run without asking in restricted mode
+        deniedCommands: [gh, curl, wget, git push]
 
     review:
       mode: interactive                   # interactive | headless
@@ -94,6 +99,7 @@ enum ConfigTemplate {
     #     defaultHarness: recheck         # this repository's own; review.defaultHarness when not set
     #     harnesses: []                   # allow-list; empty allows all
     #     agentOverrides: {}              # agent, orchestrator, mode, postMode
+    #     permissions: {}                 # replaces the parts of agents.permissions it names
     #     pathExcludes: ["**/*.lock", "vendor/**", "**/*.generated.*"]
     #     muted: false                    # stays listed, with no badge and no notification
     #     instructionExcludes: []         # base-branch instruction files never given to the agent, e.g. ["docs/AGENTS.md", "CLAUDE.local.md"]

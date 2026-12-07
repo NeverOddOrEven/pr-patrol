@@ -48,6 +48,9 @@ struct TerminalTab: View {
         HStack {
             Text(terminal.isRunning ? "Session running" : "Session ended")
                 .foregroundStyle(.secondary)
+            if let worktree = model.worktree(prKey: prKey) {
+                FolderPath.worktree(worktree)
+            }
             Spacer()
             Button("Find", systemImage: "magnifyingglass") { terminal.find() }
                 .help("Find in the terminal output.")
@@ -73,6 +76,9 @@ struct TerminalTab: View {
             HStack {
                 ProgressView().controlSize(.small)
                 Text(latest?.status == .queued ? "Waiting for a free slot" : "Reviewing in the background")
+                if let worktree = model.worktree(prKey: prKey) {
+                    FolderPath.worktree(worktree)
+                }
                 Spacer()
                 Button("Cancel Run") { model.endingSession = prKey }
             }
@@ -107,5 +113,41 @@ struct TerminalTab: View {
                     .disabled(overview.pr.state != .open)
             }
         }
+    }
+}
+
+/// A folder to look into, with its path in full and ways to open or copy it.
+struct FolderPath: View {
+    @Environment(AppModel.self) private var model
+    let title: String
+    let url: URL
+    let explanation: String
+
+    static func worktree(_ url: URL) -> FolderPath {
+        FolderPath(
+            title: "Worktree", url: url,
+            explanation: "The pull request's checkout, where the agent works. PR Patrol's files for the agent (prompt, "
+                + "context, findings) are in its hidden .prpatrol folder: press ⇧⌘. in Finder to show it. The next "
+                + "review of this pull request checks it out again."
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).foregroundStyle(.secondary)
+            Text((url.path as NSString).abbreviatingWithTildeInPath)
+                .monospaced()
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .help("\(explanation)\n\n\(url.path)")
+            Button("Open in Finder", systemImage: "folder") { model.openFolder(url) }
+                .help("Open \(url.lastPathComponent) in Finder.")
+            Button("Copy Path", systemImage: "doc.on.doc") { model.copyPath(url) }
+                .help("Copy the full path.")
+        }
+        .font(.caption)
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
     }
 }

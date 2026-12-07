@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import PRPatrolCore
 
@@ -67,6 +68,38 @@ private func problems(in yaml: String) -> String {
         #expect(problems(in: "review: { defaultHarness: recheck }\nrepositories: [ { name: org/r, harnesses: [recheck], defaultHarness: deep-review } ]").contains("allow-list"))
     }
 
+    @Test func deniedCommandsFromBeforeThePermissionsBlockAreKept() throws {
+        let config = try ConfigCodec.decode("agents: { deniedCommands: [gh, rm] }")
+        #expect(config.agents.permissions.deniedCommands == ["gh", "rm"])
+        #expect(try ConfigCodec.decode(ConfigCodec.encode(config)) == config)
+        let both = try ConfigCodec.decode("agents: { deniedCommands: [rm], permissions: { deniedCommands: [gh] } }")
+        #expect(both.agents.permissions.deniedCommands == ["gh"])
+    }
+
+    @Test func aRepositoryReplacesOnlyThePartsOfThePermissionsItNames() throws {
+        let config = try ConfigCodec.decode("""
+        agents: { permissions: { mode: restricted, directories: ["~/cache"], deniedCommands: [gh] } }
+        repositories:
+          - { name: org/r, permissions: { mode: allowAll, urls: [docs.rs] } }
+        """)
+        let resolved = config.permissions(for: config.repositories[0])
+        #expect(resolved.mode == .allowAll)
+        #expect(resolved.directories == ["~/cache"])
+        #expect(resolved.urls == ["docs.rs"])
+        #expect(resolved.deniedCommands == ["gh"])
+        #expect(config.permissions(for: nil).mode == .restricted)
+        #expect(LaunchPermissions(resolved, home: URL(filePath: "/Users/x")).directories == ["/Users/x/cache"])
+        #expect(try ConfigCodec.decode(ConfigCodec.encode(config)) == config)
+    }
+
+    @Test func checksPermissionEntries() {
+        #expect(problems(in: "agents: { permissions: { directories: [relative/path] } }").contains("absolute"))
+        #expect(problems(in: "agents: { permissions: { allowedCommands: ['a,b'] } }").contains("commas"))
+        #expect(problems(in: "agents: { permissions: { deniedCommands: [''] } }").contains("empty"))
+        #expect(problems(in: "repositories: [ { name: org/r, permissions: { urls: ['two words'] } } ]").contains("site"))
+        #expect(problems(in: "repositories: [ { name: org/r, permissions: { mode: restricted } } ]").isEmpty)
+    }
+
     @Test func rejectsEffortRecordsThatCouldNotBeUsed() {
         #expect(problems(in: "agents: { claude: { modelEfforts: [ { model: x, efforts: [--yolo] } ] } }").contains("hyphen"))
         #expect(problems(in: "agents: { claude: { modelEfforts: [ { model: ' ', efforts: [low] } ] } }").contains("needs a model"))
@@ -81,7 +114,7 @@ private func problems(in yaml: String) -> String {
         """)
         #expect(config.pollIntervalMinutes == 5)
         #expect(config.review == ReviewConfig())
-        #expect(config.agents.deniedCommands == ["gh", "curl", "wget", "git push"])
+        #expect(config.agents.permissions.deniedCommands == ["gh", "curl", "wget", "git push"])
         let repository = try #require(config.repositories.first)
         #expect(repository.host == "github.com")
         #expect(repository.requiredLabels == ["ready for review"])

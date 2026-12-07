@@ -191,7 +191,28 @@ public actor StateStore {
         migrator.registerMigration("v9") { db in
             try db.alter(table: "runs") { $0.add(column: "excludedInstructions", .text) }
         }
+        migrator.registerMigration("v10") { db in
+            try db.create(table: "people") { table in
+                table.column("host", .text).notNull()
+                table.column("login", .text).notNull()
+                table.column("name", .text)
+                table.column("checkedAt", .datetime).notNull()
+                table.primaryKey(["host", "login"])
+            }
+        }
         return migrator
+    }
+
+    // MARK: People
+
+    public func people(host: String) throws -> [PersonRecord] {
+        try database.read { try PersonRecord.filter(Column("host") == host.lowercased()).fetchAll($0) }
+    }
+
+    public func save(_ people: [PersonRecord]) throws {
+        try database.write { db in
+            for person in people { try person.save(db) }
+        }
     }
 
     // MARK: Preferences
@@ -462,10 +483,12 @@ public actor StateStore {
         try database.read { try RunRecord.order(Column("startedAt").desc).fetchAll($0) }
     }
 
+    /// Keeps the run's posted findings, whose threads are still followed, and its dismissals, which belong to the PR.
     public func deleteRun(_ id: String) throws {
         try database.write { db in
             _ = try RunRecord.deleteOne(db, key: id)
             try db.execute(sql: "DELETE FROM findings WHERE runId = ? AND status != 'posted'", arguments: [id])
+            try db.execute(sql: "DELETE FROM triage WHERE runId = ?", arguments: [id])
         }
     }
 

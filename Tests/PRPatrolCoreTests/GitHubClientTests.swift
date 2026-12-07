@@ -45,6 +45,20 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         #expect(enterprise.cloneURL(for: repo) == "https://github.example.com/o/r.git")
     }
 
+    @Test func profileNamesSkipLoginsThatAreGoneOrHaveNoName() async throws {
+        let transport = StubTransport([(200, [:], #"""
+        {"data":{"u0":{"login":"Alice","name":"Alice Liddell"},"u1":null,"u2":{"login":"bob","name":""}},
+         "errors":[{"type":"NOT_FOUND","message":"Could not resolve to a User with the login of 'gone'."}]}
+        """#)])
+        let names = try await client(transport).profileNames(of: ["Alice", "gone", "bob", "dependabot[bot]"])
+        #expect(names == ["Alice": "Alice Liddell"])
+    }
+
+    @Test func otherErrorsInANameLookupStillFail() async {
+        let transport = StubTransport([(200, [:], #"{"data":{"u0":null},"errors":[{"type":"FORBIDDEN","message":"no"}]}"#)])
+        await #expect(throws: GitHubError.self) { try await client(transport).profileNames(of: ["alice"]) }
+    }
+
     @Test func anOlderServerIsNamedAsSuch() async {
         let transport = StubTransport([
             (200, [:], #"{"errors":[{"extensions":{"code":"undefinedField"},"message":"Field 'x' doesn't exist on type 'PullRequest'"}]}"#),

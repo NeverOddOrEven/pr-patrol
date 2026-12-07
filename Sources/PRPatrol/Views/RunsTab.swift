@@ -8,7 +8,10 @@ struct RunsTab: View {
 
     var body: some View {
         List(runs) { run in
-            RunRow(overview: overview, run: run, isActive: model.activeSessions.contains { $0.runID == run.id })
+            RunRow(
+                overview: overview, run: run, isActive: model.activeSessions.contains { $0.runID == run.id },
+                isLatest: run.id == runs.first?.id
+            )
         }
         .overlay {
             if runs.isEmpty {
@@ -24,7 +27,10 @@ private struct RunRow: View {
     let overview: PROverview
     let run: RunRecord
     let isActive: Bool
+    /// The worktree holds only the latest run's checkout.
+    let isLatest: Bool
     @State private var showsRecord = false
+    @State private var confirmingDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -45,6 +51,16 @@ private struct RunRow: View {
             if let error = run.error {
                 Text(error).font(.caption).foregroundStyle(.red).lineLimit(4).textSelection(.enabled).help(error)
             }
+            if isLatest, let worktree = model.worktree(prKey: run.prKey) {
+                FolderPath.worktree(worktree)
+            }
+            if let directory = model.runDirectory(run) {
+                FolderPath(
+                    title: "Run files", url: directory,
+                    explanation: "What this run was given and produced, with secrets removed: the prompt, context, "
+                        + "findings, transcript and launch line. Kept after the worktree is gone."
+                )
+            }
             HStack {
                 if isActive {
                     Button("Show") { model.detailTab = .terminal }
@@ -61,10 +77,11 @@ private struct RunRow: View {
                             .disabled(overview.pr.state != .open)
                     }
                 }
-                if let directory = model.runDirectory(run) {
-                    Button("Reveal Files") { model.reveal(directory) }
-                }
                 Button(showsRecord ? "Hide Setup" : "Show Setup") { showsRecord.toggle() }
+                if !isActive {
+                    Button("Delete…") { confirmingDelete = true }
+                        .help("Delete this run and its files.")
+                }
             }
             .buttonStyle(.link)
             if showsRecord {
@@ -82,6 +99,23 @@ private struct RunRow: View {
             }
         }
         .padding(.vertical, 4)
+        .contextMenu {
+            Button("Delete Run…") { confirmingDelete = true }.disabled(isActive)
+        }
+        .confirmationDialog("Delete this run?", isPresented: $confirmingDelete) {
+            Button("Delete Run", role: .destructive) { model.deleteRun(run) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(deletionMessage)
+        }
+    }
+
+    private var deletionMessage: String {
+        var parts = ["Its record, its kept files and its findings that weren't posted are deleted, and it can't be continued in a terminal."]
+        parts.append("Comments already on GitHub stay there, and dismissed findings stay dismissed.")
+        if isLatest { parts.append("The worktree is removed too; the next review checks it out again.") }
+        parts.append("\(AgentAdapters.adapter(for: run.agent).displayName)'s own history of the conversation isn't touched.")
+        return parts.joined(separator: " ")
     }
 
     private var status: String {

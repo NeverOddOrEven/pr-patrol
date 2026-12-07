@@ -11,15 +11,10 @@ struct AgentSettings: View {
             Picker("Default tool", selection: model.binding(\.agents.defaultAgent)) {
                 ForEach(model.toolChoices(selected: model.config.agents.defaultAgent), id: \.self) { Text(model.toolLabel($0)).tag($0) }
             }
-            CommitField(
-                "Denied commands", value: model.config.agents.deniedCommands.joined(separator: ", ")
-            ) { text in
-                let commands = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                model.update { $0.agents.deniedCommands = commands }
-            }
         } footer: {
-            Text("Only installed tools can be chosen. Agents have full shell access: denying commands adds friction, and isn't a security boundary.")
+            Text("Only installed tools can be chosen.")
         }
+        PermissionSettings()
         ForEach(AgentKind.allCases, id: \.self) { kind in
             AgentSection(kind: kind, detection: detections[kind])
         }
@@ -156,6 +151,70 @@ private struct AgentSection: View {
             } catch {
                 result = error.localizedDescription
             }
+        }
+    }
+}
+
+extension PermissionMode {
+    var title: String {
+        switch self {
+        case .restricted: "Restricted"
+        case .standard: "Standard"
+        case .allowAll: "Allow all"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .restricted:
+            "Only the allowed commands run without asking, besides writing PR Patrol's own files and mv. A terminal "
+                + "session asks you about anything else, and a headless run refuses it. Not yet tried in real sessions."
+        case .standard:
+            "Every command but the denied ones runs without asking. Copilot still asks before using folders and "
+                + "websites not listed here."
+        case .allowAll:
+            "Every command but the denied ones, and every folder and website, without asking. Only Copilot changes: "
+                + "the other tools already allow folders and websites. The agent reads code from whoever opened the "
+                + "pull request, so this also lets text hidden there send data to any website."
+        }
+    }
+}
+
+/// Entries separated by commas.
+nonisolated func commaList(_ text: String) -> [String] {
+    text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+}
+
+/// What every tool may do without asking, whichever harness runs.
+private struct PermissionSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let permissions = model.config.agents.permissions
+        Section {
+            Picker("Mode", selection: model.binding(\.agents.permissions.mode)) {
+                ForEach(PermissionMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            CommitField("Extra folders", value: permissions.directories.joined(separator: ", ")) { text in
+                model.update { $0.agents.permissions.directories = commaList(text) }
+            }
+            .help("Folders outside the worktree the agent may use, such as ~/go/pkg/mod. Absolute or ~/ paths.")
+            CommitField("Websites", value: permissions.urls.joined(separator: ", ")) { text in
+                model.update { $0.agents.permissions.urls = commaList(text) }
+            }
+            .help("Sites Copilot may fetch without asking, such as docs.rs. The other tools don't ask about websites.")
+            CommitField("Allowed commands", value: permissions.allowedCommands.joined(separator: ", ")) { text in
+                model.update { $0.agents.permissions.allowedCommands = commaList(text) }
+            }
+            .disabled(permissions.mode != .restricted)
+            .help("In restricted mode, the commands that run without asking.")
+            CommitField("Denied commands", value: permissions.deniedCommands.joined(separator: ", ")) { text in
+                model.update { $0.agents.permissions.deniedCommands = commaList(text) }
+            }
+        } header: {
+            Text("Permissions")
+        } footer: {
+            Text(permissions.mode.explanation + " Denying commands adds friction, and isn't a security boundary. A repository can change any of these.")
         }
     }
 }

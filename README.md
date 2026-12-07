@@ -130,7 +130,11 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `agents.<agent>.timeoutMinutes` | `60` | Headless runs only |
 | `agents.cursor.modelSlugs[]` | `[]` | `{ model, effort, context, slug }`, since Cursor encodes effort and context in the model name. Not needed where `cursor-agent` lists `<model>-<effort>` itself |
 | `agents.<agent>.modelEfforts[]` | `[]` | `{ model, efforts }`: the effort levels a model takes, for a model PR Patrol's built-in list doesn't know or has wrong. `*` in `model` matches any run of characters, and `default` is the model the CLI picks. Read before the built-in list |
-| `agents.deniedCommands` | `gh, curl, wget, git push` | Passed to each CLI as deny rules |
+| `agents.permissions.mode` | `standard` | What every tool may do without asking. `standard`: every command but the denied ones. `allowAll`: also every folder and website, which only changes Copilot. `restricted`: only `allowedCommands`, plus writing PR Patrol's own files and `mv`; a terminal session asks about the rest and a headless run refuses it (not yet tried in real sessions) |
+| `agents.permissions.directories` | `[]` | Folders outside the worktree the agent may use (absolute or `~/`), passed as `--add-dir` to every tool |
+| `agents.permissions.urls` | `[]` | Sites Copilot may fetch without asking, and in restricted mode Claude Code too |
+| `agents.permissions.allowedCommands` | `git diff, git log, git show, git blame, rg, ls` | The commands restricted mode lets run |
+| `agents.permissions.deniedCommands` | `gh, curl, wget, git push` | Passed to each CLI as deny rules, in every mode. A file that still has `agents.deniedCommands` is read as this |
 | `review.mode` | `interactive` | Or `headless` |
 | `review.maxConcurrent` | `2` | Limit on headless runs; interactive ones only warn |
 | `review.postMode` | `comment` | `comment`, `pending`, or `triage` |
@@ -157,6 +161,7 @@ Each entry in `repositories`:
 | `skipDrafts` | `true` | |
 | `defaultHarness`, `harnesses` | not set, `[]` | `defaultHarness` is this repository's own harness for Review; not set, it follows `review.defaultHarness`. `harnesses` is an allow-list; empty allows all |
 | `agentOverrides` | `{}` | `agent`, `orchestrator`, `mode`, `postMode` |
+| `permissions` | `{}` | Replaces the parts of `agents.permissions` it names, for this repository |
 | `pathExcludes` | lock files, `vendor/`, generated files | Findings there go in the review body |
 
 Precedence for agent, model, effort, context, mode, and post mode: this run, then the repository, then the harness's front matter (agent, model, effort, context, mode), then the global defaults. Model settings belong to an agent and are ignored for any other.

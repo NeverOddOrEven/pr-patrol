@@ -47,6 +47,14 @@ public protocol GitHubClient: Sendable {
     func comments(inReview reviewID: Int, on pr: PRRef) async throws -> [PostedComment]
     func reply(toComment commentID: Int, body: String, on pr: PRRef) async throws -> PostedComment
     func resolveThread(id: String) async throws
+
+    /// The profile name of each login that has one, keyed by the login as GitHub spells it. A login that is gone,
+    /// or isn't a user's, is left out.
+    func profileNames(of logins: [String]) async throws -> [String: String]
+}
+
+extension GitHubClient {
+    public func profileNames(of logins: [String]) async throws -> [String: String] { [:] }
 }
 
 public protocol GitHubClientProviding: Sendable {

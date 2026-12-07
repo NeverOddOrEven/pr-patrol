@@ -204,6 +204,29 @@ extension AppModel {
         (try? await services?.state.runs(prKey: prKey)) ?? []
     }
 
+    func deleteRun(_ run: RunRecord) {
+        Task {
+            var problem: String?
+            do {
+                try await services?.runs.delete(runID: run.id)
+            } catch {
+                problem = error.localizedDescription
+            }
+            // The record goes before the worktree does, so a failure can still leave the run deleted.
+            let remains = (try? await services?.state.run(run.id)) != nil
+            if !remains {
+                findings[run.id] = nil
+                headlessOutput[run.id] = nil
+                posts[run.id] = nil
+                dismissedFindingsBanners[run.id] = nil
+                if let terminal = terminals.byPR[run.prKey], terminal.runID == run.id, !terminal.isRunning {
+                    terminals.close(run.prKey)
+                }
+            }
+            if let problem { await fail(remains ? "Couldn't delete the run: \(problem)" : problem) }
+        }
+    }
+
     func cancelRun(_ run: RunRecord) {
         // Asked of the session: a headless run continued in a terminal is in one too.
         if activeSession(run.prKey)?.mode == .interactive {

@@ -6,6 +6,31 @@ public enum ConfigValidator {
         func require(_ condition: Bool, _ message: @autoclosure () -> String) {
             if !condition { problems.append(message()) }
         }
+        // Commands and sites end up inside a rule such as `Bash(…)`, and Grok Build splits rules on commas.
+        func checkPermissions(_ permissions: PermissionsOverride, label: String) {
+            for directory in permissions.directories ?? [] {
+                require(
+                    directory.hasPrefix("/") || directory.hasPrefix("~/"),
+                    "\(label).directories: \"\(directory)\" must be an absolute or ~/ path."
+                )
+            }
+            for url in permissions.urls ?? [] {
+                require(
+                    !url.isEmpty && !url.contains(where: { $0.isWhitespace || ",()".contains($0) }),
+                    "\(label).urls: \"\(url)\" isn't a site name or address."
+                )
+            }
+            for (key, commands) in [("allowedCommands", permissions.allowedCommands), ("deniedCommands", permissions.deniedCommands)] {
+                guard let commands else { continue }
+                require(
+                    commands.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
+                    "\(label).\(key) can't contain empty entries."
+                )
+                for command in commands where command.contains(where: { ",()".contains($0) || $0.isNewline }) {
+                    require(false, "\(label).\(key): \"\(command)\" can't contain commas, parentheses or line breaks.")
+                }
+            }
+        }
 
         require(config.pollIntervalMinutes >= 1, "pollIntervalMinutes must be at least 1.")
         require(config.review.maxConcurrent >= 1, "review.maxConcurrent must be at least 1.")
@@ -31,9 +56,13 @@ public enum ConfigValidator {
                 "agents.\(kind.rawValue).modelEfforts: each entry needs a model."
             )
         }
-        require(
-            config.agents.deniedCommands.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
-            "agents.deniedCommands can't contain empty entries."
+        let global = config.agents.permissions
+        checkPermissions(
+            PermissionsOverride(
+                directories: global.directories, urls: global.urls, allowedCommands: global.allowedCommands,
+                deniedCommands: global.deniedCommands
+            ),
+            label: "agents.permissions"
         )
 
         var hosts: Set<String> = []
@@ -47,6 +76,7 @@ public enum ConfigValidator {
         for repository in config.repositories {
             let label = "repositories: \(repository.name)"
             require(isRepositoryName(repository.name), "\(label) must look like owner/repo.")
+            checkPermissions(repository.permissions, label: "\(label) permissions")
             require(
                 hosts.contains(repository.host.lowercased()),
                 "\(label) uses host \(repository.host), which isn't in github.hosts."

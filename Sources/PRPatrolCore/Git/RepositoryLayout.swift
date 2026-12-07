@@ -26,4 +26,16 @@ extension AppPaths {
             .appending(path: "pr-\(pr.number)", directoryHint: .isDirectory)
             .appending(path: runID, directoryHint: .isDirectory)
     }
+
+    /// Deletes a run's folder, and the pull request's folder once no other run is in it.
+    public func removeRunDirectory(for pr: PRRef, runID: String) throws {
+        let directory = runDirectory(for: pr, runID: runID)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        guard AppPaths.isContained(directory, in: runs) else {
+            throw RunError("Refusing to delete \(directory.path): it isn't inside \(runs.path).")
+        }
+        try FileManager.default.removeItem(at: directory)
+        // Succeeds only once the PR's folder is empty.
+        rmdir(directory.deletingLastPathComponent().path)
+    }
 }

@@ -18,6 +18,19 @@ actor MockGitHub: GitHubClient {
     private(set) var replies: [(comment: Int, body: String)] = []
     private(set) var resolved: [String] = []
     private(set) var detailRequests: [[Int]] = []
+    var names: [String: String] = [:]
+    private(set) var nameRequests: [[String]] = []
+
+    var nameError: GitHubError?
+
+    func set(names: [String: String]) { self.names = names }
+    func set(nameError: GitHubError?) { self.nameError = nameError }
+
+    func profileNames(of logins: [String]) throws -> [String: String] {
+        nameRequests.append(logins)
+        if let nameError { throw nameError }
+        return names.filter { logins.contains($0.key) }
+    }
 
     func set(viewer: String) { self.viewer = viewer }
     func loseNextAnswer() { losesNextAnswer = true }

@@ -58,6 +58,33 @@ public actor LiveGitHubClient: GitHubClient {
         return response.viewer.login
     }
 
+    public func profileNames(of logins: [String]) async throws -> [String: String] {
+        struct Person: Decodable {
+            let login: String
+            let name: String?
+        }
+        // Anything else, such as an app's `name[bot]`, can't be a user's login. A managed user's ends in `_shortcode`.
+        let valid = Set(logins.filter { $0.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]{0,38}/) != nil }).sorted()
+        var names: [String: String] = [:]
+        for start in stride(from: 0, to: valid.count, by: 50) {
+            let batch = Array(valid[start..<min(start + 50, valid.count)])
+            let parameters = batch.indices.map { "$l\($0): String!" }.joined(separator: ", ")
+            let fields = batch.indices.map { "u\($0): user(login: $l\($0)) { login name }" }.joined(separator: " ")
+            var variables: [String: GraphQLValue] = [:]
+            for (index, login) in batch.enumerated() { variables["l\(index)"] = .string(login) }
+            // A login that no longer exists comes back as null with a NOT_FOUND error.
+            let people: [String: Person?] = try await graphQL(
+                "query(\(parameters)) { \(fields) }", variables: variables, tolerating: ["NOT_FOUND"]
+            )
+            for case let person? in people.values {
+                if let name = person.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                    names[person.login] = name
+                }
+            }
+        }
+        return names
+    }
+
     public func serverVersion() async throws -> String? {
         guard endpoints.isEnterprise else { return nil }
         struct Meta: Decodable { let installed_version: String? }
@@ -276,7 +303,10 @@ public actor LiveGitHubClient: GitHubClient {
         }
     }
 
-    private func graphQL<Response: Decodable>(_ query: String, variables: [String: GraphQLValue]) async throws -> Response {
+    /// - Parameter tolerated: Error types that still leave the rest of the data good to use.
+    private func graphQL<Response: Decodable>(
+        _ query: String, variables: [String: GraphQLValue], tolerating tolerated: Set<String> = []
+    ) async throws -> Response {
         var request = URLRequest(url: endpoints.graphQL)
         request.httpMethod = "POST"
         request.httpBody = try JSONEncoder().encode(GraphQLRequest(query: query, variables: variables))
@@ -292,7 +322,8 @@ public actor LiveGitHubClient: GitHubClient {
             }
             throw GitHubError.invalidResponse("\(error)")
         }
-        if let failures = envelope.errors, !failures.isEmpty {
+        if let failures = envelope.errors, !failures.isEmpty,
+           envelope.data == nil || !failures.allSatisfy({ tolerated.contains($0.type ?? "") }) {
             throw Self.graphQLError(failures.map { ($0.type, $0.message) })
         }
         guard let payload = envelope.data else { throw GitHubError.invalidResponse("no data") }

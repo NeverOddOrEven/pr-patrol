@@ -100,9 +100,12 @@ public struct CursorAdapter: AgentAdapter {
     }
 
     private func options(_ request: LaunchRequest) throws -> [String] {
-        try validate([request.model])
-        var arguments = ["--force"]
+        let permissions = request.permissions
+        try validate([request.model] + permissions.values)
+        // Without `--force` a command not allowed in `.cursor/cli.json` asks, or in a headless run is refused.
+        var arguments = permissions.mode == .restricted ? [] : ["--force"]
         if let model = request.model { arguments += ["--model", model] }
+        for directory in permissions.directories { arguments += ["--add-dir", directory] }
         return arguments
     }
 
@@ -128,10 +131,12 @@ public struct CursorAdapter: AgentAdapter {
         var permissions: Rules
     }
 
-    public func worktreeFiles(deniedCommands: [String]) throws -> [String: Data] {
+    public func worktreeFiles(deniedCommands: [String], permissions: LaunchPermissions) throws -> [String: Data] {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let file = Permissions(permissions: .init(allow: [], deny: deniedCommands.map { "Shell(\($0))" }))
+        let allow = permissions.mode == .restricted
+            ? (permissions.allowedCommands + ["mv"]).map { "Shell(\($0))" } + ["Write(\(WorktreeManager.scratch)/**)"] : []
+        let file = Permissions(permissions: .init(allow: allow, deny: deniedCommands.map { "Shell(\($0))" }))
         return [".cursor/cli.json": try encoder.encode(file)]
     }
 

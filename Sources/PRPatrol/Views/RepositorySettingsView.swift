@@ -85,6 +85,10 @@ struct RepositoryEditor: View {
     @State private var excluded = ""
     @State private var authors = ""
     @State private var excludedPaths = ""
+    @State private var directories = ""
+    @State private var urls = ""
+    @State private var allowedCommands = ""
+    @State private var deniedCommands = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -128,6 +132,7 @@ struct RepositoryEditor: View {
                     }
                     TextField("Excluded paths", text: $excludedPaths)
                 }
+                permissionsSection
                 Text("Separate list entries with commas. Per-repository tool and model overrides (agentOverrides) are edited in config.yaml.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -146,7 +151,42 @@ struct RepositoryEditor: View {
             excluded = draft.repository.excludedLabels.joined(separator: ", ")
             authors = draft.repository.skipAuthors.joined(separator: ", ")
             excludedPaths = draft.repository.pathExcludes.joined(separator: ", ")
+            let permissions = draft.repository.permissions
+            directories = permissions.directories?.joined(separator: ", ") ?? ""
+            urls = permissions.urls?.joined(separator: ", ") ?? ""
+            allowedCommands = permissions.allowedCommands?.joined(separator: ", ") ?? ""
+            deniedCommands = permissions.deniedCommands?.joined(separator: ", ") ?? ""
         }
+    }
+
+    private var permissionsSection: some View {
+        let global = model.config.agents.permissions
+        let own = draft.repository.permissions
+        func followed(_ values: [String], _ own: [String]?) -> Text {
+            if own?.isEmpty == true { return Text("none for this repository, as config.yaml says") }
+            return Text(values.isEmpty ? "none, as in Settings" : values.joined(separator: ", "))
+        }
+        return Section {
+            Picker("Mode", selection: $draft.repository.permissions.mode) {
+                Text("The default (\(global.mode.title))").tag(PermissionMode?.none)
+                ForEach(PermissionMode.allCases, id: \.self) { Text($0.title).tag(PermissionMode?.some($0)) }
+            }
+            TextField("Extra folders", text: $directories, prompt: followed(global.directories, own.directories))
+            TextField("Websites", text: $urls, prompt: followed(global.urls, own.urls))
+            TextField("Allowed commands", text: $allowedCommands, prompt: followed(global.allowedCommands, own.allowedCommands))
+            TextField("Denied commands", text: $deniedCommands, prompt: followed(global.deniedCommands, own.deniedCommands))
+        } header: {
+            Text("Permissions")
+        } footer: {
+            Text("An empty field, like Mode's default, follows Settings → Tools. \((draft.repository.permissions.mode ?? global.mode).explanation)")
+        }
+    }
+
+    /// Empty follows the global setting, unless the repository's own list was already empty: config.yaml can give
+    /// a repository none where Settings has some, and an empty field is all that can show here.
+    private func override(_ text: String, replacing current: [String]?) -> [String]? {
+        let values = commaList(text)
+        return values.isEmpty && current?.isEmpty != true ? nil : values
     }
 
     /// Open pull requests this repository's rules keep out of the review queue, and why.
@@ -167,6 +207,11 @@ struct RepositoryEditor: View {
         repository.excludedLabels = list(excluded)
         repository.skipAuthors = list(authors)
         repository.pathExcludes = list(excludedPaths)
+        let permissions = repository.permissions
+        repository.permissions.directories = override(directories, replacing: permissions.directories)
+        repository.permissions.urls = override(urls, replacing: permissions.urls)
+        repository.permissions.allowedCommands = override(allowedCommands, replacing: permissions.allowedCommands)
+        repository.permissions.deniedCommands = override(deniedCommands, replacing: permissions.deniedCommands)
         let saved = repository
         let original = draft.originalKey
         model.update { config in

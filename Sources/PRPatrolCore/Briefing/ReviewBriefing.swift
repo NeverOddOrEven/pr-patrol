@@ -179,7 +179,7 @@ public enum BriefingBuilder {
         ))
         let launch = launchRecord(
             adapter: adapter, settings: settings, config: config, worktree: worktree, sessionID: "<session id>",
-            executable: nil, listedModels: listedModels, grok: config.repositories.first { RepoRef($0).key == pr.repoKey }?.grok ?? .init()
+            executable: nil, listedModels: listedModels, repository: config.repositories.first { RepoRef($0).key == pr.repoKey }
         )
         return ReviewBriefing(
             harnessID: harness.id, harnessName: harness.name, postMode: settings.postMode.value, prompt: prompt, launch: launch, analysis: analysis,
@@ -191,9 +191,11 @@ public enum BriefingBuilder {
     /// The launch line for resolved settings. `executable` is the found binary, once there is one.
     public static func launchRecord(
         adapter: any AgentAdapter, settings: ResolvedSettings, config: Config, worktree: URL, sessionID: String?,
-        executable: String?, composedModel: String? = nil, listedModels: [String] = [], grok: GrokSettings = .init()
+        executable: String?, composedModel: String? = nil, listedModels: [String] = [], repository: RepositoryConfig? = nil
     ) -> LaunchRecord {
         let kind = adapter.kind
+        let resolved = config.permissions(for: repository)
+        let permissions = LaunchPermissions(resolved)
         let agentConfig = config.agents[kind]
         let model = composedModel
             ?? ((try? adapter.composeModel(
@@ -202,15 +204,16 @@ public enum BriefingBuilder {
             )) ?? settings.model.value)
         let request = LaunchRequest(
             mode: settings.mode.value, worktree: worktree.path, model: model, effort: settings.effort.value,
-            context: settings.context.value, deniedCommands: config.agents.deniedCommands, extraArgs: agentConfig.extraArgs,
-            sessionID: adapter.preassignsSessionID ? sessionID : nil, grok: grok
+            context: settings.context.value, deniedCommands: resolved.deniedCommands, permissions: permissions,
+            extraArgs: agentConfig.extraArgs, sessionID: adapter.preassignsSessionID ? sessionID : nil,
+            grok: repository?.grok ?? .init()
         )
-        let files = (try? adapter.worktreeFiles(deniedCommands: config.agents.deniedCommands))?.keys.sorted() ?? []
+        let files = (try? adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: permissions))?.keys.sorted() ?? []
         return LaunchRecord(
             agent: kind, mode: settings.mode.value,
             executable: executable ?? (agentConfig.binary == "auto" ? (adapter.executableNames.first ?? kind.rawValue) : agentConfig.binary),
             arguments: (try? adapter.arguments(request)) ?? [], model: model, effort: settings.effort.value,
-            context: settings.context.value, deniedCommands: config.agents.deniedCommands, extraArgs: agentConfig.extraArgs,
+            context: settings.context.value, deniedCommands: resolved.deniedCommands, extraArgs: agentConfig.extraArgs,
             workingDirectory: worktree.path, worktreeFiles: files
         )
     }

@@ -270,7 +270,9 @@ public actor RunCoordinator {
             headSha: prepared.fetched.headSha, mode: mode
         ))
         try worktree.write(Data(prompt.utf8), to: RunArtifacts.promptPath)
-        for (path, data) in try adapter.worktreeFiles(deniedCommands: config.agents.deniedCommands) {
+        let resolved = config.permissions(for: repository)
+        let permissions = LaunchPermissions(resolved)
+        for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: permissions) {
             try worktree.write(data, to: path)
         }
 
@@ -286,7 +288,7 @@ public actor RunCoordinator {
         let sessionID = adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
         let launch = LaunchRequest(
             mode: mode, worktree: prepared.url.path, model: model, effort: run.effort, context: run.context,
-            deniedCommands: config.agents.deniedCommands, extraArgs: agentConfig.extraArgs, sessionID: sessionID,
+            deniedCommands: resolved.deniedCommands, permissions: permissions, extraArgs: agentConfig.extraArgs, sessionID: sessionID,
             grok: repository.grok
         )
         let arguments = try adapter.arguments(launch)
@@ -297,7 +299,7 @@ public actor RunCoordinator {
         // What the agent was given and how it starts, kept before it can change anything.
         var launchRecord = BriefingBuilder.launchRecord(
             adapter: adapter, settings: settings, config: config, worktree: prepared.url, sessionID: sessionID,
-            executable: location.path, composedModel: model, grok: repository.grok
+            executable: location.path, composedModel: model, repository: repository
         )
         launchRecord.arguments = arguments
         try artifacts.write(launchRecord, to: "launch.json", redactor: redactor)
@@ -370,7 +372,9 @@ public actor RunCoordinator {
                 excluding: .init(paths: Set(run.excludedInstructions ?? []), globs: target.repository.instructionExcludes)
             )
             try artifacts.restore(into: prepared.url)
-            for (path, data) in try adapter.worktreeFiles(deniedCommands: target.config.agents.deniedCommands) {
+            let resolved = target.config.permissions(for: target.repository)
+            let permissions = LaunchPermissions(resolved)
+            for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: permissions) {
                 try SafeDirectory(prepared.url).write(data, to: path)
             }
             let secrets = await secrets(target.config)
@@ -378,7 +382,7 @@ public actor RunCoordinator {
             secrets.forEach { redactor.register(secret: $0) }
             let arguments = try adapter.resumeArguments(sessionID: sessionID, LaunchRequest(
                 mode: .interactive, worktree: prepared.url.path, model: run.modelRequested, effort: run.effort,
-                context: run.context, deniedCommands: target.config.agents.deniedCommands, extraArgs: agentConfig.extraArgs,
+                context: run.context, deniedCommands: resolved.deniedCommands, permissions: permissions, extraArgs: agentConfig.extraArgs,
                 grok: target.repository.grok
             ))
             let environment = AgentEnvironment.make(
@@ -703,6 +707,28 @@ public actor RunCoordinator {
             emit(.changed)
         }
         return session.process?.terminate(grace: grace)
+    }
+
+    /// Deletes a run that isn't going: its record and folder, as `StateStore.deleteRun` and
+    /// `AppPaths.removeRunDirectory` do. The newest run's files are in the worktree too, so that goes as well.
+    public func delete(runID: String) async throws {
+        guard let run = try await state.run(runID) else { return }
+        let ref = try await state.pr(run.prKey)?.ref
+        let isNewest = try await state.runs(prKey: run.prKey).first?.id == runID
+        // Asked after the last suspension before anything goes, so a run continued meanwhile keeps its files.
+        guard !sessions.values.contains(where: { $0.runID == runID }) else {
+            throw RunError("That run is still going. End it before deleting it.")
+        }
+        if let ref { try dependencies.paths.removeRunDirectory(for: ref, runID: runID) }
+        try await state.deleteRun(runID)
+        emit(.changed)
+        guard let ref, isNewest else { return }
+        let prKey = run.prKey
+        do {
+            try await dependencies.worktrees.remove(ref, keepingRefs: true, unless: { await self.busyPRs().contains(prKey) })
+        } catch {
+            throw RunError("The run is deleted, but its worktree couldn't be removed: \(error.localizedDescription)")
+        }
     }
 
     /// For quitting: cancels every run and ends the headless processes.

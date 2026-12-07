@@ -19,6 +19,28 @@ Run `make verify-agents` on a machine that has the CLIs. It writes
 `build/verify-agents-report.md` with each version, help text, model list, a trial session and a
 denied-command test. The report holds raw CLI output, so check it before sharing it.
 
+## Permissions (added 2026-12-07)
+
+`agents.permissions` (a repository can replace any part) becomes these flags. Standard is what every row below shows;
+the rest is untried in real sessions.
+
+| | Claude Code | Copilot | Cursor | Grok Build |
+|---|---|---|---|---|
+| standard | `--dangerously-skip-permissions` | `--allow-all-tools` | `--force` | `--always-approve` |
+| allowAll | the same | `--allow-all` (tools, paths, URLs; deny rules still win per `--help`) | the same | the same |
+| restricted, headless | `--permission-mode dontAsk --allowedTools Bash(cmd:*)… Bash(mv:*) Edit(//<wt>/.prpatrol/**) WebFetch(domain:…)` | `--allow-tool shell(…)… shell(mv:*) write(<wt>/.prpatrol/**)` | no `--force`; `allow` in `.cursor/cli.json`: `Shell(cmd)`, `Shell(mv)`, `Write(.prpatrol/**)` | `--permission-mode dontAsk --allow 'Bash(cmd)' --allow 'Bash(cmd *)'… --allow 'Edit(.prpatrol/**)'` |
+| restricted, terminal | the same with `--permission-mode default` | the same | the same | the same with `--permission-mode default` |
+| directories | `--add-dir a b…` | `--add-dir a` each | `--add-dir a` each | `--add-dir a` each |
+| urls | in restricted mode only (otherwise unrestricted) | `--allow-url u` each, except with `--allow-all` | not passed | not passed (web fetch is off by default) |
+
+- `mv` is allowed in restricted mode because the contract has the agent rename its findings file into place.
+- Claude Code: a rule's `//` starts an absolute path. The mode is named on the command line so a `defaultMode` in the
+  user's settings can't loosen it.
+- Copilot: in a terminal session its `defaultPermissionMode` setting still applies, so `allow-all` there makes
+  restricted mode ask nothing (`copilot help config`). Path checks cover what `--add-dir` doesn't.
+- Cursor: whether a headless run without `--force` can still write the findings file is unknown.
+- Grok Build: whether `dontAsk` works on the native route is unknown (its docs say `acceptEdits` doesn't).
+
 ## Claude Code (verified)
 
 | Use | Arguments |
@@ -153,11 +175,15 @@ and `copilot --help` (1.0.121):
 
 | Use | Arguments |
 |---|---|
-| Interactive | `--allow-all-tools --disable-builtin-mcps --deny-tool … [--model m] [--reasoning-effort e] [--context c] --session-id <uuid> -i "<prompt>"` |
+| Interactive | `--allow-all-tools --disable-builtin-mcps --deny-tool … [--model m] [--reasoning-effort e] [--context c] --session-id <uuid> --mode interactive -i "<prompt>"` |
 | Headless | the same options, then `-s --output-format json --no-ask-user -p "<prompt>"` |
-| Resume | `--resume=<id>` plus the options |
+| Resume | `--resume=<id> --mode interactive` plus the options |
 
 - `-i PROMPT` (start interactive and run the prompt) **is** in the command reference's options table (checked 2026-12-06); an earlier note here said it wasn't. Still untried.
+- **Mode.** `copilot help config`: the `defaultMode` setting (`interactive`, `plan` or `autopilot`) is the mode new
+  interactive sessions start in, `--mode` wins over it, a resumed session keeps its saved mode, and none of it applies
+  to `-p`. A user's `plan` started PR Patrol's terminal sessions in plan mode, which writes no findings file, so
+  terminal sessions and resumes pass `--mode interactive` (added 2026-12-07, untried with `--resume`).
 - Deny rules: `shell(gh:*)` for a single command, `shell(git push)` for a two-word one. Deny
   beats allow.
 - **Effort.** `--help` names `--reasoning-effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`;

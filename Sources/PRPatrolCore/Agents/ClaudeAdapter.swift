@@ -48,11 +48,22 @@ public struct ClaudeAdapter: AgentAdapter {
     }
 
     private func options(_ request: LaunchRequest) throws -> [String] {
-        try validate([request.model, request.effort, request.sessionID])
+        let permissions = request.permissions
+        try validate([request.model, request.effort, request.sessionID] + permissions.values)
         var arguments: [String] = []
         if let model = request.model { arguments += ["--model", model] }
         if !["", "default"].contains(request.effort) { arguments += ["--effort", request.effort] }
-        arguments.append("--dangerously-skip-permissions")
+        if permissions.mode == .restricted {
+            // Named here, so that a `defaultMode` in the user's settings can't loosen it.
+            arguments += ["--permission-mode", request.mode == .headless ? "dontAsk" : "default", "--allowedTools"]
+            arguments += (permissions.allowedCommands + ["mv"]).map { "Bash(\($0):*)" }
+            // `//` starts an absolute path in a rule.
+            arguments.append("Edit(/\(permissions.scratch(in: request.worktree))/**)")
+            arguments += permissions.urls.map { "WebFetch(domain:\(URL(string: $0)?.host ?? $0))" }
+        } else {
+            arguments.append("--dangerously-skip-permissions")
+        }
+        if !permissions.directories.isEmpty { arguments += ["--add-dir"] + permissions.directories }
         if !request.deniedCommands.isEmpty {
             arguments.append("--disallowedTools")
             arguments += request.deniedCommands.map { "Bash(\($0):*)" }

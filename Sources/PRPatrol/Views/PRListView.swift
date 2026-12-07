@@ -208,6 +208,7 @@ struct PRMenu: View {
 }
 
 private struct PRRow: View {
+    @Environment(AppModel.self) private var model
     let overview: PROverview
     let sessionOpen: Bool
     let attention: Attention
@@ -242,7 +243,8 @@ private struct PRRow: View {
                     Text(pr.title).lineLimit(2)
                 }
                 HStack(spacing: 4) {
-                    Text(pr.author).font(.caption).foregroundStyle(.secondary)
+                    Text(model.displayName(pr.author, host: pr.host)).font(.caption).foregroundStyle(.secondary)
+                        .help("@\(pr.author)")
                     if pr.isDraft { Tag("draft") }
                     if pr.diffSummary?.touchesConfiguration == true {
                         Tag("config").help("This PR changes agent files or pipelines.")

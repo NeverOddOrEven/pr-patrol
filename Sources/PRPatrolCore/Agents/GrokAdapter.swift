@@ -62,15 +62,25 @@ public struct GrokAdapter: AgentAdapter {
     }
 
     private func options(_ request: LaunchRequest) throws -> [String] {
-        try validate([request.model, request.effort])
-        var arguments = ["--always-approve"]
+        let permissions = request.permissions
+        try validate([request.model, request.effort] + permissions.values)
+        var arguments: [String] = []
+        if permissions.mode == .restricted {
+            // Named here, so that `ui.permission_mode` in the user's config can't loosen it.
+            arguments += ["--permission-mode", request.mode == .headless ? "dontAsk" : "default"]
+            for command in permissions.allowedCommands + ["mv"] {
+                try Self.checkRule(command, "allowed")
+                arguments += ["--allow", "Bash(\(command))", "--allow", "Bash(\(command) *)"]
+            }
+            arguments += ["--allow", "Edit(\(WorktreeManager.scratch)/**)"]
+        } else {
+            arguments.append("--always-approve")
+        }
         if let model = request.model { arguments += ["--model", model] }
         if !["", "default"].contains(request.effort) { arguments += ["--effort", request.effort] }
+        for directory in permissions.directories { arguments += ["--add-dir", directory] }
         for command in request.deniedCommands {
-            // `--deny` splits its value on commas, which would turn one rule into several.
-            guard !command.contains(","), !command.contains(where: \.isNewline) else {
-                throw AgentError("\"\(command)\" can't be denied through Grok Build: it contains a comma or a line break.")
-            }
+            try Self.checkRule(command, "denied")
             // A trailing space and star, so that `gh` doesn't also stop `ghost`.
             arguments += ["--deny", "Bash(\(command) *)"]
         }
@@ -84,6 +94,13 @@ public struct GrokAdapter: AgentAdapter {
             arguments += ["--sandbox", grok.sandbox]
         }
         return arguments
+    }
+
+    /// `--allow` and `--deny` split their value on commas, which would turn one rule into several.
+    static func checkRule(_ command: String, _ use: String) throws {
+        guard !command.contains(","), !command.contains(where: \.isNewline) else {
+            throw AgentError("\"\(command)\" can't be \(use) through Grok Build: it contains a comma or a line break.")
+        }
     }
 
     public func arguments(_ request: LaunchRequest) throws -> [String] {

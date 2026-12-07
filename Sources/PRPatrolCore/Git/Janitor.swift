@@ -85,18 +85,13 @@ public struct Janitor: Sendable {
                 guard !busy.contains(run.prKey), let pr = try await store.pr(run.prKey), pr.state != .open,
                       (pr.closedAt ?? pr.updatedAt) <= cutoff
                 else { continue }
-                let directory = paths.runDirectory(for: pr.ref, runID: run.id)
-                if FileManager.default.fileExists(atPath: directory.path) {
-                    guard AppPaths.isContained(directory, in: paths.runs) else {
-                        await report("Refusing to delete \(directory.path): it isn't inside \(paths.runs.path).")
-                        continue
-                    }
-                    try FileManager.default.removeItem(at: directory)
-                    // Succeeds only once the PR's folder is empty.
-                    rmdir(directory.deletingLastPathComponent().path)
+                do {
+                    try paths.removeRunDirectory(for: pr.ref, runID: run.id)
+                    try await store.deleteRun(run.id)
+                    expired.append(run.id)
+                } catch {
+                    await report("Couldn't expire run \(run.id): \(error.localizedDescription)")
                 }
-                try await store.deleteRun(run.id)
-                expired.append(run.id)
             }
         } catch {
             await report("Couldn't expire run history: \(error.localizedDescription)")

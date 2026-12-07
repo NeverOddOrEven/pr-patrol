@@ -312,6 +312,40 @@ private func contents(_ url: URL) -> String {
         #expect(second.harnessId == "deep-review")
     }
 
+    @Test func deletingARunRemovesItsRecordAndFilesButKeepsWhatWasPosted() async throws {
+        let world = try await RunWorld()
+        let first = try await world.wait(try await world.headless())
+        let second = try await world.wait(try await world.headless())
+        let ref = PRRef(repo: world.remote.repo, number: 1)
+        try await world.state.save([FindingRecord(
+            runId: first.id, findingId: "P1", prKey: world.key(), fingerprint: "f", path: "a.txt",
+            requestedLine: 1, severity: .low, category: "c", quote: "q", status: .posted
+        )])
+
+        try await world.coordinator.delete(runID: first.id)
+        #expect(try await world.state.run(first.id) == nil)
+        #expect(!FileManager.default.fileExists(atPath: world.remote.paths.runDirectory(for: ref, runID: first.id).path))
+        #expect(try await world.state.findings(runID: first.id).map(\.findingId) == ["P1"])
+        // An older run's files aren't in the worktree, so it stays.
+        #expect(FileManager.default.fileExists(atPath: world.remote.paths.worktree(for: ref).path))
+
+        try await world.coordinator.delete(runID: second.id)
+        #expect(try await world.state.runs(prKey: world.key()).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: world.remote.paths.worktree(for: ref).path))
+        #expect(!FileManager.default.fileExists(atPath: world.remote.paths.runDirectory(for: ref, runID: second.id).deletingLastPathComponent().path))
+    }
+
+    @Test func aRunThatIsStillGoingCantBeDeleted() async throws {
+        let world = try await RunWorld()
+        guard case .terminal = try await world.coordinator.start(RunRequest(prKey: world.key())) else {
+            Issue.record("expected a terminal launch")
+            return
+        }
+        let runID = try #require(await world.coordinator.openSessions().first?.runID)
+        await #expect(throws: RunError.self) { try await world.coordinator.delete(runID: runID) }
+        #expect(try await world.state.run(runID) != nil)
+    }
+
     @Test func anInteractiveSessionReportsFindingsAsTheyLand() async throws {
         let world = try await RunWorld()
         guard case .terminal(let launch) = try await world.coordinator.start(RunRequest(prKey: world.key())) else {

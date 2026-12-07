@@ -68,13 +68,26 @@ public struct CopilotAdapter: AgentAdapter {
     }
 
     private func options(_ request: LaunchRequest) throws -> [String] {
-        try validate([request.model, request.effort, request.context, request.sessionID])
-        // The built-in MCP servers include GitHub's, signed in as the user; only PR Patrol talks to GitHub.
-        var arguments = ["--allow-all-tools", "--disable-builtin-mcps"]
-        for command in request.deniedCommands {
-            // `:*` covers every subcommand of a single command; a two-word rule is written as is.
-            arguments += ["--deny-tool", command.contains(" ") ? "shell(\(command))" : "shell(\(command):*)"]
+        let permissions = request.permissions
+        try validate([request.model, request.effort, request.context, request.sessionID] + permissions.values)
+        var arguments: [String]
+        switch permissions.mode {
+        case .allowAll:
+            arguments = ["--allow-all"]
+        case .standard:
+            arguments = ["--allow-all-tools"]
+        case .restricted:
+            let rules = (permissions.allowedCommands + ["mv"]).map(Self.shellRule) + ["write(\(permissions.scratch(in: request.worktree))/**)"]
+            arguments = rules.flatMap { ["--allow-tool", $0] }
         }
+        // The built-in MCP servers include GitHub's, signed in as the user; only PR Patrol talks to GitHub.
+        arguments.append("--disable-builtin-mcps")
+        for directory in permissions.directories { arguments += ["--add-dir", directory] }
+        if permissions.mode != .allowAll {
+            for url in permissions.urls { arguments += ["--allow-url", url] }
+        }
+        // A deny rule beats every allow, `--allow-all` included.
+        for command in request.deniedCommands { arguments += ["--deny-tool", Self.shellRule(command)] }
         if let model = request.model { arguments += ["--model", model] }
         // With no model Copilot picks "auto", which refuses any effort and ends the session before it starts.
         if !picksItsOwnModel(request.model), !["", "default"].contains(request.effort) {
@@ -87,11 +100,22 @@ public struct CopilotAdapter: AgentAdapter {
         return arguments
     }
 
+    /// `:*` covers every subcommand of a single command; a two-word rule is written as is.
+    static func shellRule(_ command: String) -> String {
+        command.contains(" ") ? "shell(\(command))" : "shell(\(command):*)"
+    }
+
+    /// Copilot's `defaultMode` setting can otherwise start a terminal session in plan mode, which writes no
+    /// findings file, or in autopilot. It doesn't apply to `-p` runs.
+    static let terminalMode = ["--mode", "interactive"]
+
     public func arguments(_ request: LaunchRequest) throws -> [String] {
         var arguments = try options(request)
         if let session = request.sessionID { arguments += ["--session-id", session] }
         if request.mode == .headless {
             arguments += ["-s", "--output-format", "json", "--no-ask-user"]
+        } else {
+            arguments += Self.terminalMode
         }
         return arguments + request.extraArgs + [request.mode == .headless ? "-p" : "-i", request.prompt]
     }
@@ -100,7 +124,8 @@ public struct CopilotAdapter: AgentAdapter {
         try validate([sessionID])
         var request = request
         request.sessionID = nil
-        return ["--resume=\(sessionID)"] + (try options(request)) + request.extraArgs
+        // A resumed session keeps the mode it was saved in, which may be plan if it started before PR Patrol named one.
+        return ["--resume=\(sessionID)"] + Self.terminalMode + (try options(request)) + request.extraArgs
     }
 
     /// The event schema isn't documented, so this looks only for what it needs, wherever it sits.

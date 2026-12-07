@@ -63,7 +63,7 @@ private struct OverviewTab: View {
         Form {
             Section {
                 Text(pr.title).font(.title2).textSelection(.enabled)
-                LabeledContent("Author", value: pr.author)
+                LabeledContent("Author", value: model.identity(pr.author, host: pr.host))
                 LabeledContent("Branch", value: "\(pr.headRef) → \(pr.baseRef)")
                 LabeledContent("Head", value: shortSHA(pr.headSha))
                 LabeledContent("Status") { ChipView(chip: .of(overview, sessionOpen: model.hasSession(pr.key))) }
@@ -98,7 +98,7 @@ private struct OverviewTab: View {
                 }
             }
             if let body = pr.detail?.body, !body.isEmpty {
-                Section("Description") { Text(body).textSelection(.enabled) }
+                Section("Description") { MarkdownView(source: body) }
             }
             if !events.isEmpty {
                 Section("Activity") {
@@ -106,7 +106,8 @@ private struct OverviewTab: View {
                         LabeledContent {
                             Text(event.createdAt, format: .dateTime.month().day().hour().minute())
                         } label: {
-                            let text = Text([event.actor, event.summary].compactMap { $0 }.joined(separator: ": "))
+                            let actor = event.actor.map { model.displayName($0, host: pr.host) }
+                            let text = Text([actor, event.summary].compactMap { $0 }.joined(separator: ": "))
                             if let thread = event.threadId {
                                 // The entry opens the conversation it is about.
                                 Button {
@@ -125,13 +126,14 @@ private struct OverviewTab: View {
         .formStyle(.grouped)
         .task(id: overview) {
             events = (try? await model.services?.state.events(prKey: pr.key)) ?? []
+            model.lookUpNames(events.compactMap(\.actor), host: pr.host)
             briefing = await model.defaultBriefing(prKey: pr.key)
             push = await model.pushSummary(prKey: pr.key)
         }
     }
 
     private func names(_ list: [String]) -> String {
-        list.isEmpty ? "None" : list.joined(separator: ", ")
+        list.isEmpty ? "None" : list.map { model.displayName($0, host: overview.pr.host) }.joined(separator: ", ")
     }
 }
 
@@ -220,7 +222,7 @@ private struct ThreadsTab: View {
     private func entry(_ author: String, tag: String?, body: String, date: Date?, url: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(author).bold()
+                Text(model.displayName(author, host: overview.pr.host)).bold().help("@\(author)")
                 if let tag { Tag(tag) }
                 Spacer()
                 if let date { Text(date, format: .dateTime.month().day().hour().minute()).font(.caption) }
@@ -249,10 +251,11 @@ private struct ThreadsTab: View {
                         .buttonStyle(.link)
                 }
                 if let first = thread.comments.first {
-                    Text("\(first.author): \(preview(first.body))").lineLimit(2)
+                    Text("\(model.displayName(first.author, host: overview.pr.host)): \(preview(first.body))").lineLimit(2)
                 }
                 if thread.comments.count > 1, let last = thread.comments.last {
-                    Text("↳ \(last.author): \(preview(last.body))").lineLimit(2).foregroundStyle(.secondary)
+                    Text("↳ \(model.displayName(last.author, host: overview.pr.host)): \(preview(last.body))").lineLimit(2)
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(.vertical, 3)
@@ -328,7 +331,8 @@ private struct ReplySheet: View {
         VStack(alignment: .leading, spacing: 10) {
             // The thread is someone's text, shown as plain text and nothing more.
             if let first = thread.comments.first {
-                Text("\(first.author) wrote:").font(.caption.bold())
+                let host = model.overviews.first { $0.id == prKey }?.pr.host ?? ""
+                Text("\(model.displayName(first.author, host: host)) wrote:").font(.caption.bold())
                 ScrollView { Text(first.body).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 110)
                     .padding(6)

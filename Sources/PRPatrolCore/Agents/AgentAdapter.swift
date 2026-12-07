@@ -6,6 +6,34 @@ public struct AgentError: LocalizedError, Equatable {
     public var errorDescription: String? { message }
 }
 
+/// `PermissionsConfig` as one launch uses it, with its folders made absolute. In restricted mode every tool is also
+/// allowed to write in the worktree's `.prpatrol/` and to run `mv`, which putting the findings file in place needs.
+public struct LaunchPermissions: Equatable, Sendable {
+    public var mode: PermissionMode
+    public var directories: [String]
+    public var urls: [String]
+    public var allowedCommands: [String]
+
+    public init(mode: PermissionMode = .standard, directories: [String] = [], urls: [String] = [], allowedCommands: [String] = []) {
+        self.mode = mode
+        self.directories = directories
+        self.urls = urls
+        self.allowedCommands = allowedCommands
+    }
+
+    public init(_ config: PermissionsConfig, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.init(
+            mode: config.mode,
+            directories: config.directories.map { $0.hasPrefix("~/") ? home.appending(path: String($0.dropFirst(2))).path : $0 },
+            urls: config.urls, allowedCommands: config.allowedCommands
+        )
+    }
+
+    var values: [String] { directories + urls + allowedCommands }
+
+    func scratch(in worktree: String) -> String { "\(worktree)/\(WorktreeManager.scratch)" }
+}
+
 public struct LaunchRequest: Equatable, Sendable {
     public var mode: SessionMode
     public var worktree: String
@@ -15,6 +43,7 @@ public struct LaunchRequest: Equatable, Sendable {
     public var effort: String
     public var context: String
     public var deniedCommands: [String]
+    public var permissions: LaunchPermissions
     public var extraArgs: [String]
     public var sessionID: String?
     /// Only Grok Build reads these.
@@ -23,7 +52,8 @@ public struct LaunchRequest: Equatable, Sendable {
     public init(
         mode: SessionMode, worktree: String, prompt: String = PromptRenderer.initialPrompt, model: String? = nil,
         effort: String = "default", context: String = "default", deniedCommands: [String] = [],
-        extraArgs: [String] = [], sessionID: String? = nil, grok: GrokSettings = .init()
+        permissions: LaunchPermissions = .init(), extraArgs: [String] = [], sessionID: String? = nil,
+        grok: GrokSettings = .init()
     ) {
         self.mode = mode
         self.worktree = worktree
@@ -32,6 +62,7 @@ public struct LaunchRequest: Equatable, Sendable {
         self.effort = effort
         self.context = context
         self.deniedCommands = deniedCommands
+        self.permissions = permissions
         self.extraArgs = extraArgs
         self.sessionID = sessionID
         self.grok = grok
@@ -110,7 +141,7 @@ public protocol AgentAdapter: Sendable {
     /// An interactive session continuing an earlier one.
     func resumeArguments(sessionID: String, _ request: LaunchRequest) throws -> [String]
     /// Files the agent needs in the worktree.
-    func worktreeFiles(deniedCommands: [String]) throws -> [String: Data]
+    func worktreeFiles(deniedCommands: [String], permissions: LaunchPermissions) throws -> [String: Data]
     /// Reads one line of headless output, returning something to show for it, if anything.
     func consume(_ line: Data, into outcome: inout HeadlessOutcome) -> String?
     /// A clearer explanation of a known failure.
@@ -203,7 +234,7 @@ extension AgentAdapter {
         return SettingNotice(text: [unchecked, effortLevelsHint, remedy].compactMap { $0 }.joined(separator: " "), isProblem: false)
     }
 
-    public func worktreeFiles(deniedCommands: [String]) throws -> [String: Data] { [:] }
+    public func worktreeFiles(deniedCommands: [String], permissions: LaunchPermissions) throws -> [String: Data] { [:] }
     public func explain(errorOutput: String) -> String? { nil }
 
     func validate(_ values: [String?]) throws {

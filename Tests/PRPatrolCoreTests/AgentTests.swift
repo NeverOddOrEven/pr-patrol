@@ -116,7 +116,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         #expect(try grok.composeModel("grok-4.6", effort: "high", context: "default", config: AgentConfig(), available: []) == "grok-4.6")
         #expect(try grok.composeModel(nil, effort: "high", context: "default", config: AgentConfig(), available: []) == "default")
         #expect(throws: AgentError.self) { try grok.composeModel("grok-4.6", effort: "high", context: "1m", config: AgentConfig(), available: []) }
-        #expect(try grok.worktreeFiles(deniedCommands: denied).isEmpty)
+        #expect(try grok.worktreeFiles(deniedCommands: denied, permissions: .init()).isEmpty)
         #expect(grok.authArguments == nil)
         #expect(grok.modelListArguments == ["models"])
     }
@@ -147,9 +147,74 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     }
 
     @Test func cursorDeniesThroughAProjectFile() throws {
-        let file = try #require(try CursorAdapter().worktreeFiles(deniedCommands: denied)[".cursor/cli.json"])
+        let file = try #require(try CursorAdapter().worktreeFiles(deniedCommands: denied, permissions: .init())[".cursor/cli.json"])
         let json = try #require(try JSONSerialization.jsonObject(with: file) as? [String: [String: [String]]])
         #expect(json["permissions"]?["deny"] == ["Shell(gh)", "Shell(git push)"])
+        #expect(json["permissions"]?["allow"] == [])
+    }
+
+    @Test func extraFoldersAndSitesReachEveryToolThatTakesThem() throws {
+        var standard = request(.headless)
+        standard.permissions = LaunchPermissions(directories: ["/extra"], urls: ["docs.rs"])
+        let claude = try ClaudeAdapter().arguments(standard)
+        #expect(claude.contains("--dangerously-skip-permissions"))
+        #expect(claude.contains(["--add-dir", "/extra"]))
+        let copilot = try CopilotAdapter().arguments(standard)
+        #expect(copilot.contains("--allow-all-tools"))
+        #expect(copilot.contains(["--add-dir", "/extra"]))
+        #expect(copilot.contains(["--allow-url", "docs.rs"]))
+        let cursor = try CursorAdapter().arguments(standard)
+        #expect(cursor.contains("--force"))
+        #expect(cursor.contains(["--add-dir", "/extra"]))
+        let grok = try GrokAdapter().arguments(standard)
+        #expect(grok.contains("--always-approve"))
+        #expect(grok.contains(["--add-dir", "/extra"]))
+    }
+
+    @Test func allowAllOpensCopilotsFoldersAndSitesButKeepsItsDenials() throws {
+        var all = request(.headless)
+        all.permissions = LaunchPermissions(mode: .allowAll, urls: ["docs.rs"])
+        let copilot = try CopilotAdapter().arguments(all)
+        #expect(copilot.contains("--allow-all"))
+        #expect(!copilot.contains("--allow-all-tools"))
+        #expect(!copilot.contains("--allow-url"))
+        #expect(copilot.contains(["--deny-tool", "shell(gh:*)"]))
+        #expect(try ClaudeAdapter().arguments(all).contains("--dangerously-skip-permissions"))
+        #expect(try GrokAdapter().arguments(all).contains("--always-approve"))
+    }
+
+    @Test func restrictedModeAllowsOnlyTheListedCommandsAndPRPatrolsOwnFiles() throws {
+        var restricted = request(.headless)
+        restricted.permissions = LaunchPermissions(mode: .restricted, urls: ["https://docs.rs/x"], allowedCommands: ["rg", "git log"])
+        var terminal = restricted
+        terminal.mode = .interactive
+
+        let claude = try ClaudeAdapter().arguments(restricted)
+        #expect(!claude.contains("--dangerously-skip-permissions"))
+        #expect(claude.contains(["--permission-mode", "dontAsk"]))
+        #expect(claude.contains(["--allowedTools", "Bash(rg:*)", "Bash(git log:*)", "Bash(mv:*)", "Edit(//w/.prpatrol/**)", "WebFetch(domain:docs.rs)"]))
+        #expect(try ClaudeAdapter().arguments(terminal).contains(["--permission-mode", "default"]))
+
+        let copilot = try CopilotAdapter().arguments(restricted)
+        #expect(!copilot.contains("--allow-all-tools"))
+        for rule in ["shell(rg:*)", "shell(git log)", "shell(mv:*)", "write(/w/.prpatrol/**)"] {
+            #expect(copilot.contains(["--allow-tool", rule]), "\(rule)")
+        }
+        #expect(copilot.contains(["--allow-url", "https://docs.rs/x"]))
+
+        #expect(!(try CursorAdapter().arguments(restricted)).contains("--force"))
+        let file = try #require(try CursorAdapter().worktreeFiles(deniedCommands: denied, permissions: restricted.permissions)[".cursor/cli.json"])
+        let json = try #require(try JSONSerialization.jsonObject(with: file) as? [String: [String: [String]]])
+        #expect(json["permissions"]?["allow"] == ["Shell(rg)", "Shell(git log)", "Shell(mv)", "Write(.prpatrol/**)"])
+
+        let grok = try GrokAdapter().arguments(restricted)
+        #expect(!grok.contains("--always-approve"))
+        #expect(grok.contains(["--permission-mode", "dontAsk"]))
+        #expect(grok.contains(["--allow", "Bash(git log)", "--allow", "Bash(git log *)"]))
+        #expect(grok.contains(["--allow", "Edit(.prpatrol/**)"]))
+        #expect(try GrokAdapter().arguments(terminal).contains(["--permission-mode", "default"]))
+        restricted.permissions.allowedCommands = ["a,b"]
+        #expect(throws: AgentError.self) { try GrokAdapter().arguments(restricted) }
     }
 
     @Test func cursorComposesSlugsAndBlocksUnlistedOnes() throws {
@@ -183,13 +248,14 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     @Test func copilotArguments() throws {
         #expect(try CopilotAdapter().arguments(request(.interactive, context: "long_context")) == [
             "--allow-all-tools", "--disable-builtin-mcps", "--deny-tool", "shell(gh:*)", "--deny-tool", "shell(git push)", "--model", "m",
-            "--reasoning-effort", "high", "--context", "long_context", "--session-id", "S", "--extra", "-i", "go",
+            "--reasoning-effort", "high", "--context", "long_context", "--session-id", "S", "--mode", "interactive", "--extra", "-i", "go",
         ])
         let headless = try CopilotAdapter().arguments(request(.headless))
         #expect(headless.suffix(2) == ["-p", "go"])
         #expect(headless.contains("--no-ask-user"))
         #expect(headless.contains("json"))
-        #expect(try CopilotAdapter().resumeArguments(sessionID: "OLD", request(.interactive)).first == "--resume=OLD")
+        #expect(!headless.contains("--mode"))
+        #expect(try CopilotAdapter().resumeArguments(sessionID: "OLD", request(.interactive)).prefix(3) == ["--resume=OLD", "--mode", "interactive"])
     }
 
     @Test func copilotAlwaysNamesTheContextTierOfAChosenModel() throws {
@@ -323,7 +389,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     }
 
     @Test func theSpecDefaultsDenyPushing() {
-        #expect(Config().agents.deniedCommands.contains("git push"))
+        #expect(Config().agents.permissions.deniedCommands.contains("git push"))
     }
 }
 

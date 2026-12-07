@@ -41,8 +41,9 @@ public struct AgentVerification: Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        let denied = deniedCommands ?? config.agents.deniedCommands
-        for (path, data) in try adapter.worktreeFiles(deniedCommands: denied) {
+        let denied = deniedCommands ?? config.agents.permissions.deniedCommands
+        let permissions = LaunchPermissions(config.agents.permissions)
+        for (path, data) in try adapter.worktreeFiles(deniedCommands: denied, permissions: permissions) {
             try SafeDirectory(folder).write(data, to: path)
         }
         let requested = agent.orchestrator.model
@@ -54,7 +55,7 @@ public struct AgentVerification: Sendable {
         let arguments = try adapter.arguments(LaunchRequest(
             mode: .headless, worktree: folder.path, prompt: prompt ?? Self.greeting, model: model,
             effort: agent.orchestrator.effort, context: agent.orchestrator.context, deniedCommands: denied,
-            extraArgs: agent.extraArgs, sessionID: adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
+            permissions: permissions, extraArgs: agent.extraArgs, sessionID: adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
         ))
         let result = try await runner.run(ProcessSpec(
             executable: location.path, arguments: arguments,
@@ -125,7 +126,7 @@ public struct AgentVerification: Sendable {
 
             let denial = try await trial(
                 kind, config: config, prompt: Self.denialPrompt,
-                deniedCommands: Array(Set(config.agents.deniedCommands + ["curl"])).sorted()
+                deniedCommands: Array(Set(config.agents.permissions.deniedCommands + ["curl"])).sorted()
             )
             // The version banner names libcurl; the prompt doesn't.
             let ran = denial.output.contains("libcurl")
