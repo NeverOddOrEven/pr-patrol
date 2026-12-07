@@ -1,6 +1,8 @@
 # PR Patrol — Stack-aware reviews
 
-Status: **planned 2026-12-07; building on `stacked-reviews`.**
+Status: **built 2026-12-07 on `stacked-reviews`, tests 445 → 477 (84 → 99 suites), all passing; compiled and tested
+only, not run in the app.** Also in this round, asked for mid-build: a gap between pull requests and stacks in the list,
+and rebasing the pull requests stacked on a rebased one.
 
 ## The ask
 
@@ -78,6 +80,14 @@ head and a digest of its diff in that path when recorded, status (active, lost, 
 4. Deferrals: table, Ready to Approve, lost-fix events, attention, notification toggle.
 5. Interface: Review Stack, Run Options toggle, repository setting, Findings and Overview.
 6. README, spec, full test run and build.
+
+## Added mid-build (2026-12-07)
+
+- **List spacing:** a gap above each pull request or stack in the list, none between a stack's members.
+- **Rebasing a stack:** "If I rebase the first PR in a stack, automatically rebase all PRs in the stack." Once Rebase
+  pushes, each pull request stacked above is rebased with `git rebase --onto <new head below> <old head below>` and
+  pushed with a lease, parent first (any rebase, so a middle member carries the ones above it too). One needing
+  judgement, or with a session open, is left unchanged with everything above it; no session opens for it.
 
 ## Not in this round
 - A whole-stack run that posts to several pull requests.
