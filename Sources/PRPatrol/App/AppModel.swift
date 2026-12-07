@@ -47,6 +47,10 @@ final class AppModel {
     var sessionConflict: SessionConflict?
     var discardingFix: FixDiscard?
     var sessionNotice: String?
+    /// The PR someone asked to approve, until they confirm.
+    var approving: String?
+    /// PRs whose approval is on its way to GitHub.
+    var approvalsInFlight: Set<String> = []
     let notifier = Notifier()
     /// Brings the main window back; set once it has appeared.
     @ObservationIgnored var showMainWindow: (() -> Void)?

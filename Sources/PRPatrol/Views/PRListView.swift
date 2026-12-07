@@ -198,6 +198,11 @@ struct PRMenu: View {
             Button("Open Session") { model.openSession(overview.id) }
             Divider()
         }
+        if !overview.pr.isMine, overview.pr.state == .open {
+            Button("Approve…") { model.approving = overview.id }
+                .disabled(ApproveButton.problem(for: overview) != nil || model.approvalsInFlight.contains(overview.id))
+            Divider()
+        }
         if preferences.snoozeSha != nil || preferences.snoozeUntil != nil {
             Button("Stop Snoozing") { model.clearSnooze(overview.id) }
         } else {

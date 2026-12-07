@@ -74,6 +74,7 @@ private struct OverviewTab: View {
                     FixFeedbackButton(pr: pr)
                     RebaseButton(pr: pr)
                     OpenSessionButton(pr: pr)
+                    if !pr.isMine { ApproveButton(overview: overview) }
                     Button("Open on GitHub", systemImage: "safari") { model.openWeb(pr.url) }
                 }
             }

@@ -130,4 +130,22 @@ extension AppModel {
             }
         }
     }
+
+    /// Approves the PR on GitHub with the gh CLI, as the user. Called once they have confirmed.
+    func approve(_ prKey: String) {
+        guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr,
+              let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(pr.host) == .orderedSame }),
+              approvalsInFlight.insert(prKey).inserted
+        else { return }
+        Task {
+            defer { approvalsInFlight.remove(prKey) }
+            do {
+                try await services.approver.approve(pr.ref, host: host)
+                // The approval is read back from GitHub, which is what takes the pull request off Ready to Approve.
+                refresh()
+            } catch {
+                await fail("Couldn't approve \(pr.repo)#\(pr.number): \(error.localizedDescription)")
+            }
+        }
+    }
 }

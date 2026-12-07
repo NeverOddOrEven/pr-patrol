@@ -104,6 +104,28 @@ struct RebaseButton: View {
     }
 }
 
+/// Approves the PR on GitHub with the gh CLI, once the user has confirmed. No agent is involved.
+struct ApproveButton: View {
+    @Environment(AppModel.self) private var model
+    let overview: PROverview
+
+    /// Why it can't be approved from here. Nil when it can.
+    static func problem(for overview: PROverview) -> String? {
+        if overview.pr.state != .open { return "The pull request isn't open." }
+        if overview.pr.isMine { return "GitHub doesn't let you approve your own pull request." }
+        if Approval.isApprovedByMe(overview) { return "You've already approved this pull request." }
+        return nil
+    }
+
+    var body: some View {
+        let problem = Self.problem(for: overview)
+        let sending = model.approvalsInFlight.contains(overview.id)
+        Button(sending ? "Approving…" : "Approve", systemImage: "checkmark.seal") { model.approving = overview.id }
+            .help(problem ?? "Approve this pull request on GitHub, as you, with the gh CLI. It asks first.")
+            .disabled(problem != nil || sending)
+    }
+}
+
 /// Opens the agent on the PR's branch with no task, for the user to direct.
 struct OpenSessionButton: View {
     @Environment(AppModel.self) private var model

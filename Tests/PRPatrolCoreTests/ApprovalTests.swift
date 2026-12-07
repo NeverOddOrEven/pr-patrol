@@ -88,3 +88,75 @@ private func overview(
         #expect(!Approval.isPossible(overview(mine: true)))
     }
 }
+
+/// Stands in for both the login shell, which finds nothing, and gh.
+private final class FakeGh: ProcessRunning, @unchecked Sendable {
+    // Guards `seen`.
+    private let lock = NSLock()
+    private var seen: [ProcessSpec] = []
+    let path: String
+    let failure: String?
+
+    init(path: String, failure: String? = nil) {
+        self.path = path
+        self.failure = failure
+    }
+
+    func run(_ spec: ProcessSpec, timeout: Duration?) async throws -> ProcessResult {
+        guard spec.executable == path else {
+            return ProcessResult(status: 1, standardOutput: Data(), standardError: Data(), timedOut: false)
+        }
+        lock.withLock { seen.append(spec) }
+        return ProcessResult(
+            status: failure == nil ? 0 : 1, standardOutput: Data(), standardError: Data((failure ?? "").utf8), timedOut: false
+        )
+    }
+
+    var calls: [ProcessSpec] { lock.withLock { seen } }
+}
+
+private struct OneToken: TokenProviding {
+    func token(for host: GitHubHost) -> String { "kept-token" }
+    func invalidate(host: String) {}
+}
+
+@Suite struct PullRequestApproverTests {
+    private let pr = PRRef(repo: RepoRef(host: "ghe.example.com", owner: "org", name: "repo"), number: 42)
+
+    private func approver(failure: String? = nil) throws -> (PullRequestApprover, FakeGh, TemporaryDirectory) {
+        let temporary = try TemporaryDirectory()
+        let gh = try temporary.write("#!/bin/sh\n", to: "bin/gh")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+        let runner = FakeGh(path: gh.path, failure: failure)
+        let shell = LoginShell(runner: runner, fallback: ["PATH": temporary.path("bin").path, "GH_TOKEN": "from-the-shell"])
+        return (PullRequestApprover(shell: shell, tokens: OneToken(), runner: runner), runner, temporary)
+    }
+
+    @Test func itAsksGhToApproveThePullRequestByNumberInItsRepositoryAndHost() async throws {
+        let (approver, gh, temporary) = try approver()
+        try await approver.approve(pr, host: GitHubHost(host: "ghe.example.com"))
+        let call = try #require(gh.calls.first)
+        #expect(gh.calls.count == 1)
+        #expect(call.arguments == ["pr", "review", "42", "--approve", "--repo", "ghe.example.com/org/repo"])
+        // As gh's own stored identity, and never waiting on a question.
+        #expect(call.environment["GH_TOKEN"] == nil)
+        #expect(call.environment["GH_PROMPT_DISABLED"] == "1")
+        _ = temporary
+    }
+
+    @Test func aHostWhoseTokenPRPatrolKeepsLendsItToGh() async throws {
+        let (approver, gh, temporary) = try approver()
+        try await approver.approve(pr, host: GitHubHost(host: "ghe.example.com", auth: .keychainToken))
+        #expect(gh.calls.first?.environment["GH_TOKEN"] == "kept-token")
+        #expect(gh.calls.first?.environment["GH_ENTERPRISE_TOKEN"] == "kept-token")
+        _ = temporary
+    }
+
+    @Test func whatGhSaysWhenItRefusesIsTheError() async throws {
+        let (approver, _, temporary) = try approver(failure: "failed to create review: Can not approve your own pull request\n")
+        await #expect {
+            try await approver.approve(pr, host: GitHubHost(host: "ghe.example.com"))
+        } throws: { ($0 as? ProcessFailure)?.message == "failed to create review: Can not approve your own pull request" }
+        _ = temporary
+    }
+}
