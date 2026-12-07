@@ -77,6 +77,9 @@ private struct OverviewTab: View {
                     Button("Open on GitHub", systemImage: "safari") { model.openWeb(pr.url) }
                 }
             }
+            if let stack = model.stacks[pr.key] {
+                Section("Stack") { StackList(stack: stack, current: pr.key) }
+            }
             if let fix {
                 FixSection(pr: pr, state: fix) { Task { self.fix = await model.fixWorktree(pr) } }
             }
@@ -228,6 +231,54 @@ private struct PushSection: View {
                         .help("A short review that only checks whether your earlier findings were fixed.")
                         .disabled(overview.pr.state != .open || model.preparing.contains(overview.id))
                 }
+            }
+        }
+    }
+}
+
+/// The pull requests stacked with this one, from the branch they all rest on upwards. Each other one is a way to it.
+struct StackList: View {
+    @Environment(AppModel.self) private var model
+    let stack: PRStack
+    let current: String
+
+    var body: some View {
+        let overviews = Dictionary(model.overviews.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        VStack(alignment: .leading, spacing: 6) {
+            if let bottom = stack.members.first.flatMap({ overviews[$0.key] }) {
+                Label(bottom.pr.baseRef, systemImage: "arrow.triangle.branch")
+                    .font(.callout.monospaced())
+                    .foregroundStyle(.secondary)
+                    .help("The branch the stack rests on.")
+            }
+            ForEach(stack.members) { member in
+                HStack(spacing: 6) {
+                    StackConnector(depth: member.depth + 1)
+                    row(member, overview: overviews[member.key])
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ member: PRStack.Member, overview: PROverview?) -> some View {
+        let isCurrent = member.key == current
+        let title = HStack(spacing: 6) {
+            Text("#\(String(member.number))").monospacedDigit().foregroundStyle(.secondary)
+            Text(member.title).lineLimit(1).fontWeight(isCurrent ? .semibold : .regular)
+            if isCurrent { Tag("this one") }
+        }
+        HStack(spacing: 8) {
+            if isCurrent {
+                title
+            } else {
+                Button { model.show(member.key) } label: { title }
+                    .buttonStyle(.link)
+                    .help("Show #\(member.number), on `\(member.headRef)`.")
+            }
+            Spacer(minLength: 8)
+            if let overview {
+                BranchStatusBadge(pr: overview.pr).font(.caption)
+                ChipView(chip: .of(overview, sessionOpen: model.hasSession(member.key)))
             }
         }
     }

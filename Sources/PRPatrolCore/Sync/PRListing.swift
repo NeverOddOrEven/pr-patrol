@@ -19,12 +19,13 @@ public enum PRListing {
         return words.allSatisfy { haystack.localizedCaseInsensitiveContains($0) }
     }
 
-    /// Pinned pull requests first, then the chosen order. Ties keep the order they came in.
-    public static func order(_ overviews: [PROverview], by sort: PRSort) -> [PROverview] {
+    /// Pinned pull requests first, then the chosen order. Ties keep the order they came in. The pull requests of a
+    /// stack that are listed stay together, from the bottom up, where the first of them would have come.
+    public static func order(_ overviews: [PROverview], by sort: PRSort, keeping stacks: [PRStack] = []) -> [PROverview] {
         func size(_ overview: PROverview) -> Int {
             overview.pr.diffSummary.map { $0.additions + $0.deletions } ?? -1
         }
-        return overviews.enumerated().sorted { left, right in
+        let sorted = overviews.enumerated().sorted { left, right in
             let (a, b) = (left.element, right.element)
             if a.preferences.pinned != b.preferences.pinned { return a.preferences.pinned }
             switch sort {
@@ -41,6 +42,25 @@ public enum PRListing {
             }
             return left.offset < right.offset
         }.map(\.element)
+        guard !stacks.isEmpty else { return sorted }
+
+        let listed = Dictionary(sorted.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var stackOf: [String: Int] = [:]
+        for (index, stack) in stacks.enumerated() {
+            for member in stack.members { stackOf[member.key] = index }
+        }
+        var placed: Set<Int> = []
+        var result: [PROverview] = []
+        for overview in sorted {
+            guard let index = stackOf[overview.id] else {
+                result.append(overview)
+                continue
+            }
+            if placed.insert(index).inserted {
+                result += stacks[index].members.compactMap { listed[$0.key] }
+            }
+        }
+        return result
     }
 }
 

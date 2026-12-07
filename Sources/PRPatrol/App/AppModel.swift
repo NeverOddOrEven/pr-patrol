@@ -7,6 +7,9 @@ final class AppModel {
     private(set) var configState = ConfigState()
     private(set) var overviews: [PROverview] = []
     private(set) var repoRecords: [RepoRecord] = []
+    /// The stack each open pull request is in, by its key, worked out over every pull request known and not only
+    /// the ones a list shows.
+    private(set) var stacks: [String: PRStack] = [:]
     private(set) var pollStatus = PollStatus()
     let library: HarnessLibrary
     var sidebar: SidebarItem = .needsAttention
@@ -225,6 +228,7 @@ final class AppModel {
         await store.stop()
         services = nil
         overviews = []
+        stacks = [:]
         repoRecords = []
         selectedPR = nil
     }
@@ -310,6 +314,10 @@ final class AppModel {
                 unwatched.pr.exclusion = "its repository isn't watched"
                 return unwatched
             }
+            stacks = [:]
+            for stack in PRStacks.find(in: overviews.map(\.pr)) {
+                for member in stack.members { stacks[member.key] = stack }
+            }
             repoRecords = try await services.state.repos()
             for (host, logins) in loginsShown() { lookUpNames(logins, host: host) }
             usedCopilotModels = Set(try await services.state.allRuns().filter { $0.agent == .copilot }.compactMap(\.modelRequested))
@@ -341,7 +349,15 @@ final class AppModel {
                 || keepingSelection && $0.id == selectedPR && item == sidebar)
                 && PRListing.matches($0, query: searchText)
         }
-        return PRListing.order(listed, by: sort)
+        var seen: Set<String> = []
+        let listedStacks = listed.compactMap { stacks[$0.id] }.filter { seen.insert($0.id).inserted }
+        return PRListing.order(listed, by: sort, keeping: listedStacks)
+    }
+
+    /// Selects a pull request from somewhere other than the list, which keeps it listed.
+    func show(_ prKey: String) {
+        selectedPR = prKey
+        markSeen(prKey)
     }
 
     /// The selected PR stays selected only if the new list has it, or it would be kept listed in every list shown.

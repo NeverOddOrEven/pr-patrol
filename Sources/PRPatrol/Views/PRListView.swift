@@ -7,14 +7,19 @@ struct PRListView: View {
     var body: some View {
         @Bindable var model = model
         let items = model.overviews(in: model.sidebar)
+        let listed = Set(items.map(\.id))
         VStack(spacing: 0) {
             if let error = model.configState.error {
                 ConfigErrorBanner(message: error)
             }
             if case .sessions = model.sidebar { QueuePanel() }
             List(items, selection: Binding(get: { selection }, set: { select($0) })) { overview in
-                PRRow(overview: overview, sessionOpen: model.hasSession(overview.id), attention: model.attention(overview))
-                    .tag(overview.id)
+                let stack = model.stacks[overview.id]
+                PRRow(
+                    overview: overview, sessionOpen: model.hasSession(overview.id), attention: model.attention(overview),
+                    stack: stack, depth: stack?.depth(of: overview.id, among: listed) ?? 0
+                )
+                .tag(overview.id)
                     .contextMenu { PRMenu(overview: overview) }
             }
             .searchable(text: $model.searchText, prompt: "Search title, repository, author, label")
@@ -43,7 +48,7 @@ struct PRListView: View {
                     ForEach(PRSort.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.menu)
-                .help("Pinned pull requests always come first.")
+                .help("Pinned pull requests always come first, and a stack's pull requests stay together.")
             }
             ToolbarItem {
                 Button("Refresh", systemImage: "arrow.clockwise") { model.refresh() }
@@ -212,17 +217,24 @@ struct PRMenu: View {
     }
 }
 
-private struct PRRow: View {
+struct PRRow: View {
     @Environment(AppModel.self) private var model
     let overview: PROverview
     let sessionOpen: Bool
     let attention: Attention
+    /// The stack the pull request is in, if it is in one.
+    var stack: PRStack?
+    /// How many of the pull requests it is stacked on are listed above it.
+    var depth = 0
 
     var body: some View {
         let pr = overview.pr
         let activity = ThreadActivity(overview)
         let unseenLabel = overview.unseen.isEmpty ? "" : "Unseen activity"
         HStack(alignment: .top, spacing: 8) {
+            if depth > 0 {
+                StackConnector(depth: depth)
+            }
             Circle()
                 .fill(overview.unseen.isEmpty ? Color.clear : Color.accentColor)
                 .frame(width: 8, height: 8)
@@ -232,6 +244,7 @@ private struct PRRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text("\(pr.repo)#\(String(pr.number))").font(.caption).foregroundStyle(.secondary)
+                    if let stack { StackLabel(stack: stack, key: pr.key) }
                     Spacer()
                     Text(pr.createdAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.caption).foregroundStyle(.secondary)
@@ -282,6 +295,36 @@ private struct PRRow: View {
             }
         }
         .padding(.vertical, 3)
+    }
+}
+
+/// Sets a row in under the pull request it is stacked on, a step for each one listed above it.
+struct StackConnector: View {
+    let depth: Int
+
+    var body: some View {
+        Image(systemName: "arrow.turn.down.right")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .frame(width: 12)
+            .padding(.top, 2)
+            // Deep stacks stop stepping in, so a narrow list keeps room for the title.
+            .padding(.leading, CGFloat(min(depth, 4) - 1) * 14)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Says in a few words where a pull request is in its stack, and in its tooltip the rest.
+struct StackLabel: View {
+    let stack: PRStack
+    let key: String
+
+    var body: some View {
+        let parent = stack.member(key)?.parent.flatMap(stack.member)
+        Label(parent.map { "on #\($0.number)" } ?? "stack of \(stack.members.count)", systemImage: "square.stack.3d.up")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .help(stack.summary(of: key))
     }
 }
 
