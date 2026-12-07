@@ -114,6 +114,7 @@ struct FindingsTab: View {
                 if state?.isBusy == true || preview == nil && state?.note == nil { ProgressView().controlSize(.small) }
                 Button("Refresh", systemImage: "arrow.clockwise") { model.loadPreview(run.id) }
                     .labelStyle(.iconOnly)
+                    .help("Check the pull request on GitHub again and update what would be posted.")
                 Button("Preview Payload") { model.posts[run.id]?.showingPayload = true }
                     .disabled(preview == nil)
                 if run.status == .findingsReady {
@@ -295,6 +296,7 @@ struct FindingsTab: View {
                     }
                 ))
                 .labelsHidden()
+                .help("Reply to this thread and resolve it when posting. Untick to leave it as it is.")
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
@@ -328,6 +330,7 @@ private struct FindingRow: View {
         HStack(alignment: .top) {
             if let selection {
                 Toggle("Include", isOn: selection).labelsHidden()
+                    .help("Post this finding. Untick to leave it out.")
             }
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -356,6 +359,7 @@ private struct FindingRow: View {
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(CommentRenderer.emoji(finding.severity)) \(finding.finding)")
+                        .help("Severity: \(finding.severity.rawValue)")
                     HStack(spacing: 6) {
                         Text("line \(planned?.line ?? finding.line)").font(.caption.monospaced())
                         if planned?.anchor?.corrected == true, planned?.line != finding.line {

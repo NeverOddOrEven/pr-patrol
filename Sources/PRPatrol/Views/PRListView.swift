@@ -43,13 +43,16 @@ struct PRListView: View {
             ToolbarItem {
                 Button("Refresh", systemImage: "arrow.clockwise") { model.refresh() }
                     .disabled(model.pollStatus.isPolling || !model.pollStatus.inhibitors.isEmpty)
+                    .help("Check GitHub for changes now.")
             }
             ToolbarItem {
                 Button("Mark All Seen", systemImage: "eye") { model.markAllSeen() }
+                    .help("Mark every pull request as seen, not only the ones in this list.")
             }
             if model.batchCandidates.count > 1 {
                 ToolbarItem {
                     Button("Review \(model.batchCandidates.count) Selected…", systemImage: "play.circle") { model.showBatch() }
+                        .help("Review the selected pull requests in the background. You choose the harness, agent, and post mode first.")
                 }
             }
         }
@@ -116,12 +119,14 @@ private struct PRRow: View {
     var body: some View {
         let pr = overview.pr
         let activity = ThreadActivity(overview)
+        let unseenLabel = overview.unseen.isEmpty ? "" : "Unseen activity"
         HStack(alignment: .top, spacing: 8) {
             Circle()
                 .fill(overview.unseen.isEmpty ? Color.clear : Color.accentColor)
                 .frame(width: 8, height: 8)
                 .padding(.top, 5)
-                .accessibilityLabel(overview.unseen.isEmpty ? "" : "Unseen activity")
+                .accessibilityLabel(unseenLabel)
+                .help(unseenLabel)
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text("\(pr.repo)#\(String(pr.number))").font(.caption).foregroundStyle(.secondary)
@@ -130,8 +135,14 @@ private struct PRRow: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 4) {
-                    if overview.preferences.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange) }
-                    if overview.preferences.muted { Image(systemName: "bell.slash").font(.caption2).foregroundStyle(.secondary) }
+                    if overview.preferences.pinned {
+                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
+                            .help("Pinned: always listed first.")
+                    }
+                    if overview.preferences.muted {
+                        Image(systemName: "bell.slash").font(.caption2).foregroundStyle(.secondary)
+                            .help("Muted: no badge and no notification.")
+                    }
                     Text(pr.title).lineLimit(2)
                 }
                 HStack(spacing: 4) {
@@ -144,9 +155,14 @@ private struct PRRow: View {
                 }
                 HStack(spacing: 10) {
                     ChipView(chip: .of(overview, sessionOpen: sessionOpen))
-                    if activity.newReplies > 0 { Label("\(activity.newReplies)", systemImage: "bubble.left") }
-                    if activity.mentions > 0 { Label("\(activity.mentions)", systemImage: "at") }
-                    if activity.tracked > 0 { Label("\(activity.resolved)/\(activity.tracked)", systemImage: "checkmark.circle") }
+                    if activity.newReplies > 0 {
+                        Label("\(activity.newReplies)", systemImage: "bubble.left").help("Unseen replies and feedback")
+                    }
+                    if activity.mentions > 0 { Label("\(activity.mentions)", systemImage: "at").help("Unseen mentions of you") }
+                    if activity.tracked > 0 {
+                        Label("\(activity.resolved)/\(activity.tracked)", systemImage: "checkmark.circle")
+                            .help("Tracked threads resolved, out of the total")
+                    }
                 }
                 .font(.caption)
                 if let reason = attention.headline {

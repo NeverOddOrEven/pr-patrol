@@ -15,8 +15,9 @@ struct HarnessSettings: View {
             VStack(spacing: 0) {
                 List(library.entries, selection: $library.selection) { entry in
                     HStack {
-                        if entry.error != nil {
+                        if let error = entry.error {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                                .help("This harness can't be used: \(error)")
                         }
                         VStack(alignment: .leading) {
                             Text(library.drafts[entry.id]?.name ?? entry.name)
@@ -67,6 +68,7 @@ struct HarnessSettings: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("New harness")
+            .help("New harness: blank, from a template, pasted, or imported from a file.")
             .fileImporter(
                 isPresented: $importing,
                 allowedContentTypes: [UTType(filenameExtension: "md") ?? .plainText, .plainText]
@@ -80,6 +82,7 @@ struct HarnessSettings: View {
             }
             .disabled(library.selection == nil)
             .accessibilityLabel("Delete harness")
+            .help("Delete the selected harness.")
             .confirmationDialog(
                 "Delete the harness \(deleting ?? "")?",
                 isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -106,6 +109,7 @@ struct HarnessSettings: View {
             .fixedSize()
             .disabled(library.selection == nil)
             .accessibilityLabel("More actions")
+            .help("Duplicate, rename, or reveal the selected harness.")
             Spacer()
         }
         .padding(6)
@@ -234,6 +238,7 @@ struct SuggestionField: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("Suggestions")
+            .help("Choose a suggested value.")
         }
     }
 }

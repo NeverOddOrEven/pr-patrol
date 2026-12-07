@@ -50,12 +50,17 @@ struct TerminalTab: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Button("Find", systemImage: "magnifyingglass") { terminal.find() }
+                .help("Find in the terminal output.")
             Button("Smaller Text", systemImage: "textformat.size.smaller") { model.terminals.changeFontSize(by: -1) }
+                .help("Make the terminal text smaller.")
             Button("Larger Text", systemImage: "textformat.size.larger") { model.terminals.changeFontSize(by: 1) }
+                .help("Make the terminal text larger.")
             if terminal.isRunning {
                 Button("End Session", systemImage: "xmark.circle") { model.endingSession = prKey }
+                    .help("Stop the agent and end the session. Its transcript and findings are kept.")
             } else {
                 Button("Close Tab", systemImage: "xmark") { model.terminals.close(prKey) }
+                    .help("Close this terminal. The run stays in the Runs tab.")
             }
         }
         .labelStyle(.iconOnly)
