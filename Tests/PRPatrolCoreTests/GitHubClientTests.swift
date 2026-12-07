@@ -113,7 +113,8 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
               "pageInfo":{"hasNextPage":\(next),"endCursor":"c\(number)"},
               "nodes":[{"number":\(number),"title":"t","url":"u","author":null,"isDraft":false,
                 "labels":{"nodes":[{"name":"x"}]},"headRefOid":"h","headRefName":"f","baseRefName":"main",
-                "baseRefOid":"b","updatedAt":"2026-01-01T00:00:00Z","createdAt":"2026-01-01T00:00:00Z",
+                "baseRefOid":"b","baseRef":\(number == 1 ? #"{"target":{"oid":"tip"}}"# : "null"),
+                "updatedAt":"2026-01-01T00:00:00Z","createdAt":"2026-01-01T00:00:00Z",
                 "headRepository":null,"reviewDecision":null}]}},
               "rateLimit":{"remaining":42,"resetAt":"2026-01-01T01:00:00Z","cost":1}}}
             """
@@ -123,6 +124,8 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         let snapshot = try await subject.openPullRequests(in: repo)
         #expect(snapshot.pullRequests.map(\.number) == [1, 2])
         #expect(snapshot.pullRequests[0].author == "ghost")
+        // The base branch's tip where it still exists, since `baseRefOid` doesn't follow the branch.
+        #expect(snapshot.pullRequests.map(\.baseOid) == ["tip", "b"])
         #expect(await subject.rateLimit()?.remaining == 42)
         let second = try #require(await transport.requests.last?.httpBody)
         #expect(String(decoding: second, as: UTF8.self).contains(#""cursor":"c1""#))

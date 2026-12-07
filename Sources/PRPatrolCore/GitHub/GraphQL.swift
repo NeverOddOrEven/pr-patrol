@@ -18,7 +18,7 @@ enum Queries {
           pageInfo { hasNextPage endCursor }
           nodes {
             number title url author { login } isDraft labels(first: 50) { nodes { name } }
-            headRefOid headRefName baseRefName baseRefOid updatedAt createdAt
+            headRefOid headRefName baseRefName baseRefOid baseRef { target { oid } } updatedAt createdAt
             headRepository { nameWithOwner } reviewDecision
           }
         }
@@ -105,6 +105,11 @@ enum Wire {
     }
 
     struct Summary: Decodable {
+        struct BaseRef: Decodable {
+            struct Target: Decodable { let oid: String }
+            let target: Target?
+        }
+
         let number: Int
         let title: String
         let url: String
@@ -115,6 +120,7 @@ enum Wire {
         let headRefName: String
         let baseRefName: String
         let baseRefOid: String
+        let baseRef: BaseRef?
         let updatedAt: Date
         let createdAt: Date
         let headRepository: NamedRepository?
@@ -124,7 +130,9 @@ enum Wire {
             PullRequestSummary(
                 number: number, title: title, url: url, author: Wire.login(author), isDraft: isDraft,
                 labels: labels?.nodes.map(\.name) ?? [], headOid: headRefOid, headRefName: headRefName,
-                baseRefName: baseRefName, baseOid: baseRefOid, updatedAt: updatedAt, createdAt: createdAt,
+                // `baseRefOid` stays where the base branch was when GitHub last recorded it, so a branch that has
+                // fallen behind is only seen from the branch's own tip. Nil once the base branch is deleted.
+                baseRefName: baseRefName, baseOid: baseRef?.target?.oid ?? baseRefOid, updatedAt: updatedAt, createdAt: createdAt,
                 headRepository: headRepository?.nameWithOwner, reviewDecision: reviewDecision
             )
         }

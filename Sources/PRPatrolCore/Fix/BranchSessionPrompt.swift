@@ -3,7 +3,7 @@
 /// app's own rules for the session.
 public enum BranchSessionPrompt {
     /// Bumped whenever the rules change.
-    public static let contractVersion = 2
+    public static let contractVersion = 3
 
     public static func path(for kind: SessionKind) -> String {
         kind == .fix ? ".prpatrol/fix.md" : ".prpatrol/session.md"
@@ -139,7 +139,8 @@ public enum BranchSessionPrompt {
             commits, with a message saying what it fixes. Never rewrite someone else's commit.
         - If a rebase stops on a conflict, stop and tell me.
         - Before your first commit, check that `git config user.name` and `git config user.email` are who I commit as
-          on this pull request (see my commits in `git log`). If they aren't, ask me which to use.
+          on this pull request (see my commits in `git log`). If they aren't, ask me which to use, and give them to
+          every command that commits, as the rules below say.
         - Push once I agree, as the rules below say.
         - Then tell me, item by item, what you did and what is left, so I can answer the threads.
 
@@ -173,7 +174,7 @@ public enum BranchSessionPrompt {
             - Push only when I say so.
             """
         } else {
-            "- Don't push: \(p.pushProblem ?? "PR Patrol has nowhere to push to."). Tell me when the commits are ready and I will push them."
+            "- Don't push: \(p.pushProblem ?? "PR Patrol has nowhere to push to.") Tell me when the commits are ready and I will push them."
         }
         return """
         # PR Patrol contract (\(kind == .fix ? "fix session" : "session on the branch"), version \(contractVersion))
@@ -190,6 +191,9 @@ public enum BranchSessionPrompt {
           conflict in one of them, stop and tell me: settling it would bring the pull request's version into this
           folder.
         - Never commit `.prpatrol/`: it is PR Patrol's.
+        - PR Patrol rewrites this repository's git configuration while you work, so nothing set with `git config` here
+          lasts. Give a setting to each command that needs it instead, as in
+          `git -c user.name=… -c user.email=… commit`, and to a rebase too, which commits.
 
         ## The base branch
 
@@ -225,9 +229,16 @@ public enum BranchSessionPrompt {
                 case 0?:
                     standing += " Bringing them in wouldn't conflict."
                 case let count?:
-                    let listed = status.conflicts.map { "`\($0)`" }.joined(separator: ", ")
-                    let more = count > status.conflicts.count ? ", and \(count - status.conflicts.count) more" : ""
-                    standing += " Bringing them in would conflict in \(listed)\(more)."
+                    // The names are the pull request's, and these rules outrank it: one that could end its code span
+                    // or its line is counted, not quoted.
+                    let quotable = status.conflicts.filter { !$0.contains { $0 == "`" || $0.isNewline } }
+                    if quotable.isEmpty {
+                        standing += " Bringing them in would conflict in \(count == 1 ? "1 file" : "\(count) files")."
+                    } else {
+                        let listed = quotable.map { "`\($0)`" }.joined(separator: ", ")
+                        let more = count > quotable.count ? ", and \(count - quotable.count) more" : ""
+                        standing += " Bringing them in would conflict in \(listed)\(more)."
+                    }
                 }
             }
         }

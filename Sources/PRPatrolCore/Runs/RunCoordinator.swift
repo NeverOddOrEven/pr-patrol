@@ -446,6 +446,8 @@ public actor RunCoordinator {
         let runID = "\(kind.idPrefix)\(Self.makeID(dependencies.now()))"
         try reserve(prKey, runID: runID, mode: .interactive)
         sessions[prKey]?.kind = kind
+        // Announced before the fetch and checkout, so the session can be ended while those run.
+        emit(.changed)
         do {
             return try await prepareOnBranch(prKey: prKey, runID: runID, kind: kind, overrides: overrides)
         } catch {

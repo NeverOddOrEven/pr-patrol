@@ -185,14 +185,14 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
 
     @Test func restrictedModeAllowsOnlyTheListedCommandsAndPRPatrolsOwnFiles() throws {
         var restricted = request(.headless)
-        restricted.permissions = LaunchPermissions(mode: .restricted, urls: ["https://docs.rs/x"], allowedCommands: ["rg", "git log"])
+        restricted.permissions = LaunchPermissions(mode: .restricted, urls: ["https://docs.rs/x", "pkg.go.dev/std"], allowedCommands: ["rg", "git log"])
         var terminal = restricted
         terminal.mode = .interactive
 
         let claude = try ClaudeAdapter().arguments(restricted)
         #expect(!claude.contains("--dangerously-skip-permissions"))
         #expect(claude.contains(["--permission-mode", "dontAsk"]))
-        #expect(claude.contains(["--allowedTools", "Bash(rg:*)", "Bash(git log:*)", "Bash(mv:*)", "Edit(//w/.prpatrol/**)", "WebFetch(domain:docs.rs)"]))
+        #expect(claude.contains(["--allowedTools", "Bash(rg:*)", "Bash(git log:*)", "Bash(mv:*)", "Edit(//w/.prpatrol/**)", "WebFetch(domain:docs.rs)", "WebFetch(domain:pkg.go.dev)"]))
         #expect(try ClaudeAdapter().arguments(terminal).contains(["--permission-mode", "default"]))
 
         let copilot = try CopilotAdapter().arguments(restricted)

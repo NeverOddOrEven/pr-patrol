@@ -46,6 +46,10 @@ struct FixFeedbackButton: View {
 
     var body: some View {
         let open = FeedbackContext.openFeedback(in: pr.detail)
+        // A poll reads the discussion only of pull requests that are eligible or have tracked threads. For the rest
+        // the count is missing or old, and the session asks GitHub when it starts.
+        let unknown = open == 0 && (pr.detail == nil || !pr.eligible)
+        let comments = open > 0 ? "the \(open) open review comments" : "its open review comments"
         Button(open > 0 ? "Fix Feedback (\(open))" : "Fix Feedback", systemImage: "wrench.and.screwdriver") {
             if NSEvent.modifierFlags.contains(.option) {
                 model.showRunOptions(pr.key, kind: .fix)
@@ -53,12 +57,14 @@ struct FixFeedbackButton: View {
                 model.fixFeedback(pr.key)
             }
         }
-        .help(open > 0
-            ? "Open a session that asks you about the \(open) open review comments until nothing is unclear, then fixes them "
+        .help(open > 0 || unknown
+            ? "Open a session that asks you about \(comments) until nothing is unclear, then fixes them "
                 + "on the pull request's branch: folded into your own commits, on top of anyone else's. It pushes once you agree. "
                 + "Option-click to choose the tool and model first."
             : "There's no open review feedback on this pull request.")
-        .disabled(open == 0 || pr.state != .open || model.repository(for: pr) == nil || model.preparing.contains(pr.key))
+        .disabled(
+            open == 0 && !unknown || pr.state != .open || model.repository(for: pr) == nil || model.preparing.contains(pr.key)
+        )
     }
 }
 

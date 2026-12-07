@@ -174,7 +174,11 @@ extension WorktreeManager {
         // The agent can write the mirror's configuration, and git reads it here.
         try await mirrors.restoreConfiguration(of: pr.repo)
         let tip = try await git.text(["rev-parse", "HEAD"], in: worktree)
-        let status = try await git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: worktree)
+        // A session may be at work here: without this, status takes the index lock to save what it refreshed, and
+        // a commit or rebase of the agent's that meets the lock fails.
+        let status = try await git.run(
+            ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], in: worktree
+        )
         var unpushed: Int?
         if let headSha, headSha.wholeMatch(of: /[0-9a-f]{40,64}/) != nil {
             unpushed = Int((try? await git.text(["--git-dir", mirror.path, "rev-list", "--count", "\(headSha)..\(tip)"])) ?? "")
