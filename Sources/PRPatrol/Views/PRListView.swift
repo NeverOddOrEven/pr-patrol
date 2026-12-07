@@ -210,6 +210,10 @@ struct PRMenu: View {
             Button("Open Session") { model.openSession(overview.id) }
             Divider()
         }
+        if let stack = model.stacks[overview.id] {
+            Button("Review Stack…") { model.showStackReview(stack) }
+            Divider()
+        }
         if !overview.pr.isMine, overview.pr.state == .open {
             Button("Approve…") { model.approving = overview.id }
                 .disabled(ApproveButton.problem(for: overview) != nil || model.approvalsInFlight.contains(overview.id))

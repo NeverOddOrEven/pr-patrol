@@ -81,9 +81,12 @@ extension AppModel {
     }
 
     func review(
-        _ prKey: String, harness: String? = nil, overrides: SettingsOverride = SettingsOverride(), excluding excluded: Set<String> = []
+        _ prKey: String, harness: String? = nil, overrides: SettingsOverride = SettingsOverride(), excluding excluded: Set<String> = [],
+        stackAware: Bool? = nil
     ) {
-        start(RunRequest(prKey: prKey, harnessID: harness, overrides: overrides, excludedInstructions: excluded.sorted()))
+        start(RunRequest(
+            prKey: prKey, harnessID: harness, overrides: overrides, excludedInstructions: excluded.sorted(), stackAware: stackAware
+        ))
     }
 
     /// Reviews the same pull request again, with the settings that run had.

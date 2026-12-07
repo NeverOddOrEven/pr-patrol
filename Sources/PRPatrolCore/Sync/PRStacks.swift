@@ -37,6 +37,28 @@ public struct PRStack: Equatable, Sendable, Identifiable {
         return depth
     }
 
+    /// What Review Stack would do: the members that would be reviewed, from the bottom up, and the rest with why not.
+    /// Only open, eligible pull requests are reviewed; the others still reach each review as context.
+    public func reviewPlan(among overviews: [PROverview]) -> (review: [String], skipped: [(key: String, reason: String)]) {
+        let byKey = Dictionary(overviews.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var review: [String] = []
+        var skipped: [(key: String, reason: String)] = []
+        for member in members {
+            guard let pr = byKey[member.key]?.pr else {
+                skipped.append((member.key, "not known"))
+                continue
+            }
+            if pr.state != .open {
+                skipped.append((member.key, "not open"))
+            } else if !pr.eligible {
+                skipped.append((member.key, pr.exclusion.map { "not eligible: \($0)" } ?? "not eligible"))
+            } else {
+                review.append(member.key)
+            }
+        }
+        return (review, skipped)
+    }
+
     /// "Stacked on #12, with #14 on top of it", for a tooltip.
     public func summary(of key: String) -> String {
         guard let member = member(key) else { return "" }

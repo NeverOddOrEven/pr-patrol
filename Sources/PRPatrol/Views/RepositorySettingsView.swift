@@ -100,6 +100,8 @@ struct RepositoryEditor: View {
                 Toggle("Enabled", isOn: $draft.repository.enabled)
                 Toggle("Muted", isOn: $draft.repository.muted)
                     .help("Stays listed, with no badge and no notification.")
+                Toggle("Stack-aware reviews", isOn: $draft.repository.stackAware)
+                    .help("Show a review of a stacked pull request the ones stacked above it, and post what they fix as fixed later in the stack.")
                 Section("Eligibility for other people's PRs") {
                     TextField("Required labels", text: $required)
                     Picker("Needs", selection: $draft.repository.labelMatch) {

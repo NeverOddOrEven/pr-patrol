@@ -79,7 +79,19 @@ private struct OverviewTab: View {
                 }
             }
             if let stack = model.stacks[pr.key] {
-                Section("Stack") { StackList(stack: stack, current: pr.key) }
+                Section {
+                    StackList(stack: stack, current: pr.key)
+                } header: {
+                    HStack {
+                        Text("Stack")
+                        Spacer()
+                        Button("Review Stack…", systemImage: "square.stack.3d.up") { model.showStackReview(stack) }
+                            .help("Review each eligible pull request in the stack, each shown the ones stacked above it.")
+                    }
+                }
+            }
+            if !overview.deferrals.isEmpty {
+                StackFixesSection(overview: overview)
             }
             if let fix {
                 FixSection(pr: pr, state: fix) { Task { self.fix = await model.fixWorktree(pr) } }
@@ -231,6 +243,39 @@ private struct PushSection: View {
                     Button("Re-check Earlier Findings") { model.recheck(overview.id) }
                         .help("A short review that only checks whether your earlier findings were fixed.")
                         .disabled(overview.pr.state != .open || model.preparing.contains(overview.id))
+                }
+            }
+        }
+    }
+}
+
+/// Findings posted as fixed later in the stack: which still wait for their fix, and which fixes may be gone.
+struct StackFixesSection: View {
+    @Environment(AppModel.self) private var model
+    let overview: PROverview
+
+    var body: some View {
+        let lost = overview.deferrals.filter { $0.status == .lost }
+        let waiting = overview.deferrals.filter { $0.status == .active }
+        Section("Fixed later in the stack") {
+            ForEach(lost) { deferral in
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("\(deferral.path): the fix in #\(deferral.laterNumber) may be gone", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                    if let reason = deferral.lostReason { Text(reason).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            if !waiting.isEmpty {
+                let numbers = Set(waiting.map(\.laterNumber)).sorted().map { "#\($0)" }.joined(separator: ", ")
+                Text("\(waiting.count == 1 ? "1 finding waits" : "\(waiting.count) findings wait") for \(numbers).")
+                    .foregroundStyle(.secondary)
+            }
+            if !lost.isEmpty {
+                HStack {
+                    Button("Re-check Earlier Findings") { model.recheck(overview.id) }
+                        .help("A short review that says whether PR Patrol's open threads here are fixed.")
+                    Button("Review Again") { model.review(overview.id) }
+                        .help("A full review, which also looks again at findings posted in the review body.")
                 }
             }
         }

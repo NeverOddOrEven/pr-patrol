@@ -215,3 +215,17 @@ func stackedPR(_ number: Int, head: String, base: String = "main", owner: String
         #expect(try ConfigCodec.decode(ConfigCodec.encode(config)) == config)
     }
 }
+
+@Suite struct ReviewStackPlanTests {
+    @Test func reviewStackTakesTheEligibleMembersAndSaysWhyTheOthersArentReviewed() throws {
+        var prs = [stackedPR(1, head: "a"), stackedPR(2, head: "b", base: "a"), stackedPR(3, head: "c", base: "b")]
+        prs[1].eligible = false
+        prs[1].exclusion = "missing label ready for review"
+        let overviews = prs.map { PROverview(pr: $0, unseen: [], latestRun: nil, trackedThreads: []) }
+        let stack = try #require(PRStacks.find(in: prs).first)
+        let plan = stack.reviewPlan(among: overviews)
+        #expect(plan.review == [prs[0].key, prs[2].key])
+        #expect(plan.skipped.map(\.key) == [prs[1].key])
+        #expect(plan.skipped.map(\.reason) == ["not eligible: missing label ready for review"])
+    }
+}

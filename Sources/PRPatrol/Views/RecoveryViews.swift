@@ -55,11 +55,23 @@ struct BatchSheet: View {
 
     private var harnesses: [Harness] { model.library.entries.compactMap(\.harness) }
 
+    private var summary: String {
+        let count = request.prKeys.count
+        let what = count == 1 ? "1 pull request" : "\(count) pull requests"
+        return request.isStack
+            ? "\(what) in this stack will be reviewed in the background, a few at a time. Each review is shown the pull requests stacked above it."
+            : "\(what) will be reviewed in the background, a few at a time."
+    }
+
+    private func title(_ key: String) -> String {
+        model.overviews.first { $0.id == key }.map { "\($0.pr.repo)#\($0.pr.number)  \($0.pr.title)" } ?? key
+    }
+
     var body: some View {
         let defaultAgent = model.config.agents.defaultAgent
         Form {
             Section {
-                Text("\(request.prKeys.count) pull requests will be reviewed in the background, a few at a time.")
+                Text(summary)
                 Picker("Harness", selection: $harnessID) {
                     Text("Each repository's default").tag("")
                     ForEach(harnesses, id: \.id) { Text($0.name).tag($0.id) }
@@ -78,8 +90,21 @@ struct BatchSheet: View {
             }
             Section("Pull requests") {
                 ForEach(request.prKeys, id: \.self) { key in
-                    Text(model.overviews.first { $0.id == key }.map { "\($0.pr.repo)#\($0.pr.number)  \($0.pr.title)" } ?? key)
-                        .lineLimit(1)
+                    Text(title(key)).lineLimit(1)
+                }
+            }
+            if !request.skipped.isEmpty {
+                Section {
+                    ForEach(request.skipped, id: \.key) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title(item.key)).lineLimit(1)
+                            Text(item.reason).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Not reviewed")
+                } footer: {
+                    Text("Each review still sees these as part of the stack.")
                 }
             }
         }
@@ -88,7 +113,7 @@ struct BatchSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Review \(request.prKeys.count)") {
+                Button(request.prKeys.count == 1 ? "Review" : "Review \(request.prKeys.count)") {
                     dismiss()
                     model.reviewBatch(BatchReview(
                         prKeys: request.prKeys, harnessID: harnessID.isEmpty ? nil : harnessID, agent: agent, postMode: postMode
