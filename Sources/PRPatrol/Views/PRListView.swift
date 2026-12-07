@@ -8,6 +8,7 @@ struct PRListView: View {
         @Bindable var model = model
         let items = model.overviews(in: model.sidebar)
         let listed = Set(items.map(\.id))
+        let continuing = Self.continuing(items, stacks: model.stacks)
         VStack(spacing: 0) {
             if let error = model.configState.error {
                 ConfigErrorBanner(message: error)
@@ -19,6 +20,8 @@ struct PRListView: View {
                     overview: overview, sessionOpen: model.hasSession(overview.id), attention: model.attention(overview),
                     stack: stack, depth: stack?.depth(of: overview.id, among: listed) ?? 0
                 )
+                // A gap above each pull request or stack, but not between the members of one, so a stack reads as a group.
+                .padding(.top, continuing.contains(overview.id) || overview.id == items.first?.id ? 0 : 10)
                 .tag(overview.id)
                     .contextMenu { PRMenu(overview: overview) }
             }
@@ -66,6 +69,15 @@ struct PRListView: View {
                 }
             }
         }
+    }
+
+    /// The pull requests listed straight after another member of their stack.
+    static func continuing(_ items: [PROverview], stacks: [String: PRStack]) -> Set<String> {
+        var result: Set<String> = []
+        for (previous, item) in zip(items, items.dropFirst()) {
+            if let stack = stacks[item.id], stacks[previous.id]?.id == stack.id { result.insert(item.id) }
+        }
+        return result
     }
 
     private var emptyText: String {
