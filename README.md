@@ -226,3 +226,7 @@ PRPATROL_LIVE_SANDBOX_REPO=owner/x-sandbox PRPATROL_LIVE_SANDBOX_PR=2 PRPATROL_L
 `LiveWriteTests` uses a fake agent unless `PRPATROL_LIVE_AGENT=claude`. `PRPATROL_LIVE_HOME` keeps state between runs, `PRPATROL_LIVE_POSTMODE` picks the post mode, and `PRPATROL_LIVE_BAD_ANCHOR_PR` also checks how GitHub rejects a misplaced comment.
 
 Logic is in `Sources/PRPatrolCore`, the app in `Sources/PRPatrol`, and each agent CLI's flags in its adapter under `Sources/PRPatrolCore/Agents`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
