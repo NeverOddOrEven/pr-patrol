@@ -6,6 +6,8 @@ public struct CopilotAdapter: AgentAdapter {
 
     public var kind: AgentKind { .copilot }
     public var displayName: String { "Copilot" }
+    public var unpinnedModel: String { "auto" }
+    public var unpinnedModelMeaning: String { "Copilot picks the model for each review, and takes no effort setting" }
     public var executableNames: [String] { ["copilot"] }
     public var preassignsSessionID: Bool { true }
     public var knownEfforts: [String] { ["none", "minimal", "low", "medium", "high", "xhigh", "max"] }
@@ -44,20 +46,25 @@ public struct CopilotAdapter: AgentAdapter {
         picksItsOwnModel(query.model) ? [] : settingEfforts(for: query)
     }
 
-    public func effortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice? {
+    public func effortNotice(_ effort: String, for query: EffortQuery) -> SettingNotice? {
         guard picksItsOwnModel(query.model) else { return settingEffortNotice(effort, for: query) }
         guard !["", "default"].contains(effort) else { return nil }
-        return EffortNotice(
+        return SettingNotice(
             text: "Not sent: Copilot refuses an effort setting when it picks the model itself. Choose a model to set one.",
             isProblem: false
         )
     }
 
-    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String? {
+    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String {
         guard knownContexts.contains(context) || context.isEmpty else {
             throw AgentError("Copilot has no \"\(context)\" context; use default or long_context.")
         }
-        return model.flatMap { $0.isEmpty ? nil : $0 }
+        if let problem = effortProblem(effort, model: model) { throw AgentError(problem) }
+        return modelOrUnpinned(model)
+    }
+
+    public func effortProblem(_ effort: String, model: String?) -> String? {
+        picksItsOwnModel(model) ? nil : settingEffortProblem(effort)
     }
 
     private func options(_ request: LaunchRequest) throws -> [String] {
@@ -73,7 +80,10 @@ public struct CopilotAdapter: AgentAdapter {
         if !picksItsOwnModel(request.model), !["", "default"].contains(request.effort) {
             arguments += ["--reasoning-effort", request.effort]
         }
-        if !["", "default"].contains(request.context) { arguments += ["--context", request.context] }
+        // Copilot otherwise uses the user's saved tier. Not with `auto`, which refuses an effort and isn't known to take a tier.
+        if !picksItsOwnModel(request.model) {
+            arguments += ["--context", request.context.isEmpty ? "default" : request.context]
+        }
         return arguments
     }
 

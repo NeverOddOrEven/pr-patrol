@@ -35,7 +35,7 @@ struct RunOptionsSheet: View {
         }
     }
 
-    private var chosenHarness: String { harnessID ?? repository?.defaultHarness ?? "" }
+    private var chosenHarness: String { harnessID ?? repository.map(model.config.defaultHarness(for:)) ?? "" }
 
     private var overrides: SettingsOverride {
         func value(_ text: String?) -> String? {
@@ -60,6 +60,10 @@ struct RunOptionsSheet: View {
         if [modelName, effort, context].contains(where: { $0?.trimmingCharacters(in: .whitespaces).hasPrefix("-") == true }) {
             return "A model, effort, or context can't start with a hyphen."
         }
+        let settings = resolved
+        if let problem = model.effortProblem(for: settings.agent.value, model: settings.model.value, effort: settings.effort.value) {
+            return problem
+        }
         return nil
     }
 
@@ -71,7 +75,7 @@ struct RunOptionsSheet: View {
                 Picker(selection: Binding(get: { chosenHarness }, set: { harnessID = $0 })) {
                     ForEach(harnesses, id: \.id) { Text($0.name).tag($0.id) }
                 } label: {
-                    label("Harness", harnessID == nil ? "repository default" : "chosen here")
+                    label("Harness", harnessID != nil ? "chosen here" : repository?.defaultHarness == nil ? "default" : "repository default")
                 }
                 Picker(selection: Binding(get: { kind }, set: choose)) {
                     ForEach(model.toolChoices(selected: kind), id: \.self) { Text(model.toolLabel($0)).tag($0) }
@@ -90,15 +94,19 @@ struct RunOptionsSheet: View {
                 }
             }
             Section {
-                field("Model", text: $modelName, resolved: settings.model.value, source: settings.model.source,
+                field("Model", text: $modelName, resolved: settings.model.value, unset: model.unpinnedModel(for: kind),
+                      source: settings.model.source,
                       suggestions: model.knownModels(for: kind))
                 if let note = model.detectedAgents[kind]?.capabilities.modelsNote {
-                    EffortNoticeLabel(notice: EffortNotice(text: note, isProblem: false))
+                    SettingNoticeLabel(notice: SettingNotice(text: note, isProblem: false))
+                }
+                if let notice = model.modelNotice(for: kind, model: settings.model.value) {
+                    SettingNoticeLabel(notice: notice)
                 }
                 field("Effort", text: $effort, resolved: settings.effort.value, source: settings.effort.source,
                       suggestions: model.knownEfforts(for: kind, model: settings.model.value))
                 if let notice = model.effortNotice(for: kind, model: settings.model.value, effort: settings.effort.value) {
-                    EffortNoticeLabel(notice: notice)
+                    SettingNoticeLabel(notice: notice)
                 }
                 field("Context", text: $context, resolved: settings.context.value, source: settings.context.source,
                       suggestions: model.knownContexts(for: kind))
@@ -196,11 +204,12 @@ struct RunOptionsSheet: View {
     }
 
     private func field(
-        _ title: String, text: Binding<String?>, resolved: String?, source: SettingSource, suggestions: [String]
+        _ title: String, text: Binding<String?>, resolved: String?, unset: String = "", source: SettingSource,
+        suggestions: [String]
     ) -> some View {
         LabeledContent {
             SuggestionField(
-                resolved ?? "CLI default", text: Binding(get: { text.wrappedValue ?? resolved ?? "" }, set: { value in
+                resolved ?? unset, text: Binding(get: { text.wrappedValue ?? resolved ?? "" }, set: { value in
                     // The field reporting the value it was given isn't a choice.
                     if value != text.wrappedValue ?? resolved ?? "" { text.wrappedValue = value }
                 }),
@@ -213,8 +222,8 @@ struct RunOptionsSheet: View {
 }
 
 /// Something to know about a model or effort that the run won't check until it starts.
-struct EffortNoticeLabel: View {
-    let notice: EffortNotice
+struct SettingNoticeLabel: View {
+    let notice: SettingNotice
 
     var body: some View {
         Label(notice.text, systemImage: notice.isProblem ? "exclamationmark.triangle" : "info.circle")

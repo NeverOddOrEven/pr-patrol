@@ -73,6 +73,7 @@ enum ConfigTemplate {
       interactivePost: confirm            # confirm | auto
       minSeverity: low                    # critical | high | medium | low | nit
       maxInlineComments: 30
+      defaultHarness: deep-review         # what Review uses; a repository can choose its own
       attributionFooter: true
       resolveFixed: true
       # editorApp: Zed                  # opens a finding's file; the system's choice when not set
@@ -90,7 +91,7 @@ enum ConfigTemplate {
     #     excludedLabels: []
     #     skipDrafts: true
     #     skipAuthors: []
-    #     defaultHarness: deep-review
+    #     defaultHarness: recheck         # this repository's own; review.defaultHarness when not set
     #     harnesses: []                   # allow-list; empty allows all
     #     agentOverrides: {}              # agent, orchestrator, mode, postMode
     #     pathExcludes: ["**/*.lock", "vendor/**", "**/*.generated.*"]

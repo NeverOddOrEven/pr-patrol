@@ -33,8 +33,9 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     @Test func claudeContextIsAModelSuffix() throws {
         let adapter = ClaudeAdapter()
         #expect(try adapter.composeModel("opus", effort: "high", context: "1m", config: AgentConfig(), available: []) == "opus[1m]")
-        #expect(try adapter.composeModel(nil, effort: "high", context: "default", config: AgentConfig(), available: []) == nil)
+        #expect(try adapter.composeModel(nil, effort: "high", context: "default", config: AgentConfig(), available: []) == "default")
         #expect(throws: AgentError.self) { try adapter.composeModel(nil, effort: "high", context: "1m", config: AgentConfig(), available: []) }
+        #expect(throws: AgentError.self) { try adapter.composeModel("default", effort: "high", context: "1m", config: AgentConfig(), available: []) }
         #expect(throws: AgentError.self) { try adapter.composeModel("opus", effort: "high", context: "huge", config: AgentConfig(), available: []) }
     }
 
@@ -113,7 +114,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     @Test func grokBuildHasNoContextAndDeniesThroughFlagsNotAProjectFile() throws {
         let grok = GrokAdapter()
         #expect(try grok.composeModel("grok-4.6", effort: "high", context: "default", config: AgentConfig(), available: []) == "grok-4.6")
-        #expect(try grok.composeModel(nil, effort: "high", context: "default", config: AgentConfig(), available: []) == nil)
+        #expect(try grok.composeModel(nil, effort: "high", context: "default", config: AgentConfig(), available: []) == "default")
         #expect(throws: AgentError.self) { try grok.composeModel("grok-4.6", effort: "high", context: "1m", config: AgentConfig(), available: []) }
         #expect(try grok.worktreeFiles(deniedCommands: denied).isEmpty)
         #expect(grok.authArguments == nil)
@@ -158,7 +159,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         let listed = ["big-thinking-high", "small"]
         #expect(try adapter.composeModel("big", effort: "high", context: "default", config: config, available: listed) == "big-thinking-high")
         #expect(try adapter.composeModel("small", effort: "high", context: "default", config: config, available: listed) == "small")
-        #expect(try adapter.composeModel(nil, effort: "high", context: "default", config: config, available: listed) == nil)
+        #expect(try adapter.composeModel(nil, effort: "high", context: "default", config: config, available: listed) == "auto")
         #expect(throws: AgentError.self) { try adapter.composeModel("big", effort: "low", context: "default", config: config, available: listed) }
         // Without a list there is nothing to check against.
         #expect(try adapter.composeModel("big", effort: "low", context: "default", config: config, available: []) == "big")
@@ -189,6 +190,54 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         #expect(headless.contains("--no-ask-user"))
         #expect(headless.contains("json"))
         #expect(try CopilotAdapter().resumeArguments(sessionID: "OLD", request(.interactive)).first == "--resume=OLD")
+    }
+
+    @Test func copilotAlwaysNamesTheContextTierOfAChosenModel() throws {
+        let chosen = try CopilotAdapter().arguments(request(.headless, context: ""))
+        #expect(chosen.contains(["--context", "default"]))
+        for model in ["auto", nil] as [String?] {
+            #expect(!(try CopilotAdapter().arguments(request(.headless, model: model, context: "default"))).contains("--context"))
+        }
+    }
+
+    @Test(arguments: AgentKind.allCases)
+    func aRunAlwaysNamesItsModel(kind: AgentKind) throws {
+        let adapter = AgentAdapters.adapter(for: kind)
+        let listed = kind == .cursor ? ["auto", "gpt-5"] : []
+        for empty in [nil, ""] as [String?] {
+            let model = try adapter.composeModel(empty, effort: "high", context: "default", config: AgentConfig(), available: listed)
+            #expect(model == adapter.unpinnedModel)
+        }
+        #expect(try adapter.composeModel("gpt-5", effort: "high", context: "default", config: AgentConfig(), available: listed) == "gpt-5")
+    }
+
+    @Test func aRunRefusesAnEffortThatWouldBeLeftToPersonalSettings() throws {
+        for adapter in [ClaudeAdapter(), GrokAdapter()] as [any AgentAdapter] {
+            for effort in ["default", ""] {
+                #expect(throws: AgentError.self) {
+                    try adapter.composeModel("m", effort: effort, context: "default", config: AgentConfig(), available: [])
+                }
+            }
+        }
+        let copilot = CopilotAdapter()
+        #expect(throws: AgentError.self) { try copilot.composeModel("gpt-6.2-sol", effort: "default", context: "default", config: AgentConfig(), available: []) }
+        // Copilot sends no effort when it picks the model, and Cursor's effort is part of the model's name.
+        #expect(try copilot.composeModel(nil, effort: "default", context: "default", config: AgentConfig(), available: []) == "auto")
+        #expect(try CursorAdapter().composeModel("gpt-5", effort: "default", context: "default", config: AgentConfig(), available: []) == "gpt-5")
+    }
+
+    @Test func modelsThatCanChangeBetweenReviewsAreFlagged() throws {
+        let claude = ClaudeAdapter()
+        #expect(try #require(claude.modelNotice(nil)).text.hasPrefix("Sends default: your account's default model"))
+        #expect(try #require(claude.modelNotice("default")).text.hasPrefix("Sends default:"))
+        #expect(try #require(claude.modelNotice("opus")).text.contains("newest model of its kind"))
+        #expect(claude.modelNotice("Sonnet[1m]") != nil)
+        #expect(claude.modelNotice("claude-opus-5-5") == nil)
+        #expect(try #require(CopilotAdapter().modelNotice("auto")).text.contains("Copilot picks the model"))
+        #expect(CopilotAdapter().modelNotice("gpt-6.2-sol") == nil)
+        #expect(CursorAdapter().modelNotice("") != nil)
+        #expect(GrokAdapter().modelNotice("grok-4.7") == nil)
+        #expect(claude.modelNotice("opus").map(\.isProblem) == false)
     }
 
     @Test func copilotReadsTheFinalAnswerAndDenialsFromItsStream() {

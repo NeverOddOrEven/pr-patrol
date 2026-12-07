@@ -207,6 +207,13 @@ What PR Patrol offers and checks for a model's effort, in the order it trusts th
 
 Where none of the three knows the model, every level the CLI lists is offered and the choice is marked as unchecked.
 
+With no model chosen PR Patrol sends `--model default` (Claude Code, Grok Build) or `--model auto` (Copilot, Cursor)
+rather than nothing, since with nothing each CLI reads the user's own saved choice, which its `/model` command
+rewrites. Claude Code's docs say `--model default` is the account's default model; Grok Build's `default` is the id
+`grok models` lists. Neither has been run that way here yet. An effort is always sent where the CLI has a setting
+for it, and Copilot is given `--context default` for a chosen model; with `auto` it gets neither, as it refuses an
+effort and isn't known to take a tier.
+
 ## What each agent reads from a repository (checked 2026-12-06)
 
 For the review briefing, and to settle what the sanitizer must remove. **Nothing here was tried

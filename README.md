@@ -125,7 +125,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `ownPRs.trackAllFeedback` | `true` | Track every reviewer thread and review on them |
 | `agents.default` | `cursor` | `cursor`, `claude`, `copilot`, or `grok` |
 | `agents.<agent>.binary` | `auto` | Or a full path |
-| `agents.<agent>.orchestrator` | effort `high`, context `default` | `model`, `effort`, `context`. No `model` means the CLI's default |
+| `agents.<agent>.orchestrator` | effort `high`, context `default` | `model`, `effort`, `context`. No `model` sends the tool's own `default` (Claude Code, Grok Build) or `auto` (Copilot, Cursor), so your personal CLI settings never choose; Run Options says when a model isn't pinned. Effort is always sent: `default` is refused wherever leaving it out would let your CLI settings decide |
 | `agents.<agent>.extraArgs` | `[]` | Appended to every launch |
 | `agents.<agent>.timeoutMinutes` | `60` | Headless runs only |
 | `agents.cursor.modelSlugs[]` | `[]` | `{ model, effort, context, slug }`, since Cursor encodes effort and context in the model name. Not needed where `cursor-agent` lists `<model>-<effort>` itself |
@@ -134,6 +134,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `review.mode` | `interactive` | Or `headless` |
 | `review.maxConcurrent` | `2` | Limit on headless runs; interactive ones only warn |
 | `review.postMode` | `comment` | `comment`, `pending`, or `triage` |
+| `review.defaultHarness` | `deep-review` | The harness Review uses where a repository doesn't choose its own; starred under **Harnesses** |
 | `review.editorApp` | unset | An application (a name such as `Zed`, or a path to a `.app`) that Open in Editor uses; the system's choice when unset |
 | `review.interactivePost` | `confirm` | Or `auto` |
 | `review.minSeverity` | `low` | Findings below it go in the review body |
@@ -154,7 +155,7 @@ Each entry in `repositories`:
 | `instructionExcludes` | `[]` | Base-branch instruction files never given to the agent, e.g. `docs/AGENTS.md` or `CLAUDE.local.md` (a pattern with no `/` matches at any depth, ignoring case) |
 | `grok` | all off | Grok Build only. `trust: true` passes `--trust` so the base branch's `AGENTS.md` is read, and records a trust grant for each review's folder; without it a headless Grok review may ignore your instruction files. `hardened: true` adds `--no-memory` and denies reads of `.grok/auth.json`. `sandbox: strict` (or `workspace`, `read-only`) adds `--sandbox`; `strict` may stop git working inside the review. None of these has been run against a real review: try them on a throwaway repository first |
 | `skipDrafts` | `true` | |
-| `defaultHarness`, `harnesses` | `deep-review`, `[]` | `harnesses` is an allow-list; empty allows all |
+| `defaultHarness`, `harnesses` | not set, `[]` | `defaultHarness` is this repository's own harness for Review; not set, it follows `review.defaultHarness`. `harnesses` is an allow-list; empty allows all |
 | `agentOverrides` | `{}` | `agent`, `orchestrator`, `mode`, `postMode` |
 | `pathExcludes` | lock files, `vendor/`, generated files | Findings there go in the review body |
 
@@ -162,7 +163,7 @@ Precedence for agent, model, effort, context, mode, and post mode: this run, the
 
 ### Harnesses
 
-A harness is the review prompt: markdown with YAML front matter in `harnesses/<id>.md`, editable in **Settings → Harnesses**. PR Patrol appends its own contract (where the context files are, and the `findings.json` format), and the preview there shows the whole rendered prompt.
+A harness is the review prompt: markdown with YAML front matter in `harnesses/<id>.md`, editable under **Harnesses** in the sidebar, where a star marks the one Review uses (**Make Default** changes it). PR Patrol appends its own contract (where the context files are, and the `findings.json` format), and the preview there shows the whole rendered prompt.
 
 ### GitHub access
 

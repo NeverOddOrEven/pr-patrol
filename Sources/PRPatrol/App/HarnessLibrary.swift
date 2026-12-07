@@ -1,7 +1,7 @@
 import PRPatrolCore
 import SwiftUI
 
-/// The harnesses of one PR Patrol home, with unsaved edits that outlive the Settings window.
+/// The harnesses of one PR Patrol home, with unsaved edits that outlive leaving the Harnesses list.
 @Observable
 final class HarnessLibrary {
     private(set) var entries: [HarnessEntry] = []

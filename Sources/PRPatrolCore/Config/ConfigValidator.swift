@@ -10,6 +10,7 @@ public enum ConfigValidator {
         require(config.pollIntervalMinutes >= 1, "pollIntervalMinutes must be at least 1.")
         require(config.review.maxConcurrent >= 1, "review.maxConcurrent must be at least 1.")
         require(config.review.maxInlineComments >= 0, "review.maxInlineComments can't be negative.")
+        require(isHarnessID(config.review.defaultHarness), "review.defaultHarness: \"\(config.review.defaultHarness)\" isn't a valid harness id.")
         require(config.storage.runRetentionDays >= 0, "storage.runRetentionDays can't be negative.")
 
         for kind in AgentKind.allCases {
@@ -54,15 +55,16 @@ public enum ConfigValidator {
                 repositories.insert("\(repository.host)/\(repository.name)".lowercased()).inserted,
                 "\(label) is listed twice."
             )
-            for harness in [repository.defaultHarness] + repository.harnesses {
+            for harness in [repository.defaultHarness].compactMap({ $0 }) + repository.harnesses {
                 require(isHarnessID(harness), "\(label): \"\(harness)\" isn't a valid harness id.")
             }
             require(
                 repository.grok.sandbox.isEmpty || GrokSettings.sandboxProfiles.contains(repository.grok.sandbox),
                 "\(label): grok.sandbox must be empty or one of \(GrokSettings.sandboxProfiles.joined(separator: ", "))."
             )
+            // Only a repository's own choice: one that follows review.defaultHarness is checked when a review starts.
             require(
-                repository.harnesses.isEmpty || repository.harnesses.contains(repository.defaultHarness),
+                repository.harnesses.isEmpty || repository.defaultHarness.map(repository.harnesses.contains) != false,
                 "\(label): defaultHarness isn't in the harnesses allow-list."
             )
         }

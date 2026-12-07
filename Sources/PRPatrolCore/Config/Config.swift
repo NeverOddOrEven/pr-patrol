@@ -64,6 +64,19 @@ public struct Config: Codable, Equatable, Sendable {
         try values.read(.review, into: &review)
         try values.read(.storage, into: &storage)
         try values.read(.repositories, into: &repositories)
+        // A file written before review.defaultHarness existed names a harness in every repository, so one that
+        // names today's default is taken to follow it rather than to have chosen it.
+        let review = try? values.nestedContainer(keyedBy: ReviewConfig.CodingKeys.self, forKey: .review)
+        if review?.contains(.defaultHarness) != true {
+            for index in repositories.indices where repositories[index].defaultHarness == self.review.defaultHarness {
+                repositories[index].defaultHarness = nil
+            }
+        }
+    }
+
+    /// The harness Review uses in a repository.
+    public func defaultHarness(for repository: RepositoryConfig) -> String {
+        repository.defaultHarness ?? review.defaultHarness
     }
 }
 
@@ -339,7 +352,7 @@ public struct ModelSlug: Codable, Equatable, Sendable {
 }
 
 public struct OrchestratorConfig: Codable, Equatable, Sendable {
-    /// Nil leaves the choice to the agent CLI.
+    /// Nil sends the agent's own name for its default model, `default` or `auto`.
     public var model: String?
     public var effort = "high"
     public var context = "default"
@@ -365,6 +378,8 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
     public var interactivePost = InteractivePost.confirm
     public var minSeverity = Severity.low
     public var maxInlineComments = 30
+    /// The harness Review uses where a repository doesn't choose its own.
+    public var defaultHarness = "deep-review"
     public var attributionFooter = true
     public var resolveFixed = true
     /// An application to open a finding's file in, such as `Zed` or `/Applications/Xcode.app`. Absent means the
@@ -374,7 +389,7 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case mode, maxConcurrent, postMode, interactivePost, minSeverity, maxInlineComments
+        case mode, maxConcurrent, postMode, interactivePost, minSeverity, maxInlineComments, defaultHarness
         case attributionFooter, resolveFixed, editorApp
     }
 
@@ -386,6 +401,7 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
         try values.read(.interactivePost, into: &interactivePost)
         try values.read(.minSeverity, into: &minSeverity)
         try values.read(.maxInlineComments, into: &maxInlineComments)
+        try values.read(.defaultHarness, into: &defaultHarness)
         try values.read(.attributionFooter, into: &attributionFooter)
         try values.read(.resolveFixed, into: &resolveFixed)
         try values.read(.editorApp, into: &editorApp)
@@ -417,7 +433,8 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     public var excludedLabels: [String] = []
     public var skipDrafts = true
     public var skipAuthors: [String] = []
-    public var defaultHarness = "deep-review"
+    /// Nil uses `review.defaultHarness`.
+    public var defaultHarness: String?
     /// Allow-list; empty allows every harness.
     public var harnesses: [String] = []
     public var agentOverrides = SettingsOverride()

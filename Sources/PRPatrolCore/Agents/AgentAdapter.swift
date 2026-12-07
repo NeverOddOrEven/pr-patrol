@@ -55,6 +55,13 @@ public protocol AgentAdapter: Sendable {
     var kind: AgentKind { get }
     /// What the CLI is called in messages.
     var displayName: String { get }
+    /// The model sent when none is chosen: the CLI's own name for its default. Sending nothing would let the
+    /// user's CLI settings choose, and the CLI's own `/model` command changes those.
+    var unpinnedModel: String { get }
+    /// What `unpinnedModel` picks, to follow it in a sentence.
+    var unpinnedModelMeaning: String { get }
+    /// Names that stand for whichever model the vendor points them at.
+    var modelAliases: [String] { get }
     /// Names to look for on the PATH, in order.
     var executableNames: [String] { get }
     /// Whether PR Patrol chooses the session ID rather than reading it from the output.
@@ -91,10 +98,14 @@ public protocol AgentAdapter: Sendable {
     /// The effort levels to offer for a model.
     func efforts(for query: EffortQuery) -> [String]
     /// What to say about an effort that is wrong for the model, or can't be checked before the run.
-    func effortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice?
+    func effortNotice(_ effort: String, for query: EffortQuery) -> SettingNotice?
 
-    /// The model argument for a choice of model, effort and context.
-    func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String?
+    /// The model argument for a choice of model, effort and context. Throws for a choice a run can't use.
+    func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String
+    /// Why a run can't use this effort with this model, if it can't.
+    func effortProblem(_ effort: String, model: String?) -> String?
+    /// What to say about a model that can change from one review to the next.
+    func modelNotice(_ model: String?) -> SettingNotice?
     func arguments(_ request: LaunchRequest) throws -> [String]
     /// An interactive session continuing an earlier one.
     func resumeArguments(sessionID: String, _ request: LaunchRequest) throws -> [String]
@@ -117,11 +128,37 @@ extension AgentAdapter {
     public func authProblem(_ result: ProcessResult) -> String? { nil }
     public func models(fromList output: String) -> [String] { [] }
     public func modelListNote(_ output: String) -> String? { nil }
+    public var modelAliases: [String] { [] }
     public var catalogedEfforts: [ModelEfforts] { [] }
     public var unsupportedEffortOutcome: String? { nil }
     public var effortLevelsHint: String? { nil }
+    public func effortProblem(_ effort: String, model: String?) -> String? { settingEffortProblem(effort) }
+
+    /// For a CLI that takes effort as a setting of its own, where sending none lets the user's CLI settings decide.
+    func settingEffortProblem(_ effort: String) -> String? {
+        guard ["", "default"].contains(effort) else { return nil }
+        return "Choose an effort level for \(displayName): \"default\" would leave it to your own \(displayName) settings."
+    }
+
+    public func modelNotice(_ model: String?) -> SettingNotice? {
+        let name = modelOrUnpinned(model)
+        let advice = "Choose a specific model for repeatable reviews."
+        if name == unpinnedModel {
+            return SettingNotice(text: "Sends \(name): \(unpinnedModelMeaning). \(advice)", isProblem: false)
+        }
+        guard modelAliases.contains(ModelPattern.name(name)) else { return nil }
+        return SettingNotice(
+            text: "\"\(name)\" stands for the newest model of its kind, so it changes when a new one ships. \(advice)", isProblem: false
+        )
+    }
+
+    /// The model a run sends: the one chosen, or the CLI's own default.
+    func modelOrUnpinned(_ model: String?) -> String {
+        model.flatMap { $0.isEmpty ? nil : $0 } ?? unpinnedModel
+    }
+
     public func efforts(for query: EffortQuery) -> [String] { settingEfforts(for: query) }
-    public func effortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice? { settingEffortNotice(effort, for: query) }
+    public func effortNotice(_ effort: String, for query: EffortQuery) -> SettingNotice? { settingEffortNotice(effort, for: query) }
 
     /// The levels on record for the model: the user's record if it has one, or else PR Patrol's.
     func recordedEfforts(for query: EffortQuery) -> (levels: [String], fromSettings: Bool)? {
@@ -141,7 +178,8 @@ extension AgentAdapter {
     }
 
     /// For a CLI that takes effort as a setting of its own.
-    func settingEffortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice? {
+    func settingEffortNotice(_ effort: String, for query: EffortQuery) -> SettingNotice? {
+        if let problem = effortProblem(effort, model: query.model) { return SettingNotice(text: problem, isProblem: true) }
         guard !["", "default"].contains(effort) else { return nil }
         let model = query.model.flatMap { $0.isEmpty ? nil : $0 }
         let setting = "agents.\(kind.rawValue).modelEfforts in config.yaml"
@@ -150,19 +188,19 @@ extension AgentAdapter {
             let subject = model.map { "\"\($0)\"" } ?? "\(displayName)'s default model"
             let source = recorded.fromSettings ? "That is what \(setting) says." : "That is PR Patrol's own record, which \(setting) overrides."
             guard !recorded.levels.isEmpty else {
-                return EffortNotice(text: "\(subject) takes no effort setting in \(displayName). \(source)", isProblem: true)
+                return SettingNotice(text: "\(subject) takes no effort setting in \(displayName). \(source)", isProblem: true)
             }
             let mismatch = "\(subject) takes \(recorded.levels.joined(separator: ", ")) in \(displayName), not \"\(effort)\"."
-            return EffortNotice(text: [mismatch, unsupportedEffortOutcome, source].compactMap { $0 }.joined(separator: " "), isProblem: true)
+            return SettingNotice(text: [mismatch, unsupportedEffortOutcome, source].compactMap { $0 }.joined(separator: " "), isProblem: true)
         }
         if let listed = query.capabilities.efforts, !listed.contains(effort) {
             let levels = listed.joined(separator: ", ")
-            return EffortNotice(text: "\(displayName) lists these effort levels: \(levels). \"\(effort)\" isn't one of them.", isProblem: true)
+            return SettingNotice(text: "\(displayName) lists these effort levels: \(levels). \"\(effort)\" isn't one of them.", isProblem: true)
         }
         let unknown = model.map { "which effort levels \"\($0)\" takes in \(displayName)" } ?? "which model \(displayName) will pick"
         let unchecked = "PR Patrol can't tell \(unknown), so check that \"\(effort)\" is right for it."
         let remedy = "To have a model's levels offered and checked here, list them under \(setting)."
-        return EffortNotice(text: [unchecked, effortLevelsHint, remedy].compactMap { $0 }.joined(separator: " "), isProblem: false)
+        return SettingNotice(text: [unchecked, effortLevelsHint, remedy].compactMap { $0 }.joined(separator: " "), isProblem: false)
     }
 
     public func worktreeFiles(deniedCommands: [String]) throws -> [String: Data] { [:] }

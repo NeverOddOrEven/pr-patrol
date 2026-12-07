@@ -4,6 +4,7 @@ import SwiftUI
 enum SidebarItem: Hashable {
     case needsAttention, myPRs, allEligible, sessions, history
     case yourMove, waitingOnOthers, done
+    case harnesses
     case repository(key: String, name: String)
     case fromNotification(keys: [String])
 
@@ -17,6 +18,7 @@ enum SidebarItem: Hashable {
         case .allEligible: "All Eligible"
         case .sessions: "Sessions"
         case .history: "History"
+        case .harnesses: "Harnesses"
         case .repository(_, let name): name
         case .fromNotification: "From Notification"
         }
@@ -32,6 +34,7 @@ enum SidebarItem: Hashable {
         case .allEligible: "tray.full"
         case .sessions: "terminal"
         case .history: "clock"
+        case .harnesses: "doc.text"
         case .repository: "folder"
         case .fromNotification: "bell"
         }
@@ -115,6 +118,8 @@ enum SidebarItem: Hashable {
         case .allEligible: .allEligible
         case .sessions: .sessions
         case .history: .history
+        // Not a list of pull requests.
+        case .harnesses: .keys([])
         case .repository(let key, _): .repository(key: key)
         case .fromNotification(let keys): .keys(Set(keys))
         }
@@ -139,10 +144,17 @@ struct MainView: View {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220)
         } content: {
-            PRListView()
-                .navigationSplitViewColumnWidth(min: 300, ideal: 380)
+            if model.sidebar == .harnesses {
+                HarnessList()
+                    .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+            } else {
+                PRListView()
+                    .navigationSplitViewColumnWidth(min: 300, ideal: 380)
+            }
         } detail: {
-            if let overview = model.selectedOverview {
+            if model.sidebar == .harnesses {
+                HarnessDetail()
+            } else if let overview = model.selectedOverview {
                 PRDetailView(overview: overview)
                     .id(overview.id)
             } else if model.batchCandidates.count > 1 {
@@ -256,12 +268,15 @@ private struct Sidebar: View {
                 row(.sessions)
                 row(.history)
             }
+            Section {
+                row(.harnesses)
+            }
         }
     }
 
     private func row(_ item: SidebarItem) -> some View {
         Label(item.title, systemImage: item.symbol)
-            .badge(item == .history || item == .done ? 0 : model.overviews(in: item, keepingSelection: false).count)
+            .badge([.history, .done, .harnesses].contains(item) ? 0 : model.overviews(in: item, keepingSelection: false).count)
             .tag(item)
     }
 }

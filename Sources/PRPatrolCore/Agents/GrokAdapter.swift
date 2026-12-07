@@ -12,10 +12,12 @@ public struct GrokAdapter: AgentAdapter {
 
     public var kind: AgentKind { .grok }
     public var displayName: String { "Grok Build" }
+    public var unpinnedModel: String { "default" }
+    public var unpinnedModelMeaning: String { "Grok Build's default model" }
     // The other names are ones Grok Build can also be installed under; each is checked to be Grok Build.
     public var executableNames: [String] { ["grok", "agent", "cursor-agent"] }
     public var preassignsSessionID: Bool { true }
-    public var knownEfforts: [String] { ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"] }
+    public var knownEfforts: [String] { ["none", "minimal", "low", "medium", "high", "xhigh", "max"] }
     public var knownContexts: [String] { ["default"] }
     public var versionArguments: [String] { ["--version"] }
     // Being signed out isn't refused here: `grok models` reports it, and it is shown as a note beside the model list.
@@ -51,12 +53,12 @@ public struct GrokAdapter: AgentAdapter {
             ? "Grok Build says it isn't signed in, so it lists only its default model. Run `grok login`." : nil
     }
 
-    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String? {
-        guard let model, !model.isEmpty else { return nil }
+    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String {
         guard ["", "default"].contains(context) else {
             throw AgentError("Grok Build has no context setting (\"\(context)\"); use default.")
         }
-        return model
+        if let problem = effortProblem(effort, model: model) { throw AgentError(problem) }
+        return modelOrUnpinned(model)
     }
 
     private func options(_ request: LaunchRequest) throws -> [String] {

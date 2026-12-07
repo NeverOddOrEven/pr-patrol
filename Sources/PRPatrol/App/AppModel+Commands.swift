@@ -29,6 +29,7 @@ extension AppModel {
             if let key = terminals.running.first?.prKey ?? activeSessions.first?.prKey { selectedPR = key }
         }
         guard let key = selectedPR else { return }
+        showPullRequests()
         showMainWindow?()
         detailTab = .terminal
         guard let terminal = terminals.byPR[key] else { return }

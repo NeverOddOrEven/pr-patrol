@@ -11,10 +11,14 @@ struct ReviewButton: View {
         let harnesses = model.library.entries.compactMap(\.harness).filter {
             repository?.harnesses.isEmpty != false || repository?.harnesses.contains($0.id) == true
         }
+        let defaultID = repository.map(model.config.defaultHarness(for:))
+        let defaultName = harnesses.first { $0.id == defaultID }?.name ?? defaultID ?? "the default harness"
         Menu("Review") {
             Section("Harness") {
                 ForEach(harnesses, id: \.id) { harness in
-                    Button(harness.name) { model.review(pr.key, harness: harness.id) }
+                    Button(harness.id == defaultID ? "\(harness.name) (Default)" : harness.name) {
+                        model.review(pr.key, harness: harness.id)
+                    }
                 }
             }
             Section("With the default harness") {
@@ -30,6 +34,7 @@ struct ReviewButton: View {
             }
         }
         .fixedSize()
+        .help("Review with \(defaultName). Option-click to choose the harness, tool, and model first.")
         .disabled(pr.state != .open || repository == nil || model.preparing.contains(pr.key))
     }
 }

@@ -10,6 +10,8 @@ public struct CursorAdapter: AgentAdapter {
 
     public var kind: AgentKind { .cursor }
     public var displayName: String { "cursor-agent" }
+    public var unpinnedModel: String { "auto" }
+    public var unpinnedModelMeaning: String { "Cursor picks the model for each review" }
     public var executableNames: [String] { ["cursor-agent", "agent"] }
     public var preassignsSessionID: Bool { false }
     // Effort and context are part of the model slug.
@@ -52,17 +54,17 @@ public struct CursorAdapter: AgentAdapter {
             .reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
-    public func effortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice? {
+    public func effortNotice(_ effort: String, for query: EffortQuery) -> SettingNotice? {
         let model = query.model ?? ""
         let listed = query.capabilities.models ?? []
         let mapped = query.config.modelSlugs.contains { $0.model == model && $0.effort == effort }
         guard !["", "default"].contains(effort), !mapped, !listed.contains("\(model)-\(effort)") else { return nil }
         let named = Self.namedEfforts(of: model, in: listed)
         guard named.isEmpty else {
-            return EffortNotice(text: "cursor-agent lists \"\(model)\" at \(named.joined(separator: ", ")), not \"\(effort)\".", isProblem: true)
+            return SettingNotice(text: "cursor-agent lists \"\(model)\" at \(named.joined(separator: ", ")), not \"\(effort)\".", isProblem: true)
         }
         let missing = model.isEmpty || listed.isEmpty ? "" : ", and lists no \"\(model)-\(effort)\""
-        return EffortNotice(
+        return SettingNotice(
             text: "Not used: cursor-agent sets effort through the model's name\(missing). "
                 + "Pick a name that carries the effort you want, or map this choice in agents.cursor.modelSlugs.",
             isProblem: false
@@ -80,12 +82,15 @@ public struct CursorAdapter: AgentAdapter {
         return Array(Set(slugs)).sorted()
     }
 
-    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String? {
-        guard let model, !model.isEmpty else { return nil }
+    /// Effort is part of the model's name, so leaving it out leaves it to the name, not to the user's settings.
+    public func effortProblem(_ effort: String, model: String?) -> String? { nil }
+
+    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String {
+        let model = modelOrUnpinned(model)
         let mapped = config.modelSlugs.first { $0.model == model && $0.effort == effort && $0.context == context }
         let named = "\(model)-\(effort)"
         let slug = mapped?.slug ?? (available.contains(named) ? named : model)
-        if !available.isEmpty, !available.contains(slug) {
+        if slug != unpinnedModel, !available.isEmpty, !available.contains(slug) {
             throw AgentError(
                 "Cursor doesn't list a model \"\(slug)\". For \(model) with \(effort) effort and \(context) context, "
                     + "add an entry to agents.cursor.modelSlugs, or set the model to a listed slug."

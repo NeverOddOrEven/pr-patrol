@@ -199,8 +199,14 @@ public actor RunCoordinator {
         let target = try await target(request.prKey)
         let (config, pr, repository) = (target.config, target.pr, target.repository)
         let harnesses = HarnessStore(paths: dependencies.paths)
-        let harnessID = request.harnessID ?? repository.defaultHarness
+        let harnessID = request.harnessID ?? config.defaultHarness(for: repository)
         guard repository.harnesses.isEmpty || repository.harnesses.contains(harnessID) else {
+            if request.harnessID == nil, repository.defaultHarness == nil {
+                throw RunError(
+                    "The default harness, \(harnessID), isn't one \(repository.name) allows. "
+                        + "Choose one with Run Options, or give the repository a default harness of its own."
+                )
+            }
             throw RunError("The harness \(harnessID) isn't allowed for \(repository.name).")
         }
         let harness = try harnesses.load(harnessID)

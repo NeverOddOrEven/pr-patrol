@@ -9,9 +9,6 @@ struct SettingsView: View {
             Tab("GitHub", systemImage: "network") { SettingsPane { GitHubSettings() } }
             Tab("Tools", systemImage: "cpu") { SettingsPane { AgentSettings() } }
             Tab("Repositories", systemImage: "folder") { SettingsPane { RepositorySettings() } }
-            Tab("Harnesses", systemImage: "doc.text") {
-                HarnessSettings()
-            }
             Tab("Notifications", systemImage: "bell") { SettingsPane { NotificationSettings() } }
             Tab("Storage", systemImage: "internaldrive") { SettingsPane { StorageSettings() } }
         }

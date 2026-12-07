@@ -297,6 +297,21 @@ private func contents(_ url: URL) -> String {
         #expect(run.error?.contains("isn't an executable file") == true)
     }
 
+    @Test func reviewUsesTheDefaultHarnessUnlessTheRepositoryChoosesOne() async throws {
+        let world = try await RunWorld(prs: [1, 2])
+        try await world.config.update { $0.review.defaultHarness = "recheck" }
+        let first = try await world.wait(try await world.headless(1))
+        #expect(first.harnessId == "recheck")
+        try await world.config.update {
+            $0.repositories[0].harnesses = ["deep-review"]
+        }
+        // The repository allows only deep-review, and follows a default it doesn't allow.
+        await #expect(throws: RunError.self) { try await world.headless(2) }
+        try await world.config.update { $0.repositories[0].defaultHarness = "deep-review" }
+        let second = try await world.wait(try await world.headless(2))
+        #expect(second.harnessId == "deep-review")
+    }
+
     @Test func anInteractiveSessionReportsFindingsAsTheyLand() async throws {
         let world = try await RunWorld()
         guard case .terminal(let launch) = try await world.coordinator.start(RunRequest(prKey: world.key())) else {

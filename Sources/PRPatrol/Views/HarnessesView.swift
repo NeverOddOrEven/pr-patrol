@@ -2,7 +2,8 @@ import PRPatrolCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct HarnessSettings: View {
+/// The harness list: the main window's middle column when Harnesses is chosen in the sidebar.
+struct HarnessList: View {
     @Environment(AppModel.self) private var model
     @State private var pasting = false
     @State private var importing = false
@@ -11,30 +12,20 @@ struct HarnessSettings: View {
 
     var body: some View {
         @Bindable var library = model.library
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                List(library.entries, selection: $library.selection) { entry in
-                    HStack {
-                        if let error = entry.error {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
-                                .help("This harness can't be used: \(error)")
-                        }
-                        VStack(alignment: .leading) {
-                            Text(library.drafts[entry.id]?.name ?? entry.name)
-                            Text(entry.id + (library.drafts[entry.id] == nil ? "" : " · unsaved"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+        VStack(spacing: 0) {
+            List(library.entries, selection: $library.selection) { entry in
+                HarnessRow(entry: entry)
                     .tag(entry.id)
-                }
-                Divider()
-                toolbar
+                    .contextMenu { actions(for: entry.id) }
             }
-            .frame(width: 210)
             Divider()
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text("The starred harness is the one Review uses. A repository can choose its own in Settings → Repositories.")
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8).padding(.top, 6)
+            toolbar
         }
+        .navigationTitle("Harnesses")
         .onAppear { library.reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             library.reload()
@@ -48,6 +39,48 @@ struct HarnessSettings: View {
         .sheet(item: Binding(get: { renaming.map(Identified.init) }, set: { renaming = $0?.id })) {
             RenameHarnessSheet(id: $0.id)
         }
+        .fileImporter(
+            isPresented: $importing,
+            allowedContentTypes: [UTType(filenameExtension: "md") ?? .plainText, .plainText]
+        ) { result in
+            if case .success(let url) = result { library.add { try library.store.importFile(url) } }
+        }
+        .confirmationDialog(
+            "Delete the harness \(deleting ?? "")?",
+            isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            presenting: deleting
+        ) { id in
+            Button("Delete", role: .destructive) { library.delete(id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { id in
+            Text(deletionWarning(id))
+        }
+    }
+
+    private func deletionWarning(_ id: String) -> String {
+        var warnings: [String] = []
+        if id == model.config.review.defaultHarness {
+            warnings.append("It is the default harness, so Review won't work until you make another one the default.")
+        }
+        let repositories = model.config.repositories.filter { $0.defaultHarness == id }.map(\.name)
+        if !repositories.isEmpty {
+            warnings.append("It is the default harness of \(repositories.joined(separator: ", ")).")
+        }
+        return warnings.isEmpty ? "The file is removed." : warnings.joined(separator: " ")
+    }
+
+    @ViewBuilder private func actions(for id: String) -> some View {
+        let library = model.library
+        Button("Make Default") { model.makeDefaultHarness(id) }
+            .disabled(id == model.config.review.defaultHarness || library.entries.first { $0.id == id }?.harness == nil)
+        Divider()
+        Button("Duplicate") { library.add { try library.store.duplicate(id) } }
+        Button("Rename…") { renaming = id }
+        Button("Reveal in Finder") {
+            if let url = try? library.store.url(for: id) { model.reveal(url) }
+        }
+        Divider()
+        Button("Delete…") { deleting = id }
     }
 
     private var toolbar: some View {
@@ -69,12 +102,6 @@ struct HarnessSettings: View {
             .fixedSize()
             .accessibilityLabel("New harness")
             .help("New harness: blank, from a template, pasted, or imported from a file.")
-            .fileImporter(
-                isPresented: $importing,
-                allowedContentTypes: [UTType(filenameExtension: "md") ?? .plainText, .plainText]
-            ) { result in
-                if case .success(let url) = result { library.add { try library.store.importFile(url) } }
-            }
             Button {
                 deleting = library.selection
             } label: {
@@ -83,25 +110,8 @@ struct HarnessSettings: View {
             .disabled(library.selection == nil)
             .accessibilityLabel("Delete harness")
             .help("Delete the selected harness.")
-            .confirmationDialog(
-                "Delete the harness \(deleting ?? "")?",
-                isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                presenting: deleting
-            ) { id in
-                Button("Delete", role: .destructive) { library.delete(id) }
-                Button("Cancel", role: .cancel) {}
-            } message: { id in
-                let users = model.config.repositories.filter { $0.defaultHarness == id }.map(\.name)
-                Text(users.isEmpty ? "The file is removed." : "It is the default harness of \(users.joined(separator: ", ")).")
-            }
             Menu {
-                Button("Duplicate") {
-                    if let id = library.selection { library.add { try library.store.duplicate(id) } }
-                }
-                Button("Rename…") { renaming = library.selection }
-                Button("Reveal in Finder") {
-                    if let id = library.selection, let url = try? library.store.url(for: id) { model.reveal(url) }
-                }
+                if let id = library.selection { actions(for: id) }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
@@ -109,13 +119,49 @@ struct HarnessSettings: View {
             .fixedSize()
             .disabled(library.selection == nil)
             .accessibilityLabel("More actions")
-            .help("Duplicate, rename, or reveal the selected harness.")
+            .help("Make the selected harness the default, or duplicate, rename, reveal, or delete it.")
             Spacer()
         }
         .padding(6)
     }
+}
 
-    @ViewBuilder private var detail: some View {
+private struct HarnessRow: View {
+    @Environment(AppModel.self) private var model
+    let entry: HarnessEntry
+
+    var body: some View {
+        let library = model.library
+        let repositories = model.config.repositories.filter { $0.defaultHarness == entry.id }.map(\.name)
+        HStack {
+            if let error = entry.error {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                    .help("This harness can't be used: \(error)")
+            }
+            VStack(alignment: .leading) {
+                Text(library.drafts[entry.id]?.name ?? entry.name)
+                Text(entry.id + (library.drafts[entry.id] == nil ? "" : " · unsaved"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if !repositories.isEmpty {
+                    Text("Default for \(repositories.joined(separator: ", "))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if entry.id == model.config.review.defaultHarness {
+                Image(systemName: "star.fill").foregroundStyle(.yellow)
+                    .help("The default harness. Review uses it in every repository that doesn't choose its own.")
+                    .accessibilityLabel("Default harness")
+            }
+        }
+    }
+}
+
+/// The selected harness: the main window's detail column when Harnesses is chosen in the sidebar.
+struct HarnessDetail: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         let library = model.library
         if let entry = library.entries.first(where: { $0.id == library.selection }) {
             if let harness = library.drafts[entry.id] ?? entry.harness {
@@ -159,6 +205,18 @@ private struct HarnessEditor: View {
     var body: some View {
         let changed = model.library.drafts[harness.id] != nil
         VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if harness.id == model.config.review.defaultHarness {
+                    Label("The default harness: Review uses it", systemImage: "star.fill")
+                        .foregroundStyle(.secondary)
+                        .help("Every repository that doesn't choose its own harness uses this one.")
+                } else {
+                    Button("Make Default") { model.makeDefaultHarness(harness.id) }
+                        .disabled(saved == nil)
+                        .help("Have Review use this harness in every repository that doesn't choose its own.")
+                }
+                Spacer()
+            }
             Grid(alignment: .leading, verticalSpacing: 6) {
                 GridRow {
                     Text("Name")
@@ -369,8 +427,11 @@ private struct RenameHarnessSheet: View {
         let target = newID
         guard model.library.rename(id, to: target) else { return }
         let old = id
-        if model.config.repositories.contains(where: { $0.defaultHarness == old || $0.harnesses.contains(old) }) {
+        let config = model.config
+        if config.review.defaultHarness == old
+            || config.repositories.contains(where: { $0.defaultHarness == old || $0.harnesses.contains(old) }) {
             model.update { config in
+                if config.review.defaultHarness == old { config.review.defaultHarness = target }
                 for index in config.repositories.indices {
                     if config.repositories[index].defaultHarness == old { config.repositories[index].defaultHarness = target }
                     config.repositories[index].harnesses = config.repositories[index].harnesses.map { $0 == old ? target : $0 }

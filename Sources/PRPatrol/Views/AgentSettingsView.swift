@@ -91,9 +91,14 @@ private struct AgentSection: View {
                 change { $0.binary = text.isEmpty ? "auto" : text }
             }
             LabeledContent("Orchestrator model") {
-                CommitSuggestion("CLI default", value: config.orchestrator.model ?? "", suggestions: model.knownModels(for: kind)) { text in
+                CommitSuggestion(
+                    model.unpinnedModel(for: kind), value: config.orchestrator.model ?? "", suggestions: model.knownModels(for: kind)
+                ) { text in
                     change { $0.orchestrator.model = text.isEmpty ? nil : text }
                 }
+            }
+            if let notice = model.modelNotice(for: kind, model: config.orchestrator.model) {
+                SettingNoticeLabel(notice: notice)
             }
             LabeledContent("Effort") {
                 CommitSuggestion(
@@ -103,7 +108,7 @@ private struct AgentSection: View {
                 }
             }
             if let notice = model.effortNotice(for: kind, model: config.orchestrator.model, effort: config.orchestrator.effort) {
-                EffortNoticeLabel(notice: notice)
+                SettingNoticeLabel(notice: notice)
             }
             LabeledContent("Context") {
                 CommitSuggestion("default", value: config.orchestrator.context, suggestions: model.knownContexts(for: kind)) { text in

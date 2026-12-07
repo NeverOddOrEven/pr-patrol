@@ -85,6 +85,7 @@ extension AppModel {
     private func start(_ request: RunRequest) {
         guard let runs = services?.runs else { return }
         selectedPR = request.prKey
+        showPullRequests()
         detailTab = .terminal
         preparing.insert(request.prKey)
         Task {
@@ -127,6 +128,7 @@ extension AppModel {
     func continueInTerminal(runID: String, prKey: String) {
         guard let runs = services?.runs else { return }
         selectedPR = prKey
+        showPullRequests()
         detailTab = .terminal
         preparing.insert(prKey)
         Task {
@@ -228,7 +230,7 @@ extension AppModel {
     func defaultBriefing(prKey: String) async -> ReviewBriefing? {
         guard let pr = overviews.first(where: { $0.id == prKey })?.pr,
               let repository = config.repositories.first(where: { RepoRef($0).key == pr.repoKey }),
-              let harness = library.entries.compactMap(\.harness).first(where: { $0.id == repository.defaultHarness })
+              let harness = library.entries.compactMap(\.harness).first(where: { $0.id == config.defaultHarness(for: repository) })
         else { return nil }
         let settings = SettingsResolver.resolve(
             config: config, harness: harness.defaults.override, repository: repository.agentOverrides, run: SettingsOverride()

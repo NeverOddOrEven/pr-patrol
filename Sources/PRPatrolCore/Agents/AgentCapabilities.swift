@@ -72,9 +72,10 @@ public struct EffortQuery: Sendable {
     }
 }
 
-public struct EffortNotice: Equatable, Sendable {
+/// Something to know about a model or effort before a run starts.
+public struct SettingNotice: Equatable, Sendable {
     public var text: String
-    /// False when the effort only couldn't be checked, or is left out of the run.
+    /// False when the setting is only unchecked, unpinned, or left out of the run.
     public var isProblem: Bool
 
     public init(text: String, isProblem: Bool) {

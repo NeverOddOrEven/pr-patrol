@@ -166,7 +166,9 @@ private let five = ["low", "medium", "high", "xhigh", "max"]
         #expect(notice.text.contains("highest level at or below"))
         #expect(notice.text.contains("agents.claude.modelEfforts"))
         #expect(ClaudeAdapter().effortNotice("max", for: query) == nil)
-        #expect(ClaudeAdapter().effortNotice("default", for: query) == nil)
+        let deferred = try #require(ClaudeAdapter().effortNotice("default", for: query))
+        #expect(deferred.isProblem)
+        #expect(deferred.text.contains("your own Claude Code settings"))
     }
 
     @Test func aModelNobodyHasARecordOfIsOfferedTheCLIsLevelsAndFlaggedAsUnchecked() throws {

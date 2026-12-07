@@ -33,6 +33,40 @@ private func problems(in yaml: String) -> String {
         #expect(try ConfigCodec.decode(ConfigCodec.encode(config)) == config)
     }
 
+    @Test func aRepositoryFollowsTheDefaultHarnessUnlessItChoosesItsOwn() throws {
+        let config = try ConfigCodec.decode("""
+        review: { defaultHarness: recheck }
+        repositories:
+          - { name: org/follows }
+          - { name: org/own, defaultHarness: deep-review }
+          - { name: org/same, defaultHarness: recheck }
+        """)
+        #expect(config.repositories.map(\.defaultHarness) == [nil, "deep-review", "recheck"])
+        #expect(config.repositories.map(config.defaultHarness(for:)) == ["recheck", "deep-review", "recheck"])
+        #expect(try ConfigCodec.decode(ConfigCodec.encode(config)) == config)
+    }
+
+    @Test func aFileFromBeforeTheDefaultHarnessFollowsItWhereItNamedTheOldDefault() throws {
+        // Every repository named a harness then, because the whole configuration was written out.
+        let config = try ConfigCodec.decode("""
+        review: { mode: headless }
+        repositories:
+          - { name: org/old, defaultHarness: deep-review }
+          - { name: org/chosen, defaultHarness: recheck }
+        """)
+        #expect(config.repositories.map(\.defaultHarness) == [nil, "recheck"])
+        // Once written again the file says what the default is, so nothing more is changed on reading it.
+        let written = try ConfigCodec.encode(config)
+        #expect(written.contains("defaultHarness: deep-review"))
+        #expect(try ConfigCodec.decode(written).repositories.map(\.defaultHarness) == [nil, "recheck"])
+    }
+
+    @Test func checksTheDefaultHarnessButNotOneARepositoryOnlyFollows() {
+        #expect(problems(in: "review: { defaultHarness: '../x' }").contains("review.defaultHarness"))
+        #expect(problems(in: "repositories: [ { name: org/r, harnesses: [recheck] } ]").isEmpty)
+        #expect(problems(in: "review: { defaultHarness: recheck }\nrepositories: [ { name: org/r, harnesses: [recheck], defaultHarness: deep-review } ]").contains("allow-list"))
+    }
+
     @Test func rejectsEffortRecordsThatCouldNotBeUsed() {
         #expect(problems(in: "agents: { claude: { modelEfforts: [ { model: x, efforts: [--yolo] } ] } }").contains("hyphen"))
         #expect(problems(in: "agents: { claude: { modelEfforts: [ { model: ' ', efforts: [low] } ] } }").contains("needs a model"))
@@ -140,7 +174,7 @@ private func problems(in yaml: String) -> String {
         ("repositories: [ { name: org/repo, host: other.example.com } ]", "isn't in github.hosts"),
         ("repositories: [ { name: org/repo }, { name: Org/Repo } ]", "listed twice"),
         ("repositories: [ { name: org/repo, defaultHarness: ../x } ]", "valid harness id"),
-        ("repositories: [ { name: org/repo, harnesses: [ quick ] } ]", "allow-list"),
+        ("repositories: [ { name: org/repo, harnesses: [ quick ], defaultHarness: recheck } ]", "allow-list"),
     ])
     func rejectsInvalidSettings(yaml: String, expected: String) {
         #expect(problems(in: yaml).contains(expected))

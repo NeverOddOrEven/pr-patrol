@@ -465,8 +465,33 @@ extension AppModel {
             + config.agents[agent].modelSlugs.map(\.model)
         let fromHarnesses = library.entries.compactMap(\.harness).filter { $0.defaults.agent == agent }.compactMap(\.defaults.model)
         let listed = (detectedAgents[agent]?.capabilities.models ?? []) + (agent == .copilot ? Array(usedCopilotModels) : [])
-        return Set(configured + fromHarnesses + AgentAdapters.adapter(for: agent).fixedModels + listed)
-            .filter { !$0.isEmpty }.sorted()
+        let adapter = AgentAdapters.adapter(for: agent)
+        // The unpinned model is the empty choice, which suggestion menus already offer first.
+        return Set(configured + fromHarnesses + adapter.fixedModels + listed)
+            .filter { !$0.isEmpty && $0 != adapter.unpinnedModel }.sorted()
+    }
+
+    /// Leaves Harnesses for a list of pull requests, for something that selects one: the detail column shows a
+    /// pull request only there. The selected one stays listed in Sessions even before its session starts.
+    func showPullRequests() {
+        if sidebar == .harnesses { sidebar = .sessions }
+    }
+
+    func makeDefaultHarness(_ id: String) {
+        update { $0.review.defaultHarness = id }
+    }
+
+    /// What an empty Model field sends.
+    func unpinnedModel(for agent: AgentKind) -> String {
+        AgentAdapters.adapter(for: agent).unpinnedModel
+    }
+
+    func modelNotice(for agent: AgentKind, model: String?) -> SettingNotice? {
+        AgentAdapters.adapter(for: agent).modelNotice(model)
+    }
+
+    func effortProblem(for agent: AgentKind, model: String?, effort: String) -> String? {
+        AgentAdapters.adapter(for: agent).effortProblem(effort, model: model)
     }
 
     /// Looks for each tool's CLI and reads what it accepts, again only where a different CLI is found.
@@ -502,7 +527,7 @@ extension AppModel {
     }
 
     /// Nil until the CLI has been looked at, so that nothing is said about it before then.
-    func effortNotice(for agent: AgentKind, model: String?, effort: String) -> EffortNotice? {
+    func effortNotice(for agent: AgentKind, model: String?, effort: String) -> SettingNotice? {
         guard detectedAgents[agent] != nil else { return nil }
         return AgentAdapters.adapter(for: agent).effortNotice(effort, for: effortQuery(for: agent, model: model))
     }

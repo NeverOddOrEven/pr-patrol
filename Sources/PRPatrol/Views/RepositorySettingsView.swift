@@ -116,7 +116,16 @@ private struct RepositoryEditor: View {
                     }
                 }
                 Section("Review") {
-                    TextField("Default harness", text: $draft.repository.defaultHarness)
+                    Picker("Harness for Review", selection: $draft.repository.defaultHarness) {
+                        Text("The default (\(model.config.review.defaultHarness))").tag(String?.none)
+                        let ids = model.library.entries.map(\.id)
+                        if let chosen = draft.repository.defaultHarness, !ids.contains(chosen) {
+                            Text("\(chosen) (not found)").tag(String?.some(chosen))
+                        }
+                        ForEach(model.library.entries, id: \.id) { entry in
+                            Text(entry.harness?.name ?? entry.id).tag(String?.some(entry.id))
+                        }
+                    }
                     TextField("Excluded paths", text: $excludedPaths)
                 }
                 Text("Separate list entries with commas. Per-repository tool and model overrides (agentOverrides) are edited in config.yaml.")

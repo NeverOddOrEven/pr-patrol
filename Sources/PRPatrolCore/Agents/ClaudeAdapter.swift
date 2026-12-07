@@ -6,6 +6,9 @@ public struct ClaudeAdapter: AgentAdapter {
 
     public var kind: AgentKind { .claude }
     public var displayName: String { "Claude Code" }
+    public var unpinnedModel: String { "default" }
+    public var unpinnedModelMeaning: String { "your account's default model, which changes when Anthropic ships a new one" }
+    public var modelAliases: [String] { ["fable", "opus", "sonnet", "haiku", "best", "opusplan"] }
     public var executableNames: [String] { ["claude"] }
     public var preassignsSessionID: Bool { true }
     public var knownEfforts: [String] { ["low", "medium", "high", "xhigh", "max"] }
@@ -30,13 +33,14 @@ public struct ClaudeAdapter: AgentAdapter {
     }
 
     /// Claude Code selects the million-token context with a suffix on the model name.
-    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String? {
-        let model = model.flatMap { $0.isEmpty ? nil : $0 }
+    public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String {
+        if let problem = effortProblem(effort, model: model) { throw AgentError(problem) }
+        let model = modelOrUnpinned(model)
         switch context {
         case "", "default":
             return model
         case "1m":
-            guard let model else { throw AgentError("Choose a Claude model to use the 1m context.") }
+            guard model != unpinnedModel else { throw AgentError("Choose a Claude model to use the 1m context.") }
             return model.hasSuffix("[1m]") ? model : "\(model)[1m]"
         default:
             throw AgentError("Claude Code has no \"\(context)\" context; use default or 1m.")
