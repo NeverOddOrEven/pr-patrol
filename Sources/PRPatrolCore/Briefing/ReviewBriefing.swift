@@ -155,7 +155,7 @@ public enum BriefingBuilder {
     public static func make(
         pr: PRRecord, harness: Harness, settings: ResolvedSettings, config: Config, paths: AppPaths,
         mirrors: MirrorManager, listedModels: [String] = [],
-        excluding exclusions: AgentConfigSanitizer.Exclusions = .none,
+        excluding exclusions: AgentConfigSanitizer.Exclusions = .none, stack: StackContext? = nil,
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) async -> ReviewBriefing {
         let kind = settings.agent.value
@@ -175,7 +175,7 @@ public enum BriefingBuilder {
         let prompt = PromptRenderer.render(harness, .init(
             repository: pr.repo, number: pr.number, worktree: worktree.path,
             baseSha: pr.baseSha, mergeBase: analysis?.mergeBase ?? "(known once fetched)", headSha: pr.headSha,
-            mode: settings.mode.value
+            mode: settings.mode.value, stack: stack
         ))
         let launch = launchRecord(
             adapter: adapter, settings: settings, config: config, worktree: worktree, sessionID: "<session id>",

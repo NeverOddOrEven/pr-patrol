@@ -5,6 +5,8 @@ public struct PreparedWorktree: Equatable, Sendable {
     public var fetched: FetchedPR
     /// What was done about agent configuration, and what the PR does to it.
     public var analysis: InstructionAnalysis
+    /// What the review was told about the stack the PR is in, if it was told.
+    public var stack: StackContext?
 
     public var sanitizer: AgentConfigSanitizer.Report { analysis.files }
 }
@@ -27,7 +29,7 @@ public struct WorktreeManager: Sendable {
     /// - Parameter revision: An earlier head to return to; by default the current one.
     public func prepare(
         _ pr: PRRef, host: GitHubHost, context: PRContext, threads: [ThreadContext], dismissed: [DismissedContext] = [],
-        revision: String? = nil, excluding exclusions: AgentConfigSanitizer.Exclusions = .none
+        revision: String? = nil, excluding exclusions: AgentConfigSanitizer.Exclusions = .none, stack: StackRequest? = nil
     ) async throws -> PreparedWorktree {
         try await mirrors.exclusively(pr.repo) { [self] in
             var fetched = try await mirrors.fetch(pr, host: host, baseRef: context.baseRef)
@@ -65,7 +67,11 @@ public struct WorktreeManager: Sendable {
             context.baseSha = fetched.baseSha
             context.mergeBase = fetched.mergeBase
             try await writeContext(context, threads: threads, dismissed: dismissed, into: worktree, mirror: mirror)
-            return PreparedWorktree(url: worktree, fetched: fetched, analysis: analysis)
+            var written: StackContext?
+            if let stack {
+                written = try await writeStack(stack, headSha: fetched.headSha, host: host, into: worktree, mirror: mirror)
+            }
+            return PreparedWorktree(url: worktree, fetched: fetched, analysis: analysis, stack: written)
         }
     }
 
@@ -93,6 +99,66 @@ public struct WorktreeManager: Sendable {
         if !tracked.isEmpty {
             _ = try await git.run(["update-index", "--skip-worktree", "-z", "--stdin"], in: worktree, input: tracked)
         }
+    }
+
+    static let stackPatchLimit = 1_000_000
+
+    /// Fetches the members above and writes `context/stack.json` with their patches. A member that can't be fetched is
+    /// described without one rather than holding up the review. The caller holds the repository's lock.
+    private func writeStack(
+        _ stack: StackRequest, headSha: String, host: GitHubHost, into worktree: URL, mirror: URL
+    ) async throws -> StackContext {
+        let directory = SafeDirectory(worktree)
+        func patch(from base: String, to head: String, name: String) async -> (patch: String?, note: String?) {
+            let command = "git diff \(base) \(head)"
+            guard let data = try? await git.run(["--git-dir", mirror.path, "diff"] + DiffFingerprint.options + [base, head, "--"]) else {
+                return (nil, "The diff couldn't be made here. Run `\(command)` in the worktree to see it.")
+            }
+            guard data.count <= Self.stackPatchLimit else {
+                return (nil, "The diff is too large to include. Run `\(command)` in the worktree to see it.")
+            }
+            let path = "stack/\(name).patch"
+            do {
+                try directory.write(data, to: "\(Self.scratch)/context/\(path)")
+                return (path, nil)
+            } catch {
+                return (nil, "The diff couldn't be saved. Run `\(command)` in the worktree to see it.")
+            }
+        }
+
+        var members: [StackContext.Member] = []
+        var heads: [Int: String] = [:]
+        for member in stack.members {
+            guard member.relation == .above else {
+                members.append(stack.context(for: member))
+                continue
+            }
+            do {
+                let fetched = try await mirrors.fetch(member.pr.ref, host: host, baseRef: member.pr.baseRef)
+                heads[member.pr.number] = fetched.headSha
+                let made = await patch(from: fetched.mergeBase, to: fetched.headSha, name: "pr-\(member.pr.number)")
+                members.append(stack.context(
+                    for: member, headSha: fetched.headSha, mergeBase: fetched.mergeBase, patch: made.patch, note: made.note
+                ))
+            } catch {
+                members.append(stack.context(for: member, note: "This pull request couldn't be fetched, so its change isn't here."))
+            }
+        }
+        let parents = Set(members.compactMap(\.parent))
+        var upstack: [StackContext.Upstack] = []
+        for top in members where top.relation == .above && !parents.contains(top.number) {
+            guard let head = heads[top.number] else {
+                upstack.append(.init(top: top.number, patch: nil, note: "#\(top.number) couldn't be fetched."))
+                continue
+            }
+            let made = await patch(from: headSha, to: head, name: "upstack-\(top.number)")
+            upstack.append(.init(top: top.number, patch: made.patch, note: made.note))
+        }
+        let context = StackContext(number: stack.number, members: members, upstack: upstack)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try directory.write(try encoder.encode(context), to: "\(Self.scratch)/context/stack.json")
+        return context
     }
 
     func assertInsideWorktrees(_ url: URL) throws {

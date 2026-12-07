@@ -356,15 +356,21 @@ extension AppModel {
 
     /// What a review of this PR would be told, from what the last poll saw of it.
     func briefing(
-        prKey: String, harness: Harness, settings: ResolvedSettings, excluded: Set<String> = []
+        prKey: String, harness: Harness, settings: ResolvedSettings, excluded: Set<String> = [], stackAware: Bool? = nil
     ) async -> ReviewBriefing? {
         guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr else { return nil }
         let globs = repository(for: pr)?.instructionExcludes ?? []
+        let aware = stackAware ?? repository(for: pr)?.stackAware ?? true
         return await BriefingBuilder.make(
             pr: pr, harness: harness, settings: settings, config: config, paths: paths, mirrors: services.mirrors,
             listedModels: detectedAgents[settings.agent.value]?.capabilities.models ?? [],
-            excluding: .init(paths: excluded, globs: globs)
+            excluding: .init(paths: excluded, globs: globs), stack: aware ? stackRequest(for: pr)?.preview : nil
         )
+    }
+
+    /// The stack a review of the pull request would be told about, as the last poll saw it.
+    func stackRequest(for pr: PRRecord) -> StackRequest? {
+        StackRequest.make(for: pr, among: overviews.map(\.pr))
     }
 
     /// The briefing for a review started with no changes to the defaults.

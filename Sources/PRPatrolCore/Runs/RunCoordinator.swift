@@ -233,6 +233,7 @@ public actor RunCoordinator {
         )
         run.overrides = request.overrides
         run.excludedInstructions = request.excludedInstructions.isEmpty ? nil : request.excludedInstructions.sorted()
+        run.stackAware = request.stackAware ?? repository.stackAware
         record = run
         try await state.save(run)
         emit(.changed)
@@ -258,9 +259,10 @@ public actor RunCoordinator {
         )
         try checkNotCancelled(pr.key)
         let dismissed = try await state.activeDismissals(prKey: pr.key).map(DismissedContext.init)
+        let stack = run.stackAware == true ? StackRequest.make(for: pr, among: try await state.prs(inRepo: pr.repoKey)) : nil
         let prepared = try await dependencies.worktrees.prepare(
             pr.ref, host: target.host, context: context, threads: threads, dismissed: dismissed,
-            excluding: .init(paths: Set(request.excludedInstructions), globs: repository.instructionExcludes)
+            excluding: .init(paths: Set(request.excludedInstructions), globs: repository.instructionExcludes), stack: stack
         )
         try checkNotCancelled(pr.key)
 
@@ -268,7 +270,7 @@ public actor RunCoordinator {
         let prompt = PromptRenderer.render(harness, .init(
             repository: pr.repo, number: pr.number, worktree: prepared.url.path,
             baseSha: prepared.fetched.baseSha, mergeBase: prepared.fetched.mergeBase,
-            headSha: prepared.fetched.headSha, mode: mode
+            headSha: prepared.fetched.headSha, mode: mode, stack: prepared.stack
         ))
         try worktree.write(Data(prompt.utf8), to: RunArtifacts.promptPath)
         let resolved = config.permissions(for: repository)

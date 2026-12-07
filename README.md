@@ -164,6 +164,7 @@ Each entry in `repositories`:
 | `requiredLabels`, `labelMatch` | `["ready for review"]`, `all` | `all` or `any` |
 | `excludedLabels`, `skipAuthors` | `[]` | |
 | `muted` | `false` | Stays listed, with no badge and no notification |
+| `stackAware` | `true` | A review of a stacked pull request is shown the pull requests above it, and a finding one of them fixes is posted as fixed later in the stack (see [Stacked pull requests](#stacked-pull-requests)) |
 | `instructionExcludes` | `[]` | Base-branch instruction files never given to the agent, e.g. `docs/AGENTS.md` or `CLAUDE.local.md` (a pattern with no `/` matches at any depth, ignoring case) |
 | `grok` | all off | Grok Build only. `trust: true` passes `--trust` so the base branch's `AGENTS.md` is read, and records a trust grant for each review's folder; without it a headless Grok review may ignore your instruction files. `hardened: true` adds `--no-memory` and denies reads of `.grok/auth.json`. `sandbox: strict` (or `workspace`, `read-only`) adds `--sandbox`; `strict` may stop git working inside the review. None of these has been run against a real review: try them on a throwaway repository first |
 | `skipDrafts` | `true` | |

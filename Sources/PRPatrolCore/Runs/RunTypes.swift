@@ -8,14 +8,18 @@ public struct RunRequest: Sendable {
     public var overrides: SettingsOverride
     /// Base-branch instruction files to leave out for this run. Only subtracts.
     public var excludedInstructions: [String]
+    /// Whether to tell the review about the PR's stack; nil follows the repository.
+    public var stackAware: Bool?
 
     public init(
-        prKey: String, harnessID: String? = nil, overrides: SettingsOverride = SettingsOverride(), excludedInstructions: [String] = []
+        prKey: String, harnessID: String? = nil, overrides: SettingsOverride = SettingsOverride(), excludedInstructions: [String] = [],
+        stackAware: Bool? = nil
     ) {
         self.prKey = prKey
         self.harnessID = harnessID
         self.overrides = overrides
         self.excludedInstructions = excludedInstructions
+        self.stackAware = stackAware
     }
 }
 
@@ -27,7 +31,10 @@ extension RunRequest {
         overrides.agent = run.agent
         overrides.mode = run.mode
         overrides.postMode = run.postMode
-        self.init(prKey: run.prKey, harnessID: run.harnessId, overrides: overrides, excludedInstructions: run.excludedInstructions ?? [])
+        self.init(
+            prKey: run.prKey, harnessID: run.harnessId, overrides: overrides, excludedInstructions: run.excludedInstructions ?? [],
+            stackAware: run.stackAware
+        )
     }
 }
 

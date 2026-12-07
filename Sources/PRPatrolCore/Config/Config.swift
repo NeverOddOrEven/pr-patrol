@@ -540,6 +540,8 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     public var instructionExcludes: [String] = []
     /// Opt-ins for Grok Build in this repository; every one is off by default.
     public var grok = GrokSettings()
+    /// Tell a review of a stacked pull request about the ones above it, and post what they fix as fixed later.
+    public var stackAware = true
 
     public init(name: String, host: String = "github.com") {
         self.name = name
@@ -549,6 +551,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case name, host, enabled, requiredLabels, labelMatch, excludedLabels, skipDrafts, skipAuthors
         case defaultHarness, harnesses, agentOverrides, permissions, pathExcludes, muted, instructionExcludes, grok
+        case stackAware
     }
 
     public init(from decoder: any Decoder) throws {
@@ -569,6 +572,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
         try values.read(.muted, into: &muted)
         try values.read(.instructionExcludes, into: &instructionExcludes)
         try values.read(.grok, into: &grok)
+        try values.read(.stackAware, into: &stackAware)
     }
 }
 

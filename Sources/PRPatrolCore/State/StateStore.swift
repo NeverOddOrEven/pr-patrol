@@ -203,6 +203,9 @@ public actor StateStore {
         migrator.registerMigration("v11") { db in
             try db.alter(table: "prs") { $0.add(column: "branchStatus", .text) }
         }
+        migrator.registerMigration("v12") { db in
+            try db.alter(table: "runs") { $0.add(column: "stackAware", .boolean) }
+        }
         return migrator
     }
 

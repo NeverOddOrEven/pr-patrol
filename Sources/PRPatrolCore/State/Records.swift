@@ -178,6 +178,8 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var closedAs: RunClosure?
     /// Base-branch instruction files switched off for this run, kept so that retrying or continuing it gives the agent the same files.
     public var excludedInstructions: [String]?
+    /// Whether the review was told about the PR's stack. Nil for runs made before it could be.
+    public var stackAware: Bool?
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus
