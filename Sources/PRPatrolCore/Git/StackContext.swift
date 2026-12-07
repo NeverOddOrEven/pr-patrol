@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// `context/stack.json`: the pull requests stacked with the one under review, for a review that knows about them.
@@ -126,5 +127,61 @@ public struct StackRequest: Equatable, Sendable {
             description: text.count > Self.descriptionLimit ? String(text.prefix(Self.descriptionLimit)) + "…" : text,
             headSha: headSha, mergeBase: mergeBase, patch: patch, note: note
         )
+    }
+}
+
+/// Tells whether a pull request still does the same to a file: the fix a deferral counts on.
+public protocol StackFixChecking: Sendable {
+    /// Fetches only when the mirror lacks either commit.
+    func pathDigest(
+        for pr: PRRef, host: GitHubHost, baseRef: String, baseSha: String, headSha: String, path: String
+    ) async throws -> String
+}
+
+extension MirrorManager: StackFixChecking {
+    public func pathDigest(
+        for pr: PRRef, host: GitHubHost, baseRef: String, baseSha: String, headSha: String, path: String
+    ) async throws -> String {
+        try await exclusively(pr.repo) { [self] in
+            let mirror = paths.mirror(for: pr.repo)
+            var (base, head) = (baseSha, headSha)
+            if await contains(base, in: mirror), await contains(head, in: mirror) {
+                try await restoreConfiguration(of: pr.repo)
+            } else {
+                let fetched = try await fetch(pr, host: host, baseRef: baseRef)
+                (base, head) = (fetched.baseSha, fetched.headSha)
+            }
+            let mergeBase = try await git.text(["--git-dir", mirror.path, "merge-base", base, head])
+            return try await StackFix.digest(git: git, mirror: mirror, from: mergeBase, to: head, path: path)
+        }
+    }
+
+    /// For commits a review already fetched.
+    public func pathDigest(in repo: RepoRef, from mergeBase: String, to head: String, path: String) async throws -> String {
+        for sha in [mergeBase, head] where sha.wholeMatch(of: /[0-9a-f]{40,64}/) == nil {
+            throw GitFailure(message: "\(sha) isn't a commit id.")
+        }
+        return try await exclusively(repo) { [self] in
+            try await restoreConfiguration(of: repo)
+            return try await StackFix.digest(git: git, mirror: paths.mirror(for: repo), from: mergeBase, to: head, path: path)
+        }
+    }
+
+    private func contains(_ sha: String, in mirror: URL) async -> Bool {
+        guard sha.wholeMatch(of: /[0-9a-f]{40,64}/) != nil, FileManager.default.fileExists(atPath: mirror.path) else { return false }
+        return (try? await git.run(["--git-dir", mirror.path, "cat-file", "-e", "\(sha)^{commit}"])) != nil
+    }
+}
+
+enum StackFix {
+    /// Only the lines added and removed count: a rebase moves hunks and changes their context without changing the fix.
+    static func digest(git: GitRunner, mirror: URL, from base: String, to head: String, path: String) async throws -> String {
+        let patch = try await git.run(
+            ["--git-dir", mirror.path, "--literal-pathspecs", "diff"] + DiffFingerprint.options + ["-U0", base, head, "--", path]
+        )
+        let changed = String(decoding: patch, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { ($0.hasPrefix("+") && !$0.hasPrefix("+++")) || ($0.hasPrefix("-") && !$0.hasPrefix("---")) }
+            .joined(separator: "\n")
+        return SHA256.hash(data: Data(changed.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }

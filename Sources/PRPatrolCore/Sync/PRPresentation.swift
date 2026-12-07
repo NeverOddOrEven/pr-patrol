@@ -55,12 +55,32 @@ public enum Approval {
     /// What is still open on a pull request I could approve, for saying so before I do. Empty when nothing is.
     public static func reservations(_ overview: PROverview) -> [String] {
         var reservations: [String] = []
-        let open = overview.pr.detail?.threads.count { !$0.isResolved } ?? 0
+        let waiting = waitingForTheStack(overview)
+        let open = overview.pr.detail?.threads.count { !$0.isResolved && !waiting.contains($0.id) } ?? 0
         if open > 0 { reservations.append(open == 1 ? "1 review thread is unresolved" : "\(open) review threads are unresolved") }
+        let lost = Set(overview.deferrals.filter { $0.status == .lost }.map(\.laterNumber)).sorted()
+        if !lost.isEmpty { reservations.append("the fix in \(CommentRenderer.list(lost)) may be gone") }
         if overview.pendingRun != nil { reservations.append("findings of yours wait to be posted or closed") }
         if overview.latestRun?.status.isActive == true { reservations.append("a review is still running") }
         if overview.pr.lastReviewedSha == nil, !mine(overview).reviewed { reservations.append("you haven't reviewed it") }
         return reservations
+    }
+
+    /// Open threads about findings below high that a pull request stacked above deals with. They don't hold back an
+    /// approval, since the fix comes with the stack.
+    static func waitingForTheStack(_ overview: PROverview) -> Set<String> {
+        let open = Set(overview.pr.detail?.threads.filter { !$0.isResolved }.map(\.id) ?? [])
+        return Set(overview.deferrals.filter(\.waitsForTheStack).compactMap(\.threadId)).intersection(open)
+    }
+
+    /// What an approval leaves waiting for later in the stack, for saying so before it is given. Nil when nothing is.
+    public static func stackNote(_ overview: PROverview) -> String? {
+        let waiting = waitingForTheStack(overview)
+        guard !waiting.isEmpty else { return nil }
+        let numbers = Set(overview.deferrals.filter { $0.threadId.map(waiting.contains) == true }.map(\.laterNumber)).sorted()
+        let one = waiting.count == 1
+        return (one ? "1 open thread is" : "\(waiting.count) open threads are")
+            + " fixed later in the stack, in \(CommentRenderer.list(numbers)), and \(one ? "matters" : "matter") if this merges without it"
     }
 
     /// Someone else's pull request that I have reviewed and that has no finding left open, mine or anyone's: what is

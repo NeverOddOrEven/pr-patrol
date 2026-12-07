@@ -54,6 +54,7 @@ public enum NotificationPlanner {
         case .findingsReady: events.findingsReady
         case .reviewFinished: events.reviewFinished
         case .reviewFailed: events.reviewFailed
+        case .stackFixLost: events.stackFixLost
         case .closed, .merged: false
         }
     }
@@ -71,7 +72,7 @@ public enum NotificationPlanner {
         case .findingsReady: "Findings are ready"
         case .reviewFinished: "The review finished"
         case .reviewFailed: "The review failed"
-        case .reviewSubmitted, .closed, .merged: event.summary
+        case .reviewSubmitted, .closed, .merged, .stackFixLost: event.summary
         }
     }
 

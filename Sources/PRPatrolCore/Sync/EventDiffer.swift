@@ -3,6 +3,8 @@ import Foundation
 public enum EventType: String, Codable, Sendable, CaseIterable {
     case newEligible, updated, threadReply, threadResolved, threadUnresolved, mentioned
     case reviewSubmitted, newFeedback, closed, merged, findingsReady, reviewFinished, reviewFailed
+    /// A pull request stacked above, which a finding was posted as fixed by, closed without merging or changed the fix.
+    case stackFixLost
 }
 
 public struct PatrolEvent: Equatable, Sendable {

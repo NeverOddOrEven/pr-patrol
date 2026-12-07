@@ -126,7 +126,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `notifications.dockBadgeCounts` | `yourMove` | What the badge counts: `yourMove` (pull requests that need you) or `unseen` (the old behaviour) |
 | `notifications.systemNotifications` | `false` | Master switch for pop-ups |
 | `notifications.menuBarExtra` | `false` | Menu bar item |
-| `notifications.events.*` | on, except `findingsReady` | `newPR`, `prUpdated`, `threadReply`, `threadResolved`, `mentioned`, `reviewFinished`, `reviewFailed`, `findingsReady`, and, for your own pull requests, `reviewSubmitted` and `newFeedback`, which follow `threadReply` until you set them |
+| `notifications.events.*` | on, except `findingsReady` | `newPR`, `prUpdated`, `threadReply`, `threadResolved`, `mentioned`, `reviewFinished`, `reviewFailed`, `findingsReady`, `stackFixLost` (a fix a finding was posted as waiting for, higher in the stack, may be gone), and, for your own pull requests, `reviewSubmitted` and `newFeedback`, which follow `threadReply` until you set them |
 | `github.hosts[]` | github.com | `host`, and `auth`: `ghCLI` or `keychainToken` |
 | `ownPRs.enabled` | `true` | Include your own pull requests |
 | `ownPRs.requireLabel` / `includeDrafts` | `false` / `true` | Gates for your own |

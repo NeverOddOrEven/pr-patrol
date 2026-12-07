@@ -15,6 +15,8 @@ public struct PROverview: Equatable, Sendable, Identifiable {
     public var preferences: PRPreferences
     /// Who I am on the pull request's host, once a poll has found out.
     public var viewer: String?
+    /// Findings on it that a pull request stacked above deals with, active or lost.
+    public var deferrals: [StackDeferralRecord] = []
 
     public var id: String { pr.key }
 
@@ -44,7 +46,7 @@ public struct PROverview: Equatable, Sendable, Identifiable {
 
 /// Everything PR Patrol remembers between launches (SPEC §3).
 public actor StateStore {
-    private let database: DatabaseQueue
+    let database: DatabaseQueue
 
     public init(path: URL) throws {
         database = try DatabaseQueue(path: path.path)
@@ -205,6 +207,25 @@ public actor StateStore {
         }
         migrator.registerMigration("v12") { db in
             try db.alter(table: "runs") { $0.add(column: "stackAware", .boolean) }
+            try db.create(table: "stackDeferrals") { table in
+                table.autoIncrementedPrimaryKey("id")
+                table.column("prKey", .text).notNull().indexed()
+                table.column("repoKey", .text).notNull().indexed()
+                table.column("fingerprint", .text).notNull()
+                table.column("path", .text).notNull()
+                table.column("severity", .text).notNull()
+                table.column("runId", .text).notNull()
+                table.column("findingId", .text)
+                table.column("threadId", .text)
+                table.column("laterKey", .text).notNull()
+                table.column("laterNumber", .integer).notNull()
+                table.column("laterHeadSha", .text)
+                table.column("laterDigest", .text)
+                table.column("status", .text).notNull()
+                table.column("createdAt", .datetime).notNull()
+                table.column("lostAt", .datetime)
+                table.column("lostReason", .text)
+            }
         }
         return migrator
     }
@@ -379,7 +400,7 @@ public actor StateStore {
 
     // MARK: Events
 
-    private static func insert(_ events: [PatrolEvent], prKey: String, at date: Date, _ db: Database) throws {
+    static func insert(_ events: [PatrolEvent], prKey: String, at date: Date, _ db: Database) throws {
         for event in events {
             var record = EventRecord(
                 id: nil, prKey: prKey, type: event.type, actor: event.actor,
@@ -416,13 +437,19 @@ public actor StateStore {
             let threads = Dictionary(grouping: try ThreadRecord.fetchAll(db), by: \.prKey)
             let preferences = Dictionary(try PRPreferences.fetchAll(db).map { ($0.prKey, $0) }, uniquingKeysWith: { first, _ in first })
             let viewers = Dictionary(try RepoRecord.fetchAll(db).map { ($0.key, $0.viewerLogin) }, uniquingKeysWith: { first, _ in first })
+            let deferrals = Dictionary(
+                grouping: try StackDeferralRecord.filter(Column("status") != DeferralStatus.settled.rawValue).order(Column("id")).fetchAll(db),
+                by: \.prKey
+            )
             return try PRRecord.order(Column("updatedAt").desc).fetchAll(db).map {
                 let standing = PROverview.standing(of: runs[$0.key] ?? [])
-                return PROverview(
+                var overview = PROverview(
                     pr: $0, unseen: unseen[$0.key] ?? [], latestRun: runs[$0.key]?.last, trackedThreads: threads[$0.key] ?? [],
                     pendingRun: standing.pending, latestClosure: standing.closure, preferences: preferences[$0.key],
                     viewer: viewers[$0.repoKey] ?? nil
                 )
+                overview.deferrals = deferrals[$0.key] ?? []
+                return overview
             }
         }
     }
@@ -473,6 +500,11 @@ public actor StateStore {
                 pr.lastReviewedFingerprint = run.fingerprint
                 try pr.update(db)
             }
+            // A review that started after a fix was lost has looked at the code again.
+            try db.execute(
+                sql: "UPDATE stackDeferrals SET status = ? WHERE prKey = ? AND status = ? AND lostAt < ?",
+                arguments: [DeferralStatus.settled.rawValue, run.prKey, DeferralStatus.lost.rawValue, run.startedAt]
+            )
             return run
         }
     }

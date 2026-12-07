@@ -26,6 +26,7 @@ enum ConfigTemplate {
         # reviewSubmitted: true           # my PRs; follows threadReply when not set
         # newFeedback: true               # my PRs; follows threadReply when not set
         findingsReady: false              # interactive sessions
+        stackFixLost: true                # a fix a finding was posted as waiting for, higher in the stack, may be gone
 
     github:
       hosts:

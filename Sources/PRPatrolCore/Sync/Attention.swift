@@ -37,6 +37,8 @@ public enum AttentionReason: Equatable, Sendable {
     case unansweredThread(count: Int)
     /// Eligible and not reviewed yet; the date is when PR Patrol first saw it.
     case notReviewed(seenSince: Date?)
+    /// A fix that findings were posted as waiting for, in these pull requests higher in the stack, may be gone.
+    case stackFixLost([Int])
     // On my own pull requests.
     case changesRequested
     case approved
@@ -54,6 +56,7 @@ public enum AttentionReason: Equatable, Sendable {
         case .updatedSinceReview: "Updated since your review"
         case .unansweredThread(let count): count == 1 ? "1 reply to answer" : "\(count) replies to answer"
         case .notReviewed: "Not reviewed yet"
+        case .stackFixLost(let numbers): "The fix in \(CommentRenderer.list(numbers)) may be gone"
         case .changesRequested: "Changes requested"
         case .approved: "Approved"
         case .newFeedback(let count): count == 1 ? "New feedback" : "\(count) new comments"
@@ -98,6 +101,8 @@ public struct Attention: Equatable, Sendable {
 
         let threads = threadsAwaiting(overview)
         if threads.mine > 0 { move.append(.unansweredThread(count: threads.mine)) }
+        let lost = Set(overview.deferrals.filter { $0.status == .lost }.map(\.laterNumber)).sorted()
+        if !lost.isEmpty { move.append(.stackFixLost(lost)) }
 
         if pr.isMine {
             switch pr.reviewDecision {

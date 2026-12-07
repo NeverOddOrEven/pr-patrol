@@ -144,12 +144,14 @@ public struct NotificationEvents: Codable, Equatable, Sendable {
     /// Absent means "follow `threadReply`", which is what governed these before they had keys.
     public var reviewSubmitted: Bool?
     public var newFeedback: Bool?
+    /// A fix a finding was posted as waiting for, higher in the stack, may be gone.
+    public var stackFixLost = true
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case newPR, prUpdated, threadReply, threadResolved, mentioned, reviewFinished, reviewFailed, findingsReady
-        case reviewSubmitted, newFeedback
+        case reviewSubmitted, newFeedback, stackFixLost
     }
 
     /// What the setting means now, for a control: changing it stores a value of its own.
@@ -175,6 +177,7 @@ public struct NotificationEvents: Codable, Equatable, Sendable {
         try values.read(.findingsReady, into: &findingsReady)
         try values.read(.reviewSubmitted, into: &reviewSubmitted)
         try values.read(.newFeedback, into: &newFeedback)
+        try values.read(.stackFixLost, into: &stackFixLost)
     }
 }
 

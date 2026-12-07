@@ -226,7 +226,7 @@ struct MainView: View {
             Button("Approve") { model.approve(overview.id) }
             Button("Cancel", role: .cancel) {}
         } message: { overview in
-            let reservations = Approval.reservations(overview)
+            let reservations = Approval.reservations(overview) + (Approval.stackNote(overview).map { [$0] } ?? [])
             let name = "\(overview.pr.repo)#\(overview.pr.number), \u{201C}\(overview.pr.title)\u{201D}"
             Text(reservations.isEmpty
                 ? "\(name) is approved as you, with the gh CLI, at whatever commit is its head on GitHub now. Others see it straight away."

@@ -440,6 +440,11 @@ public actor PostingService {
             }
         }
         await send(replies, gathered: gathered, into: &result, sent: &sent, resolved: &resolved)
+        do {
+            try await recordDeferrals(findings, replies: replies, sent: sent, gathered: gathered, reviewID: result.reviewID)
+        } catch {
+            result.warnings.append("Posted, but couldn't note what waits for later in the stack: \(error.localizedDescription)")
+        }
         if result.reviewID != nil || !sent.isEmpty || !resolved.isEmpty {
             do {
                 var entries = try gathered.artifacts.read([PostedEntry].self, from: "posted.json") ?? []
@@ -488,6 +493,56 @@ public actor PostingService {
         // Only now has the PR been reviewed: the findings went out, or a pending review holds them.
         try await state.markReviewed(runID: gathered.run.id, closedAs: .posted)
         await pin(gathered.pr.ref, sha: gathered.run.headSha)
+    }
+
+    /// Notes each finding sent as fixed later in the stack, and each thread told so, with what the pull request above
+    /// does to the file, so a poll can tell when that fix goes.
+    private func recordDeferrals(
+        _ findings: [PlannedFinding], replies: [PlannedReply], sent: [PostedEntry.Reply], gathered: Gathered, reviewID: Int?
+    ) async throws {
+        guard let stack = gathered.input.stack else { return }
+        let pr = gathered.pr
+        let records = try await state.findings(prKey: pr.key)
+        func deferral(fingerprint: String, path: String, severity: Severity, findingID: String?, threadID: String?, number: Int) async -> StackDeferralRecord {
+            let holder = stack.above.first { $0.number == number }
+            var digest: String?
+            if let head = holder?.headSha, let base = holder?.mergeBase {
+                digest = try? await mirrors.pathDigest(in: pr.ref.repo, from: base, to: head, path: path)
+            }
+            return StackDeferralRecord(
+                prKey: pr.key, repoKey: pr.repoKey, fingerprint: fingerprint, path: path, severity: severity,
+                runId: gathered.run.id, findingId: findingID, threadId: threadID,
+                laterKey: PRRef(repo: pr.ref.repo, number: number).key, laterNumber: number,
+                // Without a digest the first push to it counts as a change.
+                laterHeadSha: digest == nil ? nil : holder?.headSha, laterDigest: digest, createdAt: now()
+            )
+        }
+        if reviewID != nil {
+            for item in findings {
+                guard let later = item.later else { continue }
+                switch item.placement {
+                case .inline, .body: break
+                case .skipped: continue
+                }
+                let record = records.first { $0.runId == gathered.run.id && $0.findingId == item.finding.id && $0.fingerprint == item.fingerprint }
+                try await state.record(await deferral(
+                    fingerprint: item.fingerprint, path: item.finding.path, severity: item.finding.severity,
+                    findingID: item.finding.id, threadID: record?.threadId, number: later.number
+                ))
+            }
+        }
+        let replied = Set(sent.map(\.thread))
+        for reply in replies where !reply.resolve && replied.contains(reply.threadID) {
+            guard let number = gathered.input.document.resolutions.first(where: { $0.threadId == reply.threadID })?.number else { continue }
+            let record = records.first { $0.threadId == reply.threadID }
+            let thread = gathered.input.threads.first { $0.threadID == reply.threadID }
+            guard let path = record?.path ?? pr.detail?.threads.first(where: { $0.id == reply.threadID })?.path else { continue }
+            try await state.record(await deferral(
+                fingerprint: record?.fingerprint ?? thread?.fingerprint ?? reply.threadID, path: path,
+                // Not knowing how serious it is, it is taken to be serious enough to hold back an approval.
+                severity: record?.severity ?? .high, findingID: record?.findingId, threadID: reply.threadID, number: number
+            ))
+        }
     }
 
     /// Keeps the reviewed commit reachable. Failing to isn't a reason to fail the post.

@@ -190,6 +190,13 @@ private func input(
         #expect(result.resolved == 0)
         #expect(await world.github.resolved.isEmpty)
         #expect(await world.github.replies.last?.1.contains("Addressed in #2") == true)
+        // Watched from now on, at the finding's severity.
+        let deferral = try #require(try await world.state.deferrals(prKey: world.key()).first)
+        #expect(deferral.threadId == "T1001-0")
+        #expect(deferral.laterNumber == 2)
+        #expect(deferral.laterKey == PRRef(repo: world.remote.repo, number: 2).key)
+        #expect(deferral.path == "a.txt")
+        #expect(deferral.status == .active)
 
         let third = try await review()
         try sayFixedLater(third)

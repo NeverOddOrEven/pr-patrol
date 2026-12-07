@@ -39,6 +39,7 @@ public actor SyncEngine {
     private let fingerprinter: (any ChangeFingerprinting)?
     private let branchChecker: (any BranchChecking)?
     private let closedHandler: (any ClosedPRHandling)?
+    private let stackFixChecker: (any StackFixChecking)?
     private let now: @Sendable () -> Date
 
     public init(
@@ -47,6 +48,7 @@ public actor SyncEngine {
         fingerprinter: (any ChangeFingerprinting)? = nil,
         branchChecker: (any BranchChecking)? = nil,
         closedHandler: (any ClosedPRHandling)? = nil,
+        stackFixChecker: (any StackFixChecking)? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.store = store
@@ -54,6 +56,7 @@ public actor SyncEngine {
         self.fingerprinter = fingerprinter
         self.branchChecker = branchChecker
         self.closedHandler = closedHandler
+        self.stackFixChecker = stackFixChecker
         self.now = now
     }
 
@@ -85,8 +88,78 @@ public actor SyncEngine {
             for item in pending[index] where !Task.isCancelled {
                 await checkBranch(item)
             }
+            if !Task.isCancelled, results[index].error == nil {
+                await checkDeferrals(in: results[index].repo, config: config, into: &results[index])
+            }
         }
         return results
+    }
+
+    /// Whether the fixes findings were posted as waiting for, higher in a stack, are still there (SPEC §8.4). One event
+    /// per pull request that lost any. A check that fails is tried again next poll rather than taken for a loss.
+    private func checkDeferrals(in repo: RepoRef, config: Config, into result: inout RepoPollResult) async {
+        guard let deferrals = try? await store.activeDeferrals(repoKey: repo.key), !deferrals.isEmpty else { return }
+        let host = config.github.hosts.first { $0.host.caseInsensitiveCompare(repo.host) == .orderedSame }
+        var changed: [StackDeferralRecord] = []
+        var losses: [String: [Int: String]] = [:]
+        var lowers: [String: PRRecord] = [:]
+        for var deferral in deferrals {
+            func settle() {
+                deferral.status = .settled
+                changed.append(deferral)
+            }
+            func lose(_ reason: String) {
+                deferral.status = .lost
+                deferral.lostAt = now()
+                deferral.lostReason = reason
+                changed.append(deferral)
+                losses[deferral.prKey, default: [:]][deferral.laterNumber] = reason
+            }
+            guard let lower = try? await store.pr(deferral.prKey) else { continue }
+            lowers[lower.key] = lower
+            if lower.state != .open { settle(); continue }
+            if let thread = deferral.threadId, lower.detail?.threads.first(where: { $0.id == thread })?.isResolved == true {
+                settle()
+                continue
+            }
+            guard let holder = try? await store.pr(deferral.laterKey) else { continue }
+            switch holder.state {
+            case .merged:
+                settle()
+            case .closed:
+                lose("#\(holder.number) closed without merging.")
+            case .open:
+                guard holder.headSha != deferral.laterHeadSha, let stackFixChecker, let host,
+                      let digest = try? await stackFixChecker.pathDigest(
+                          for: holder.ref, host: host, baseRef: holder.baseRef, baseSha: holder.baseSha,
+                          headSha: holder.headSha, path: deferral.path
+                      )
+                else { continue }
+                if digest == deferral.laterDigest {
+                    deferral.laterHeadSha = holder.headSha
+                    changed.append(deferral)
+                } else {
+                    lose("#\(holder.number) was pushed to, and what it changes in \(deferral.path) is different now.")
+                }
+            }
+        }
+        var events: [String: [PatrolEvent]] = [:]
+        for (prKey, reasons) in losses {
+            let numbers = reasons.keys.sorted()
+            let summary = "The fix in \(CommentRenderer.list(numbers)) may be gone: "
+                + numbers.compactMap { reasons[$0] }.joined(separator: " ")
+            events[prKey] = [PatrolEvent(.stackFixLost, summary: summary)]
+        }
+        do {
+            try await store.update(changed, events: events, at: now())
+        } catch {
+            result.warning = "Couldn't record what changed higher in a stack: \(error.localizedDescription)"
+            return
+        }
+        for (prKey, raised) in events.sorted(by: { $0.key < $1.key }) {
+            guard let lower = lowers[prKey] else { continue }
+            result.events += raised.map { PolledEvent(pr: lower.ref, title: lower.title, event: $0) }
+        }
     }
 
     /// - Returns: The result, and the eligible pull requests, to fingerprint and to check the branch of.

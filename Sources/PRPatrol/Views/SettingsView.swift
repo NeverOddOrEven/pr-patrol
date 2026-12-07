@@ -92,6 +92,7 @@ private struct NotificationSettings: View {
             Toggle("Review finished", isOn: model.binding(\.notifications.events.reviewFinished))
             Toggle("Review failed", isOn: model.binding(\.notifications.events.reviewFailed))
             Toggle("Findings ready in an interactive session", isOn: model.binding(\.notifications.events.findingsReady))
+            Toggle("A fix later in the stack may be gone", isOn: model.binding(\.notifications.events.stackFixLost))
         }
     }
 }
