@@ -41,17 +41,21 @@ struct FindingsBanner: View {
 
     var body: some View {
         if let document = snapshot.document {
-            let state = model.posts[snapshot.runID]
-            Banner(symbol: "checkmark.seal.fill", tint: .orange) {
-                Text(title(document)).bold()
-                if let note = state?.note { Text(note).font(.callout).textSelection(.enabled) }
-            } actions: {
-                Button("Preview") { model.showFindings(snapshot.runID, preview: true) }
-                Button("Nothing to Post") { model.closingWithoutPosting = snapshot.runID }
-                    .disabled(state?.isBusy == true)
-                    .help("Close these findings without sending anything. The pull request counts as reviewed.")
-                Button("Post") { model.post(snapshot.runID) }
-                    .disabled(!canPost(state))
+            if model.dismissedFindingsBanners[snapshot.runID] != document {
+                let state = model.posts[snapshot.runID]
+                Banner(symbol: "checkmark.seal.fill", tint: .orange) {
+                    Text(title(document)).bold()
+                    if let note = state?.note { Text(note).font(.callout).textSelection(.enabled) }
+                } actions: {
+                    Button("Preview") { model.showFindings(snapshot.runID, preview: true) }
+                    Button("Nothing to Post") { model.closingWithoutPosting = snapshot.runID }
+                        .disabled(state?.isBusy == true)
+                        .help("Close these findings without sending anything. The pull request counts as reviewed.")
+                    Button("Post") { model.post(snapshot.runID) }
+                        .disabled(!canPost(state))
+                    Button("Dismiss") { model.dismissedFindingsBanners[snapshot.runID] = document }
+                        .help("Hide this notice. The findings stay in the Findings tab.")
+                }
             }
         } else if let problem = snapshot.problem {
             Banner(symbol: "exclamationmark.triangle.fill", tint: .yellow) {

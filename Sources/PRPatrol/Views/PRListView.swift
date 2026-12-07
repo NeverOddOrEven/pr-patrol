@@ -33,6 +33,11 @@ struct PRListView: View {
         }
         .navigationTitle(model.sidebar.title)
         .toolbar {
+            if let explanation = model.sidebar.explanation {
+                ToolbarItem(placement: .navigation) {
+                    ListHelp(title: model.sidebar.title, explanation: explanation)
+                }
+            }
             ToolbarItem {
                 Picker("Sort", selection: $model.sort) {
                     ForEach(PRSort.allCases) { Text($0.rawValue).tag($0) }
@@ -81,6 +86,93 @@ struct PRListView: View {
     }
 }
 
+/// Explains a list in a popover that opens on hover; a click keeps it open.
+private struct ListHelp: View {
+    let title: String
+    let explanation: ListExplanation
+    @State private var showing = false
+    @State private var pinned = false
+    @State private var overButton = false
+    @State private var overPopover = false
+    @State private var pending: Task<Void, Never>?
+    @State private var unpinnedAt: Date?
+
+    var body: some View {
+        Button("About \(title)", systemImage: "questionmark.circle") {
+            pending?.cancel()
+            // A click on the button dismisses a pinned popover before it gets here, and would otherwise pin it again.
+            let justUnpinned = unpinnedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false
+            unpinnedAt = nil
+            guard !justUnpinned else { return }
+            pinned.toggle()
+            showing = pinned
+        }
+        .labelStyle(.iconOnly)
+        .onHover { overButton = $0; settle() }
+        .popover(isPresented: Binding(get: { showing }, set: { if !$0 { dismissed() } }), arrowEdge: .bottom) {
+            ListExplanationView(title: title, explanation: explanation)
+                .onHover { overPopover = $0; settle() }
+        }
+    }
+
+    private func dismissed() {
+        pending?.cancel()
+        if pinned { unpinnedAt = Date() }
+        showing = false
+        pinned = false
+        // A popover dismissed under the pointer never reports the pointer leaving.
+        overPopover = false
+    }
+
+    // Opening waits so that passing over the button doesn't flash the popover; closing waits so the pointer can reach it.
+    private func settle() {
+        pending?.cancel()
+        let open = pinned || overButton || overPopover
+        guard open != showing else { return }
+        pending = Task {
+            try? await Task.sleep(for: .milliseconds(open ? 350 : 250))
+            guard !Task.isCancelled else { return }
+            showing = pinned || overButton || overPopover
+        }
+    }
+}
+
+private struct ListExplanationView: View {
+    let title: String
+    let explanation: ListExplanation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(explanation.summary).fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(explanation.reasons, id: \.label) { reason in
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        Text(reason.label)
+                            .fontWeight(.medium)
+                            .frame(width: 180, alignment: .leading)
+                        Text(reason.detail)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(explanation.notes, id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+        .frame(width: 480, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(18)
+    }
+}
+
 /// What can be done to a pull request from its row.
 struct PRMenu: View {
     @Environment(AppModel.self) private var model
@@ -90,6 +182,10 @@ struct PRMenu: View {
         let preferences = overview.preferences
         if model.batchCandidates.count > 1, model.multiSelection.contains(overview.id) {
             Button("Review \(model.batchCandidates.count) Selected…") { model.showBatch() }
+            Divider()
+        }
+        if model.hasSession(overview.id) {
+            Button("End Session…") { model.endingSession = overview.id }
             Divider()
         }
         if preferences.snoozeSha != nil || preferences.snoozeUntil != nil {

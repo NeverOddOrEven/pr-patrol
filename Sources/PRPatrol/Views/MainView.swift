@@ -37,6 +37,74 @@ enum SidebarItem: Hashable {
         }
     }
 
+    /// What puts a pull request in the list, for the list's help button. Nil where the title says enough.
+    var explanation: ListExplanation? {
+        switch self {
+        case .yourMove:
+            ListExplanation(
+                summary: "Open pull requests waiting for you to act. Each row says why.",
+                reasons: [
+                    ("Findings waiting", "A review's findings haven't been posted or closed."),
+                    ("Review failed", "The latest review didn't finish."),
+                    ("Replies to answer", "Someone else spoke last in a thread you're in."),
+                    ("Not reviewed yet", "Someone else's pull request that PR Patrol hasn't reviewed."),
+                    ("Updated since your review", "Its changes differ from what was reviewed. A rebase that changes nothing doesn't count."),
+                    ("Changes requested", "Someone asked for changes on your own pull request."),
+                    ("Approved", "Your own pull request is approved."),
+                    ("New feedback", "New comments or reviews on your own pull request."),
+                ],
+                notes: [
+                    "A pull request counts as reviewed once a PR Patrol review's findings are posted, closed with Nothing to Post, or come back empty. Reviewing it by hand on GitHub doesn't count.",
+                    Self.sorting,
+                ]
+            )
+        case .waitingOnOthers:
+            ListExplanation(
+                summary: "Open pull requests where the next step is someone else's.",
+                reasons: [
+                    ("Snoozed", "Until the next push, or until 08:00 tomorrow. Snooze from a row's right-click menu."),
+                    ("Waiting for review", "Your own pull request, with no verdict or feedback to act on."),
+                    ("Waiting for a reply", "You spoke last in a thread you're in, and nothing else needs you."),
+                ],
+                notes: [Self.sorting]
+            )
+        case .done:
+            ListExplanation(
+                summary: "Someone else's open pull requests with nothing for you to do.",
+                reasons: [
+                    ("Reviewed", "You've reviewed it, it hasn't changed since, and no thread you're in is unresolved."),
+                    ("Reviewing", "A review is running in the background or waiting its turn. The pull request moves on when it finishes."),
+                ],
+                notes: [
+                    "Your own pull requests are never here; they stay in Waiting on Others until something needs you.",
+                    "The sidebar shows no count for this list.",
+                    Self.sorting,
+                ]
+            )
+        case .needsAttention:
+            ListExplanation(
+                summary: "Pull requests with activity you haven't seen, whichever other list they're in. Closed and merged ones are included.",
+                reasons: [
+                    ("Ready for review", "Someone else's pull request became eligible."),
+                    ("Updated", "Someone else's pull request changed."),
+                    ("Replies and mentions", "Replies in a thread you're in, and anywhere you're mentioned."),
+                    ("Resolved or reopened", "A thread you're in changed state."),
+                    ("On your own pull requests", "Reviews and new comments."),
+                    ("Your reviews", "A review you ran finished, failed, or has findings ready."),
+                    ("Closed or merged", "By someone else, on a pull request you follow."),
+                ],
+                notes: [
+                    "Your own comments, reviews, pushes and merges don't count.",
+                    "Selecting a pull request marks its activity seen; it stays listed while it's selected. Mark All Seen empties this list, and Mark as Unseen in a row's right-click menu puts one back.",
+                    "Muted pull requests are listed too: muting only keeps them off the Dock badge and out of notifications.",
+                ]
+            )
+        default: nil
+        }
+    }
+
+    private static let sorting = "Your Move, Waiting on Others and Done hold only open pull requests that are eligible for review, each in exactly one of the three. Eligible means in an enabled repository you've added and passing its rules for labels, drafts and authors."
+
     var filter: PRFilter {
         switch self {
         case .needsAttention: .needsAttention
@@ -51,6 +119,13 @@ enum SidebarItem: Hashable {
         case .fromNotification(let keys): .keys(Set(keys))
         }
     }
+}
+
+struct ListExplanation {
+    var summary: String
+    /// Each as a row shows it, and what it means.
+    var reasons: [(label: String, detail: String)]
+    var notes: [String]
 }
 
 struct MainView: View {

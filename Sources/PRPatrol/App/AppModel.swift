@@ -28,6 +28,8 @@ final class AppModel {
     /// PRs whose session is still being set up.
     var preparing: Set<String> = []
     var findings: [String: FindingsSnapshot] = [:]
+    /// Findings banners someone dismissed, by run, with the findings shown then; new findings bring the banner back.
+    var dismissedFindingsBanners: [String: FindingsDocument] = [:]
     var headlessOutput: [String: [String]] = [:]
     /// Bumped whenever run records may have changed.
     var runsRevision = 0
