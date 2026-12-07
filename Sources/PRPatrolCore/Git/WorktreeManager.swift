@@ -13,9 +13,9 @@ public struct PreparedWorktree: Equatable, Sendable {
 public struct WorktreeManager: Sendable {
     public static let scratch = ".prpatrol"
 
-    private let paths: AppPaths
-    private let git: GitRunner
-    private let mirrors: MirrorManager
+    let paths: AppPaths
+    let git: GitRunner
+    let mirrors: MirrorManager
 
     public init(paths: AppPaths, git: GitRunner, mirrors: MirrorManager) {
         self.paths = paths
@@ -95,13 +95,13 @@ public struct WorktreeManager: Sendable {
         }
     }
 
-    private func assertInsideWorktrees(_ url: URL) throws {
+    func assertInsideWorktrees(_ url: URL) throws {
         guard AppPaths.isContained(url, in: paths.worktrees) else {
             throw GitFailure(message: "Refusing to delete \(url.path): it isn't inside \(paths.worktrees.path).")
         }
     }
 
-    private func removeWorktree(at worktree: URL, mirror: URL) async throws {
+    func removeWorktree(at worktree: URL, mirror: URL) async throws {
         if FileManager.default.fileExists(atPath: worktree.path) || (try? FileManager.default.destinationOfSymbolicLink(atPath: worktree.path)) != nil {
             try assertInsideWorktrees(worktree)
             _ = try? await git.run(["--git-dir", mirror.path, "worktree", "remove", "--force", "--force", worktree.path])
@@ -156,10 +156,10 @@ public struct WorktreeManager: Sendable {
     public func repair(repo: RepoRef) async throws {
         try await mirrors.exclusively(repo) { [self] in
             let mirror = paths.mirror(for: repo)
-            let numbers = checkedOut(in: repo)
-            guard FileManager.default.fileExists(atPath: mirror.path), !numbers.isEmpty else { return }
+            let worktrees = checkedOut(in: repo).sorted().map { paths.worktree(for: PRRef(repo: repo, number: $0)).path }
+                + fixNumbers(in: repo).sorted().map { paths.fixWorktree(for: PRRef(repo: repo, number: $0)).path }
+            guard FileManager.default.fileExists(atPath: mirror.path), !worktrees.isEmpty else { return }
             try await mirrors.restoreConfiguration(of: repo)
-            let worktrees = numbers.sorted().map { paths.worktree(for: PRRef(repo: repo, number: $0)).path }
             _ = try await git.run(["--git-dir", mirror.path, "worktree", "repair"] + worktrees)
         }
     }

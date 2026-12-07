@@ -57,6 +57,7 @@ private struct OverviewTab: View {
     @State private var events: [EventRecord] = []
     @State private var briefing: ReviewBriefing?
     @State private var push: PushSummary?
+    @State private var fix: FixWorktreeState?
 
     var body: some View {
         let pr = overview.pr
@@ -69,8 +70,12 @@ private struct OverviewTab: View {
                 LabeledContent("Status") { ChipView(chip: .of(overview, sessionOpen: model.hasSession(pr.key))) }
                 HStack {
                     ReviewButton(pr: pr)
+                    FixFeedbackButton(pr: pr)
                     Button("Open on GitHub", systemImage: "safari") { model.openWeb(pr.url) }
                 }
+            }
+            if let fix {
+                FixSection(pr: pr, state: fix) { Task { self.fix = await model.fixWorktree(pr) } }
             }
             if let summary = pr.diffSummary, summary.touchesConfiguration {
                 Section("Changes to configuration") {
@@ -130,6 +135,7 @@ private struct OverviewTab: View {
             briefing = await model.defaultBriefing(prKey: pr.key)
             push = await model.pushSummary(prKey: pr.key)
         }
+        .task(id: model.runsRevision) { fix = await model.fixWorktree(pr) }
     }
 
     private func names(_ list: [String]) -> String {
@@ -157,6 +163,18 @@ private struct ThreadsTab: View {
         // On my own PRs the whole conversation counts; elsewhere, only where I'm mentioned.
         let conversation = (pr.detail?.comments ?? []).filter {
             pr.isMine || !viewer.isEmpty && $0.body.localizedCaseInsensitiveContains("@\(viewer)")
+        }
+        VStack(spacing: 0) {
+        if FeedbackContext.openFeedback(in: pr.detail) > 0, pr.state == .open {
+            HStack {
+                Text("Every unresolved thread and review comment can be fixed in one session.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                FixFeedbackButton(pr: pr)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            Divider()
         }
         ScrollViewReader { proxy in
         List {
@@ -192,6 +210,7 @@ private struct ThreadsTab: View {
         }
         .onAppear { scroll(proxy) }
         .onChange(of: model.focusedThread) { scroll(proxy) }
+        }
         }
         .sheet(item: $replying) { target in
             if let thread = overview.pr.detail?.threads.first(where: { $0.id == target.threadID }) {
@@ -279,6 +298,37 @@ private struct ThreadsTab: View {
     }
 }
 
+
+/// Where a fix session works, and whether anything in it would be lost.
+private struct FixSection: View {
+    @Environment(AppModel.self) private var model
+    let pr: PRRecord
+    let state: FixWorktreeState
+    let refresh: () -> Void
+
+    var body: some View {
+        Section("Fix worktree") {
+            FolderPath.fixWorktree(state.url)
+            LabeledContent("Branch", value: "\(state.branch) @\(shortSHA(state.tip))")
+            LabeledContent("Not committed", value: state.uncommitted.isEmpty ? "Nothing" : count(state.uncommitted.count, "file"))
+            LabeledContent("Not pushed", value: unpushed)
+            HStack {
+                Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
+                    .help("Look at the fix worktree again.")
+                Button("Discard…", systemImage: "trash") { model.askToDiscardFix(pr) }
+                    .help("Remove the fix worktree. The branch stays in PR Patrol's copy of the repository until the next fix session resets it.")
+                    .disabled(model.hasSession(pr.key))
+            }
+        }
+    }
+
+    private var unpushed: String {
+        guard let commits = state.unpushed else { return "Can't tell: the pull request's head isn't in PR Patrol's copy" }
+        return commits == 0 ? "Nothing" : commits == 1 ? "1 commit" : "\(commits) commits"
+    }
+
+    private func count(_ n: Int, _ noun: String) -> String { n == 1 ? "1 \(noun)" : "\(n) \(noun)s" }
+}
 
 /// What changed since the last review, and what became of the threads left behind.
 private struct PushSection: View {

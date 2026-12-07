@@ -33,6 +33,7 @@ public struct Janitor: Sendable {
                 guard try await store.repo(repo.key)?.lastPollAt != nil else { continue }
                 let keep = Set(try await store.prs(inRepo: repo.key).filter { $0.state == .open }.map(\.number))
                 result.removed += try await sweep(repo, keeping: keep)
+                result.removed += await sweepFixes(repo, keeping: keep)
             } catch {
                 result.errors.append("\(repo.fullName): \(error.localizedDescription)")
             }
@@ -58,6 +59,7 @@ public struct Janitor: Sendable {
                 // Only worktrees are reported: a PR with nothing but refs had none to remove.
                 result.removed += try await sweep(repo, keeping: [], keepingRefsOf: open)
                     .filter { checkedOut.contains($0.number) }
+                result.removed += await sweepFixes(repo, keeping: [])
             } catch {
                 result.errors.append("\(repo.fullName): \(error.localizedDescription)")
             }
@@ -71,6 +73,19 @@ public struct Janitor: Sendable {
             repo: repo, keeping: keep, keepingRefsOf: refsKept, unless: { await inUse().contains($0.key) }
         )
         .map { PRRef(repo: repo, number: $0) }
+    }
+
+    /// Fix worktrees hold the user's own work, so one goes only once nothing in it would be lost.
+    private func sweepFixes(_ repo: RepoRef, keeping keep: Set<Int>) async -> [PRRef] {
+        let inUse = inUse
+        var removed: [PRRef] = []
+        for number in worktrees.fixNumbers(in: repo).subtracting(keep).sorted() {
+            let pr = PRRef(repo: repo, number: number)
+            let head = (try? await store.pr(pr.key))??.headSha
+            let gone = try? await worktrees.removeFix(pr, headSha: head, onlyIfSettled: true, unless: { await inUse().contains(pr.key) })
+            if gone == true { removed.append(pr) }
+        }
+        return removed
     }
 
     /// Deletes the history of runs on PRs closed longer ago than `storage.runRetentionDays`.
@@ -106,6 +121,8 @@ extension Janitor: ClosedPRHandling {
         let inUse = inUse
         do {
             try await worktrees.remove(pr, unless: { await inUse().contains(pr.key) })
+            let head = try await store.pr(pr.key)?.headSha
+            try await worktrees.removeFix(pr, headSha: head, onlyIfSettled: true, unless: { await inUse().contains(pr.key) })
         } catch {
             await report("Couldn't clean up \(pr.label): \(error.localizedDescription)")
         }

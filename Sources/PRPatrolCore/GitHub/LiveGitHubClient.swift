@@ -253,6 +253,25 @@ public actor LiveGitHubClient: GitHubClient {
         }
     }
 
+    public func commitAuthors(of pr: PRRef) async throws -> [String: String] {
+        struct RESTCommit: Decodable {
+            // An empty object when the commit's email belongs to no GitHub account.
+            struct Author: Decodable { let login: String? }
+            let sha: String
+            let author: Author?
+        }
+        var logins: [String: String] = [:]
+        // GitHub stops at 250 commits, which is three pages.
+        for page in 1...3 {
+            let commits: [RESTCommit] = try await rest("GET", "\(path(pr))/commits?per_page=100&page=\(page)")
+            for commit in commits {
+                if let login = commit.author?.login { logins[commit.sha] = login }
+            }
+            if commits.count < 100 { break }
+        }
+        return logins
+    }
+
     public func reply(toComment commentID: Int, body: String, on pr: PRRef) async throws -> PostedComment {
         try await spaceWrites()
         let comment: RESTComment = try await rest(

@@ -1,11 +1,24 @@
 import AppKit
 import PRPatrolCore
 
-/// A request to review a PR that already has a session.
+/// A session refused because its PR already has one.
 struct SessionConflict: Identifiable {
-    var request: RunRequest
+    enum Start {
+        case review(RunRequest)
+        case fix
+    }
+
+    var prKey: String
+    var start: Start
     var activeRunID: String
     var id: String { activeRunID }
+}
+
+/// A fix worktree someone has asked to discard, as it stood when they asked.
+struct FixDiscard: Identifiable {
+    var pr: PRRecord
+    var state: FixWorktreeState
+    var id: String { pr.key }
 }
 
 /// A session whose PR has been closed or merged under it.
@@ -13,6 +26,7 @@ struct ClosedSession: Identifiable {
     var runID: String
     var prKey: String
     var title: String
+    var kind: SessionKind
     var id: String { runID }
 }
 
@@ -99,7 +113,7 @@ extension AppModel {
                 }
                 checkPendingReview(request.prKey)
             } catch let error as RunError where error.activeRunID != nil {
-                sessionConflict = SessionConflict(request: request, activeRunID: error.activeRunID ?? "")
+                sessionConflict = SessionConflict(prKey: request.prKey, start: .review(request), activeRunID: error.activeRunID ?? "")
             } catch is CancellationError {
             } catch {
                 await fail("Couldn't start the review: \(error.localizedDescription)")
@@ -122,6 +136,61 @@ extension AppModel {
         let interactive = terminals.running.count
         if interactive > config.review.maxConcurrent {
             sessionNotice = "\(interactive) interactive sessions are open, more than maxConcurrent (\(config.review.maxConcurrent))."
+        }
+    }
+
+    /// Opens a session that grills the user about the PR's open review feedback, then fixes it (SPEC §7.4).
+    func fixFeedback(_ prKey: String) {
+        guard let runs = services?.runs else { return }
+        selectedPR = prKey
+        showPullRequests()
+        detailTab = .terminal
+        preparing.insert(prKey)
+        Task {
+            defer {
+                preparing.remove(prKey)
+                runsRevision += 1
+            }
+            do {
+                await host(try await runs.startFix(prKey: prKey))
+            } catch let error as RunError where error.activeRunID != nil {
+                sessionConflict = SessionConflict(prKey: prKey, start: .fix, activeRunID: error.activeRunID ?? "")
+            } catch is CancellationError {
+            } catch {
+                await fail("Couldn't start the fix session: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// The PR's fix worktree, as it stands now.
+    func fixWorktree(_ pr: PRRecord) async -> FixWorktreeState? {
+        try? await services?.worktrees.fixState(pr.ref, headSha: pr.headSha)
+    }
+
+    /// Asks first, showing what would be lost.
+    func askToDiscardFix(_ pr: PRRecord) {
+        Task {
+            guard let state = await fixWorktree(pr) else { return }
+            discardingFix = FixDiscard(pr: pr, state: state)
+        }
+    }
+
+    func discardFix(_ pr: PRRecord) {
+        guard let worktrees = services?.worktrees, let runs = services?.runs else { return }
+        Task {
+            guard !hasSession(pr.key) else {
+                await fail("A session is open on this pull request. End it before discarding the fix worktree.")
+                return
+            }
+            do {
+                // Asked again once the mirror is held, in case a session starts meanwhile.
+                try await worktrees.removeFix(
+                    pr.ref, headSha: pr.headSha, onlyIfSettled: false, unless: { await runs.busyPRs().contains(pr.key) }
+                )
+            } catch {
+                await fail("Couldn't discard the fix worktree: \(error.localizedDescription)")
+            }
+            runsRevision += 1
         }
     }
 
@@ -151,7 +220,7 @@ extension AppModel {
 
     /// Ends the current session and starts the one that was refused.
     func replaceSession(_ conflict: SessionConflict) {
-        let prKey = conflict.request.prKey
+        let prKey = conflict.prKey
         endSession(prKey)
         Task {
             for _ in 0..<150 where hasSession(prKey) {
@@ -162,7 +231,10 @@ extension AppModel {
                 return
             }
             terminals.close(prKey)
-            start(conflict.request)
+            switch conflict.start {
+            case .review(let request): start(request)
+            case .fix: fixFeedback(prKey)
+            }
         }
     }
 
@@ -173,7 +245,7 @@ extension AppModel {
             guard let pr = overviews.first(where: { $0.id == session.prKey })?.pr, pr.state != .open else { continue }
             return ClosedSession(
                 runID: session.runID, prKey: session.prKey,
-                title: "\(pr.repo)#\(pr.number) was \(pr.state == .merged ? "merged" : "closed")"
+                title: "\(pr.repo)#\(pr.number) was \(pr.state == .merged ? "merged" : "closed")", kind: session.kind
             )
         }
         return nil
@@ -282,5 +354,22 @@ extension AppModel {
     func loadFindings(runID: String) async {
         guard findings[runID] == nil, let snapshot = await services?.runs.findings(runID: runID) else { return }
         findings[runID] = snapshot
+    }
+}
+
+/// What discarding a fix worktree would cost, in a sentence or two.
+enum FixDiscardText {
+    static func message(_ state: FixWorktreeState) -> String {
+        func count(_ n: Int, _ noun: String) -> String { n == 1 ? "1 \(noun)" : "\(n) \(noun)s" }
+        var held: [String] = []
+        if !state.uncommitted.isEmpty { held.append(count(state.uncommitted.count, "file") + " with changes not committed") }
+        switch state.unpushed {
+        case nil: held.append("perhaps commits that aren't pushed (PR Patrol can't tell)")
+        case 0?: break
+        case let commits?: held.append((commits == 1 ? "1 commit" : "\(commits) commits") + " not pushed")
+        }
+        guard !held.isEmpty else { return "Everything in it is committed and pushed, so nothing is lost." }
+        return "It holds \(held.joined(separator: " and ")). Changes not committed are lost. Commits stay on \(state.branch) "
+            + "in PR Patrol's copy of the repository until the next fix session resets it."
     }
 }

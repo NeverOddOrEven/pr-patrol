@@ -37,6 +37,7 @@ public actor RunCoordinator {
         var runID: String
         var prKey: String
         var mode: SessionMode
+        var kind: SessionKind = .review
         var cancelled = false
         var timedOut = false
         var started = false
@@ -98,7 +99,7 @@ public actor RunCoordinator {
     }
 
     public func openSessions() -> [SessionInfo] {
-        sessions.values.map { SessionInfo(runID: $0.runID, prKey: $0.prKey, mode: $0.mode) }
+        sessions.values.map { SessionInfo(runID: $0.runID, prKey: $0.prKey, mode: $0.mode, kind: $0.kind) }
             .sorted { $0.runID < $1.runID }
     }
 
@@ -419,6 +420,119 @@ public actor RunCoordinator {
         }
     }
 
+    // MARK: Fix sessions
+
+    /// Opens a terminal session in the pull request's fix worktree that grills the user about its open review feedback,
+    /// then fixes it, commits and pushes (SPEC §7.4). It isn't a review: it keeps no run record, so it changes nothing
+    /// a review decides, and it holds the pull request's one session while it runs.
+    public func startFix(prKey: String) async throws -> TerminalLaunch {
+        let runID = "\(SessionKind.fixPrefix)\(Self.makeID(dependencies.now()))"
+        try reserve(prKey, runID: runID, mode: .interactive)
+        sessions[prKey]?.kind = .fix
+        do {
+            return try await prepareFix(prKey: prKey, runID: runID)
+        } catch {
+            sessions[prKey] = nil
+            emit(.changed)
+            throw error
+        }
+    }
+
+    /// The deny rule a fix session drops, and the only one: a narrower rule, such as one for a force-push, still holds.
+    static func isPushRule(_ command: String) -> Bool {
+        command.split(whereSeparator: \.isWhitespace).joined(separator: " ") == "git push"
+    }
+
+    private func prepareFix(prKey: String, runID: String) async throws -> TerminalLaunch {
+        let target = try await target(prKey)
+        let (config, pr, repository) = (target.config, target.pr, target.repository)
+        // No harness: a fix session takes the repository's agent settings, and is always attended.
+        let settings = SettingsResolver.resolve(
+            config: config, harness: SettingsOverride(), repository: repository.agentOverrides, run: SettingsOverride(mode: .interactive)
+        )
+        let kind = settings.agent.value
+        let agentConfig = config.agents[kind]
+        let location = try await dependencies.discovery.preflight(kind, config: agentConfig)
+        let adapter = AgentAdapters.adapter(for: kind)
+        let requestedModel = settings.model.value
+        let available = requestedModel == nil || !adapter.requiresListedModel
+            ? [] : await dependencies.discovery.models(kind, location: location)
+        let model = try adapter.composeModel(
+            requestedModel, effort: settings.effort.value, context: settings.context.value, config: agentConfig, available: available
+        )
+        try checkNotCancelled(prKey)
+
+        let client = await dependencies.clients.client(for: target.host)
+        let viewer = try await client.viewerLogin()
+        let detail = try await client.pullRequestDetails([pr.number], in: pr.ref.repo).first
+        let feedback = FeedbackContext.collect(detail: detail, viewer: viewer)
+        guard feedback.openCount > 0 else { throw RunError("There's no open review feedback on this pull request to fix.") }
+        // Whose commits are whose decides how fixes are committed. Without it the agent asks.
+        let logins = (try? await client.commitAuthors(of: pr.ref)) ?? [:]
+        let context = PRContext(
+            repository: pr.repo, number: pr.number, title: pr.title, author: pr.author, url: pr.url,
+            isDraft: pr.isDraft, labels: pr.labels, description: detail?.body ?? "", baseRef: pr.baseRef,
+            baseSha: pr.baseSha, mergeBase: "", headSha: pr.headSha
+        )
+        try checkNotCancelled(prKey)
+        let prepared = try await dependencies.worktrees.prepareFix(
+            pr.ref, host: target.host, branch: pr.headRef,
+            inputs: .init(context: context, feedback: feedback, logins: logins, viewer: viewer),
+            excluding: .init(globs: repository.instructionExcludes)
+        )
+        try checkNotCancelled(prKey)
+
+        let worktree = SafeDirectory(prepared.url)
+        let push = PushTarget.make(for: pr)
+        let prompt = FixSessionPrompt.render(.init(
+            repository: pr.repo, number: pr.number, author: pr.author, isMine: pr.isMine, viewer: viewer,
+            worktree: prepared.url.path, branch: prepared.branch, tip: prepared.tip, headSha: prepared.fetched.headSha,
+            mergeBase: prepared.fetched.mergeBase, containsHead: prepared.containsHead, reused: prepared.reused,
+            push: push.target, pushProblem: push.problem
+        ))
+        try worktree.write(Data(prompt.utf8), to: FixSessionPrompt.path)
+        let resolved = config.permissions(for: repository)
+        let permissions = LaunchPermissions(resolved)
+        let denied = resolved.deniedCommands.filter { !Self.isPushRule($0) }
+        for (path, data) in try adapter.worktreeFiles(deniedCommands: denied, permissions: permissions) {
+            try worktree.write(data, to: path)
+        }
+
+        let secrets = await secrets(config)
+        var redactor = Redactor()
+        secrets.forEach { redactor.register(secret: $0) }
+        let sessionID = adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
+        let launch = LaunchRequest(
+            mode: .interactive, worktree: prepared.url.path, prompt: FixSessionPrompt.initialPrompt, model: model,
+            effort: settings.effort.value, context: settings.context.value, deniedCommands: denied, permissions: permissions,
+            extraArgs: agentConfig.extraArgs, sessionID: sessionID, grok: repository.grok
+        )
+        let arguments = try adapter.arguments(launch)
+        let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: secrets, terminal: true)
+
+        // Kept in the fix worktree, with everything else about the fix, and gone with it.
+        let folder = "\(WorktreeManager.scratch)/sessions/\(runID)"
+        let record = LaunchRecord(
+            agent: kind, mode: .interactive, executable: location.path, arguments: arguments, model: model,
+            effort: settings.effort.value, context: settings.context.value, deniedCommands: denied,
+            extraArgs: agentConfig.extraArgs, workingDirectory: prepared.url.path,
+            worktreeFiles: (try? adapter.worktreeFiles(deniedCommands: denied, permissions: permissions))?.keys.sorted() ?? []
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try worktree.write(redactor.redact(try encoder.encode(record)), to: "\(folder)/launch.json")
+        try checkNotCancelled(prKey)
+
+        sessions[prKey]?.worktree = prepared.url
+        sessions[prKey]?.redactor = redactor
+        sessions[prKey]?.started = true
+        emit(.changed)
+        return TerminalLaunch(
+            runID: runID, prKey: prKey, executable: location.path, arguments: arguments, environment: environment,
+            directory: prepared.url, transcript: prepared.url.appending(path: "\(folder)/transcript.log"), redactor: redactor
+        )
+    }
+
     // MARK: Findings
 
     private func watch(prKey: String, runID: String, worktree: URL, ignoringCurrent: Bool = false) async {
@@ -604,6 +718,12 @@ public actor RunCoordinator {
     /// The app calls this when a hosted terminal session has exited.
     public func terminalEnded(runID: String, exitStatus: Int32?) async {
         guard let session = sessions.values.first(where: { $0.runID == runID }) else { return }
+        if session.kind == .fix {
+            sessions[session.prKey] = nil
+            await cleanUpIfClosed(session.prKey)
+            emit(.changed)
+            return
+        }
         await session.monitor?.check()
         let prKey = session.prKey
         let run = try? await state.run(runID)
@@ -684,10 +804,7 @@ public actor RunCoordinator {
         }
         let findings = sessions[prKey]?.findings
         sessions[prKey] = nil
-        // Cleanup that waited for the session to end.
-        if let pr, pr.state != .open {
-            _ = try? await dependencies.worktrees.remove(pr.ref)
-        }
+        await cleanUpIfClosed(prKey)
         if let findings, session.mode == .headless {
             emit(.findings(findings))
         }
@@ -695,6 +812,13 @@ public actor RunCoordinator {
         if session.mode == .headless, status == .findingsReady, !nothingToSay, let findings {
             await findingsHandler?(findings)
         }
+    }
+
+    /// Cleanup that waited for the PR's session to end. A fix worktree goes only if nothing in it would be lost.
+    private func cleanUpIfClosed(_ prKey: String) async {
+        guard let pr = try? await state.pr(prKey), pr.state != .open else { return }
+        _ = try? await dependencies.worktrees.remove(pr.ref)
+        _ = try? await dependencies.worktrees.removeFix(pr.ref, headSha: pr.headSha, onlyIfSettled: true)
     }
 
     /// Stops a headless run. Terminal sessions are ended by their host, which then reports in.

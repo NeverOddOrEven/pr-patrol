@@ -20,6 +20,13 @@ extension AppPaths {
             .appending(path: "pr-\(pr.number)", directoryHint: .isDirectory)
     }
 
+    /// Where a fix session works. Not named `pr-<n>`, so nothing that sweeps review worktrees takes it for one.
+    public func fixWorktree(for pr: PRRef) -> URL {
+        owner(of: pr.repo, under: worktrees)
+            .appending(path: pr.repo.name, directoryHint: .isDirectory)
+            .appending(path: "fix-\(pr.number)", directoryHint: .isDirectory)
+    }
+
     public func runDirectory(for pr: PRRef, runID: String) -> URL {
         owner(of: pr.repo, under: runs)
             .appending(path: pr.repo.name, directoryHint: .isDirectory)

@@ -26,6 +26,10 @@ actor MockGitHub: GitHubClient {
     func set(names: [String: String]) { self.names = names }
     func set(nameError: GitHubError?) { self.nameError = nameError }
 
+    var commitLogins: [Int: [String: String]] = [:]
+    func commitAuthors(of pr: PRRef) -> [String: String] { commitLogins[pr.number] ?? [:] }
+    func set(commitLogins: [String: String], on number: Int) { self.commitLogins[number] = commitLogins }
+
     func profileNames(of logins: [String]) throws -> [String: String] {
         nameRequests.append(logins)
         if let nameError { throw nameError }

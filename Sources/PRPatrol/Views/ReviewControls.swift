@@ -39,6 +39,24 @@ struct ReviewButton: View {
     }
 }
 
+/// Opens a session that grills the user about the PR's open review feedback, then fixes it.
+struct FixFeedbackButton: View {
+    @Environment(AppModel.self) private var model
+    let pr: PRRecord
+
+    var body: some View {
+        let open = FeedbackContext.openFeedback(in: pr.detail)
+        Button(open > 0 ? "Fix Feedback (\(open))" : "Fix Feedback", systemImage: "wrench.and.screwdriver") {
+            model.fixFeedback(pr.key)
+        }
+        .help(open > 0
+            ? "Open a session that asks you about the \(open) open review comments until nothing is unclear, then fixes them "
+                + "on the pull request's branch: folded into your own commits, on top of anyone else's. It pushes once you agree."
+            : "There's no open review feedback on this pull request.")
+        .disabled(open == 0 || pr.state != .open || model.repository(for: pr) == nil || model.preparing.contains(pr.key))
+    }
+}
+
 /// The "findings ready" banner on a session.
 struct FindingsBanner: View {
     @Environment(AppModel.self) private var model

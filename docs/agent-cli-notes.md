@@ -41,6 +41,21 @@ the rest is untried in real sessions.
 - Cursor: whether a headless run without `--force` can still write the findings file is unknown.
 - Grok Build: whether `dontAsk` works on the native route is unknown (its docs say `acceptEdits` doesn't).
 
+## Fix sessions (added 2026-12-07)
+
+- Every agent gets its opening prompt through the same launch arguments as a review's, telling it to read
+  `.prpatrol/fix.md` in place of `.prpatrol/prompt.md`. The deny list is the configured one minus
+  the plain `git push` entry, so a narrower rule such as `git push --force` still applies. Untried with a real agent.
+- Which commits are the user's: GitHub REST `GET /repos/{owner}/{repo}/pulls/{pull_number}/commits`, `per_page` at
+  most 100, at most 250 commits in all; `sha`, and the author's login at top-level `author.login`. `author` is an
+  empty object when GitHub can't match the commit's email to an account, so the login is missing then (read from
+  docs.github.com, "List commits on a pull request", 2026-12-07).
+- Pushing after an autosquash: `git push --force-with-lease=<refname>:<expect>`. `git push --help` (git 2.54) calls
+  only this explicit form stable, and says it needs no remote-tracking branch, which a push to a URL doesn't have.
+- Fixups: `git commit --fixup=<sha>` then `git -c sequence.editor=: rebase -i --autosquash <merge base>`, checked by
+  hand on git 2.54 in a worktree of a bare clone with skip-worktree files: the fix folds into the commit, later
+  commits keep their authors, and the swapped files stay out of every commit.
+
 ## Claude Code (verified)
 
 | Use | Arguments |

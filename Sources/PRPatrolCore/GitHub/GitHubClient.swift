@@ -51,10 +51,14 @@ public protocol GitHubClient: Sendable {
     /// The profile name of each login that has one, keyed by the login as GitHub spells it. A login that is gone,
     /// or isn't a user's, is left out.
     func profileNames(of logins: [String]) async throws -> [String: String]
+    /// The GitHub login of each of the pull request's commits whose author GitHub can name, by commit id. GitHub
+    /// lists at most 250 commits.
+    func commitAuthors(of pr: PRRef) async throws -> [String: String]
 }
 
 extension GitHubClient {
     public func profileNames(of logins: [String]) async throws -> [String: String] { [:] }
+    public func commitAuthors(of pr: PRRef) async throws -> [String: String] { [:] }
 }
 
 public protocol GitHubClientProviding: Sendable {

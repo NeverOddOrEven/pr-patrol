@@ -42,6 +42,7 @@ final class AppModel {
     /// Bumped whenever run records may have changed.
     var runsRevision = 0
     var sessionConflict: SessionConflict?
+    var discardingFix: FixDiscard?
     var sessionNotice: String?
     let notifier = Notifier()
     /// Brings the main window back; set once it has appeared.
@@ -414,6 +415,13 @@ final class AppModel {
     func worktree(prKey: String) -> URL? {
         guard let ref = overviews.first(where: { $0.id == prKey })?.pr.ref else { return nil }
         let url = paths.worktree(for: ref)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// The pull request's fix worktree, while there is one.
+    func fixWorktreePath(prKey: String) -> URL? {
+        guard let ref = overviews.first(where: { $0.id == prKey })?.pr.ref else { return nil }
+        let url = paths.fixWorktree(for: ref)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 

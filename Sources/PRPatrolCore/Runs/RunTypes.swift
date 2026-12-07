@@ -63,10 +63,23 @@ public enum RunStart: Sendable {
     }
 }
 
+/// A review, or a fix session, which works on the pull request's feedback and keeps no run record.
+public enum SessionKind: Sendable {
+    case review, fix
+
+    static let fixPrefix = "fix-"
+
+    /// Told from the session's id, so that it can be after the session has ended.
+    public static func of(runID: String) -> SessionKind {
+        runID.hasPrefix(fixPrefix) ? .fix : .review
+    }
+}
+
 public struct SessionInfo: Equatable, Sendable, Identifiable {
     public var runID: String
     public var prKey: String
     public var mode: SessionMode
+    public var kind: SessionKind = .review
 
     public var id: String { runID }
 }

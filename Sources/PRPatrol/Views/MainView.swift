@@ -206,8 +206,12 @@ struct MainView: View {
         ) { prKey in
             Button("End Session", role: .destructive) { model.endSession(prKey) }
             Button("Keep Running", role: .cancel) {}
-        } message: { _ in
-            Text("The agent is stopped. Its transcript and any findings are kept.")
+        } message: { prKey in
+            if model.activeSession(prKey)?.kind == .fix {
+                Text("The agent is stopped. The fix worktree keeps its changes and commits.")
+            } else {
+                Text("The agent is stopped. Its transcript and any findings are kept.")
+            }
         }
         .confirmationDialog(
             closed?.title ?? "",
@@ -217,8 +221,22 @@ struct MainView: View {
         ) { closed in
             Button("End Session", role: .destructive) { model.answer(closed, ending: true) }
             Button("Keep Open", role: .cancel) {}
-        } message: { _ in
-            Text("A session is still running on it. Ending it also removes the worktree.")
+        } message: { closed in
+            if closed.kind == .fix {
+                Text("A fix session is still running on it. Ending it also removes the fix worktree, unless it holds changes or commits that aren't pushed.")
+            } else {
+                Text("A session is still running on it. Ending it also removes the worktree.")
+            }
+        }
+        .confirmationDialog(
+            "Discard the fix worktree?",
+            isPresented: .init(get: { model.discardingFix != nil }, set: { if !$0 { model.discardingFix = nil } }),
+            presenting: model.discardingFix
+        ) { discard in
+            Button("Discard", role: .destructive) { model.discardFix(discard.pr) }
+            Button("Cancel", role: .cancel) {}
+        } message: { discard in
+            Text(FixDiscardText.message(discard.state))
         }
         .sheet(item: $model.runOptions) { RunOptionsSheet(request: $0) }
         .sheet(item: $model.batchRequest) { BatchSheet(request: $0) }
