@@ -42,7 +42,7 @@ public struct PROverview: Equatable, Sendable, Identifiable {
     }
 }
 
-/// Everything PR Patrol remembers between launches (SPEC §12).
+/// Everything PR Patrol remembers between launches (SPEC §3).
 public actor StateStore {
     private let database: DatabaseQueue
 

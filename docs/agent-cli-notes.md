@@ -1,6 +1,6 @@
 # Agent CLI notes
 
-What PR Patrol relies on in each CLI, and how sure of it we are (SPEC §0, §7.4). All of an
+What PR Patrol relies on in each CLI, and how sure of it we are (SPEC §7.4). All of an
 agent's flags live in its adapter under `Sources/PRPatrolCore/Agents/`.
 
 Last checked 2026-12-06 (instruction loading, below); the rest 2026-12-04.
