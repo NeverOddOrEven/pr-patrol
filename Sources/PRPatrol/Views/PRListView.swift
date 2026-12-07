@@ -342,11 +342,25 @@ struct Tag: View {
     }
 }
 
+/// Moves while a session is going, wherever the pull request's state is shown.
+struct WorkingIcon: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Image(systemName: "progress.indicator")
+            .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, options: .repeat(.continuous), isActive: !reduceMotion)
+            .accessibilityLabel("In progress")
+    }
+}
+
 struct ChipView: View {
     let chip: PRChip
 
     var body: some View {
         HStack(spacing: 4) {
+            if chip.isInProgress {
+                WorkingIcon()
+            }
             Text(chip.title)
             if case .reviewing(let since) = chip {
                 Text(since, style: .timer).monospacedDigit()

@@ -289,6 +289,15 @@ private func tracked(_ id: String) -> ThreadRecord {
         #expect(PRListing.order(repos, by: .repository).map(\.pr.number) == [1, 2, 4])
     }
 
+    @Test func onlyAReviewUnderWayOrAnOpenSessionCountsAsInProgress() {
+        #expect(PRChip.reviewing(since: now).isInProgress)
+        #expect(PRChip.sessionOpen.isInProgress)
+        // Findings that are ready wait on me, whatever the session is doing.
+        for chip in [PRChip.eligible, .findingsReady, .reviewed(sha: "abc"), .updatedSinceReview, .failed, .merged, .closed] {
+            #expect(!chip.isInProgress)
+        }
+    }
+
     @Test func theSizeLineReadsPlainly() {
         var summary = DiffSummary()
         summary.additions = 120

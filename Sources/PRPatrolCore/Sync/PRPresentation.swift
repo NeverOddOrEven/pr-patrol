@@ -57,6 +57,14 @@ public enum PRChip: Equatable, Sendable {
         return pr.eligible ? .eligible : .notEligible(pr.exclusion ?? "not eligible")
     }
 
+    /// An agent is at work on the pull request, or a session is open for it to work in.
+    public var isInProgress: Bool {
+        switch self {
+        case .reviewing, .sessionOpen: true
+        default: false
+        }
+    }
+
     public var title: String {
         switch self {
         case .eligible: "Eligible"
