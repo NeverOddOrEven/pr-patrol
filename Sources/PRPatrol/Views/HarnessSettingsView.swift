@@ -208,6 +208,7 @@ private struct HarnessEditor: View {
         }
         .padding(10)
         .sheet(isPresented: $previewing) { PromptPreview(harness: model.library.drafts[harness.id] ?? harness) }
+        .task(id: agent) { await model.loadModels(for: agent) }
     }
 
     private var agent: AgentKind {

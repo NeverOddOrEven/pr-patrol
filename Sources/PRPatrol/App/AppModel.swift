@@ -457,6 +457,14 @@ extension AppModel {
             .filter { !$0.isEmpty }.sorted()
     }
 
+    /// Asks the agent's CLI for its models, once; Settings → Agents asks again on Re-detect.
+    func loadModels(for agent: AgentKind) async {
+        guard listedModels[agent] == nil, let discovery = services?.discovery,
+              let location = try? await discovery.locate(agent, config: config.agents[agent])
+        else { return }
+        listedModels[agent] = await discovery.models(agent, location: location)
+    }
+
     func knownEfforts(for agent: AgentKind) -> [String] {
         AgentAdapters.adapter(for: agent).knownEfforts
     }

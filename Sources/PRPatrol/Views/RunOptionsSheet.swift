@@ -107,6 +107,7 @@ struct RunOptionsSheet: View {
         .formStyle(.grouped)
         .frame(width: 560, height: 620)
         .onAppear(perform: applySeed)
+        .task(id: kind) { await model.loadModels(for: kind) }
         .task(id: BriefingKey(harness: chosenHarness, settings: settings, excluded: excluded)) {
             guard let harness = harnesses.first(where: { $0.id == chosenHarness }) else { briefing = nil; return }
             briefing = await model.briefing(prKey: request.prKey, harness: harness, settings: settings, excluded: excluded)
