@@ -125,7 +125,8 @@ extension AppModel {
     func notify(_ event: PatrolEvent, prKey: String) {
         guard let overview = overviews.first(where: { $0.id == prKey }) else { return }
         notifier.post(NotificationPlanner.plan(
-            [PolledEvent(pr: overview.pr.ref, title: overview.pr.title, event: event)], config: config.notifications
+            [PolledEvent(pr: overview.pr.ref, title: overview.pr.title, event: event)], config: config.notifications,
+            muted: mutedKeys
         ))
     }
 

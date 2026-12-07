@@ -285,7 +285,15 @@ final class AppModel {
     func reload() async {
         guard let services else { return }
         do {
-            overviews = try await services.state.overviews()
+            let watched = Set(config.repositories.filter(\.enabled).map { RepoRef($0).key })
+            overviews = try await services.state.overviews().map { overview in
+                guard overview.pr.eligible, !watched.contains(overview.pr.repoKey) else { return overview }
+                // No poll will update or close it, so as stored it would wait in Your Move for good.
+                var unwatched = overview
+                unwatched.pr.eligible = false
+                unwatched.pr.exclusion = "its repository isn't watched"
+                return unwatched
+            }
             repoRecords = try await services.state.repos()
             usedCopilotModels = Set(try await services.state.allRuns().filter { $0.agent == .copilot }.compactMap(\.modelRequested))
         } catch {

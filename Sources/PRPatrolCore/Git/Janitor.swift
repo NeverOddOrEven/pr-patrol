@@ -51,7 +51,13 @@ public struct Janitor: Sendable {
         }
         for repo in repos {
             do {
-                result.removed += try await sweep(repo, keeping: [])
+                // An open PR keeps its refs: they hold the commit last reviewed, which a force-push would otherwise lose.
+                let open = Set(try await store.prs(inRepo: repo.key).filter { $0.state == .open }.map(\.number))
+                let checkedOut = try await worktrees.numbers(in: repo)
+                    .filter { worktrees.hasWorktree(PRRef(repo: repo, number: $0)) }
+                // Only worktrees are reported: a PR with nothing but refs had none to remove.
+                result.removed += try await sweep(repo, keeping: [], keepingRefsOf: open)
+                    .filter { checkedOut.contains($0.number) }
             } catch {
                 result.errors.append("\(repo.fullName): \(error.localizedDescription)")
             }
@@ -59,10 +65,12 @@ public struct Janitor: Sendable {
         return result
     }
 
-    private func sweep(_ repo: RepoRef, keeping keep: Set<Int>) async throws -> [PRRef] {
+    private func sweep(_ repo: RepoRef, keeping keep: Set<Int>, keepingRefsOf refsKept: Set<Int> = []) async throws -> [PRRef] {
         let inUse = inUse
-        return try await worktrees.sweep(repo: repo, keeping: keep, unless: { await inUse().contains($0.key) })
-            .map { PRRef(repo: repo, number: $0) }
+        return try await worktrees.sweep(
+            repo: repo, keeping: keep, keepingRefsOf: refsKept, unless: { await inUse().contains($0.key) }
+        )
+        .map { PRRef(repo: repo, number: $0) }
     }
 
     /// Deletes the history of runs on PRs closed longer ago than `storage.runRetentionDays`.

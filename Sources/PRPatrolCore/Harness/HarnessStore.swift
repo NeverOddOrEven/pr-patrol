@@ -52,7 +52,8 @@ public struct HarnessStore: Sendable {
     /// Makes sure the re-check harness exists, for when something asks for it by name.
     @discardableResult
     public func ensureRecheck() throws -> Harness {
-        if let existing = try? load(HarnessTemplate.recheckID) { return existing }
+        // One that is there but can't be read is someone's edit in progress, not a missing file.
+        if try exists(HarnessTemplate.recheckID) { return try load(HarnessTemplate.recheckID) }
         let harness = HarnessTemplate.recheckEarlierFindings.harness(id: HarnessTemplate.recheckID, name: "Re-check earlier findings")
         try save(harness)
         return harness

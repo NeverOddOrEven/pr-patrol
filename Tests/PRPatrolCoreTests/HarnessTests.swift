@@ -143,6 +143,18 @@ More body.
         #expect(try store.ensureRecheck().id == "recheck")
         #expect(try store.list().map(\.id).sorted() == ["deep-review", "recheck"])
     }
+
+    @Test func aRecheckHarnessThatCannotBeReadIsLeftAsItIs() throws {
+        let temporary = try TemporaryDirectory()
+        let paths = AppPaths(root: temporary.path("home"))
+        try paths.createDirectories()
+        let store = HarnessStore(paths: paths)
+        let file = paths.harnesses.appending(path: "recheck.md")
+        let edited = "---\nid: recheck\nname: [unfinished\n---\n\nMy own wording.\n"
+        try Data(edited.utf8).write(to: file)
+        #expect(throws: HarnessError.self) { try store.ensureRecheck() }
+        #expect(try String(contentsOf: file, encoding: .utf8) == edited)
+    }
 }
 
 @Suite struct PromptTests {

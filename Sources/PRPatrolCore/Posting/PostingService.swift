@@ -420,9 +420,11 @@ public actor PostingService {
             result.reviewURL = created.url
             result.isPending = review.event == nil
         }
+        // Replies sent on their own settle the run only when no review is left to go with them.
+        let reviewDealtWith = options.sendReview || plan.review == nil
         // Held replies and nothing else is not yet a post.
         let settled = result.reviewID != nil || result.heldReplies == 0
-        try await record(findings, gathered: gathered, reviewID: result.reviewID, sentReview: options.sendReview, settled: settled)
+        try await record(findings, gathered: gathered, reviewID: result.reviewID, reviewDealtWith: reviewDealtWith, settled: settled)
         if let reviewID = result.reviewID {
             do {
                 try await link(gathered, reviewID: reviewID)
@@ -447,9 +449,9 @@ public actor PostingService {
     }
 
     private func record(
-        _ findings: [PlannedFinding], gathered: Gathered, reviewID: Int?, sentReview: Bool, settled: Bool
+        _ findings: [PlannedFinding], gathered: Gathered, reviewID: Int?, reviewDealtWith: Bool, settled: Bool
     ) async throws {
-        guard sentReview else { return }
+        guard reviewDealtWith else { return }
         let records = findings.compactMap { item -> FindingRecord? in
             let status: FindingStatus
             switch item.placement {

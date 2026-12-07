@@ -406,6 +406,30 @@ private let changed = base.replacingOccurrences(of: "one()", with: "uno()")
         #expect(await later.removeIdleWorktrees(config: Config()).removed.map(\.number) == [2])
     }
 
+    @Test func cleaningUpNowKeepsTheRefsOfAnOpenPR() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a": "1\n"])
+        try await remote.commit("base")
+        let head = try await remote.openPR(1, files: ["a": "2\n"])
+        _ = try await remote.prepare(1)
+        let ref = PRRef(repo: remote.repo, number: 1)
+        try await remote.mirrors.pinReviewed(ref, sha: head)
+        let store = try StateStore()
+        try await store.save(PRRecord(
+            ref: ref, summary: PullRequestSummary(number: 1, title: "t", author: "a"),
+            eligibility: Eligibility(isMine: false, exclusion: nil)
+        ))
+        var config = Config()
+        config.repositories = [RepositoryConfig(name: remote.repo.fullName)]
+        let janitor = Janitor(store: store, worktrees: remote.worktrees, inUse: { [] })
+
+        #expect(await janitor.removeIdleWorktrees(config: config).removed == [ref])
+        #expect(!remote.worktrees.hasWorktree(ref))
+        #expect(try await remote.mirrors.referencedPRs(in: remote.repo) == [1])
+        // With no worktree left there is none to report.
+        #expect(await janitor.removeIdleWorktrees(config: config).removed.isEmpty)
+    }
+
     @Test func runHistoryExpiresOnlyAfterThePRHasBeenClosedLongEnough() async throws {
         let temporary = try TemporaryDirectory()
         let paths = AppPaths(root: temporary.path("home"))

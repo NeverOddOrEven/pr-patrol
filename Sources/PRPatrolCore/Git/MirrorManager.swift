@@ -40,8 +40,8 @@ public actor MirrorManager {
     }
 
     private static let excluded = [
-        ".prpatrol", ".prpatrol/", "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".cursor/", ".claude/",
-        ".github/copilot-instructions.md", ".github/instructions/",
+        ".prpatrol", ".prpatrol/", "CLAUDE.md", "AGENTS.md", "AGENT.md", "GEMINI.md", ".cursorrules", ".cursor/", ".claude/",
+        ".grok/", ".github/copilot-instructions.md", ".github/instructions/",
     ]
 
     /// Agents have write access to the mirror, so its configuration is rewritten from this

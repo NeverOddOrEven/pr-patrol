@@ -116,16 +116,20 @@ public struct WorktreeManager: Sendable {
     }
 
     /// Removes a PR's worktree and refs. Run history is kept.
-    /// - Parameter busy: Asked once the mirror is held, so a session starting meanwhile keeps its worktree.
+    /// - Parameters:
+    ///   - keepingRefs: For a PR that is still open, whose refs hold its head and the commit last reviewed.
+    ///   - busy: Asked once the mirror is held, so a session starting meanwhile keeps its worktree.
     @discardableResult
-    public func remove(_ pr: PRRef, unless busy: @escaping @Sendable () async -> Bool = { false }) async throws -> Bool {
+    public func remove(
+        _ pr: PRRef, keepingRefs: Bool = false, unless busy: @escaping @Sendable () async -> Bool = { false }
+    ) async throws -> Bool {
         try await mirrors.exclusively(pr.repo) { [self] in
             if await busy() { return false }
             let mirror = paths.mirror(for: pr.repo)
             let hasMirror = FileManager.default.fileExists(atPath: mirror.path)
             if hasMirror { try await mirrors.restoreConfiguration(of: pr.repo) }
             try await removeWorktree(at: paths.worktree(for: pr), mirror: mirror)
-            if hasMirror { try await mirrors.deleteRefs(for: pr) }
+            if hasMirror, !keepingRefs { try await mirrors.deleteRefs(for: pr) }
             return true
         }
     }
@@ -161,16 +165,18 @@ public struct WorktreeManager: Sendable {
     }
 
     /// Removes worktrees and refs left behind by PRs that are no longer open.
-    /// - Parameter keep: PRs that are still open, or in use.
+    /// - Parameters:
+    ///   - keep: PRs that are still open, or in use.
+    ///   - keepingRefsOf: PRs that lose only their worktree.
     @discardableResult
     public func sweep(
-        repo: RepoRef, keeping keep: Set<Int>,
+        repo: RepoRef, keeping keep: Set<Int>, keepingRefsOf refsKept: Set<Int> = [],
         unless busy: @escaping @Sendable (PRRef) async -> Bool = { _ in false }
     ) async throws -> [Int] {
         var removed: [Int] = []
         for number in try await numbers(in: repo).subtracting(keep).sorted() {
             let pr = PRRef(repo: repo, number: number)
-            if try await remove(pr, unless: { await busy(pr) }) { removed.append(number) }
+            if try await remove(pr, keepingRefs: refsKept.contains(number), unless: { await busy(pr) }) { removed.append(number) }
         }
         return removed
     }

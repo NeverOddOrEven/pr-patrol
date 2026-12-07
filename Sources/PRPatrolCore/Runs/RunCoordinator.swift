@@ -333,6 +333,8 @@ public actor RunCoordinator {
             ))
         }
         slotLimit = config.review.maxConcurrent
+        // A raised limit has room for runs that queued under the old one.
+        admitWaiting()
         let headless = Launch(
             spec: ProcessSpec(executable: location.path, arguments: arguments, environment: environment, currentDirectory: prepared.url),
             adapter: adapter, timeout: .seconds(agentConfig.timeoutMinutes * 60), artifacts: artifacts, sessionID: sessionID
@@ -419,7 +421,8 @@ public actor RunCoordinator {
 
     private func received(_ result: Result<Data, any Error>, prKey: String, runID: String) async {
         guard let session = sessions[prKey], session.runID == runID else { return }
-        let snapshot = Self.snapshot(result, runID: runID, prKey: prKey)
+        // Read as the saved copy will be: triage choices are matched against that copy when posting.
+        let snapshot = Self.snapshot(result.map { session.redactor.redact($0) }, runID: runID, prKey: prKey)
         sessions[prKey]?.findings = snapshot
         sessions[prKey]?.restoredStatus = nil
         // A headless run is judged when it exits; the file may still be rewritten until then.
@@ -467,12 +470,16 @@ public actor RunCoordinator {
         }
     }
 
-    private func releaseSlot() {
-        slotsInUse -= 1
+    private func admitWaiting() {
         while slotsInUse < slotLimit, !waiting.isEmpty {
             slotsInUse += 1
             waiting.removeFirst().resume.resume(returning: true)
         }
+    }
+
+    private func releaseSlot() {
+        slotsInUse -= 1
+        admitWaiting()
         emit(.changed)
     }
 
@@ -626,6 +633,8 @@ public actor RunCoordinator {
         let updated = try? await state.modifyRun(session.runID) { run in
             if run.closedAs != nil {
                 // Dealt with while the session was still open; the session ending doesn't reopen it.
+                // One continued after it was dealt with goes back to how it stood.
+                if run.status.isActive { run.status = run.beforeResume?.status ?? status }
             } else {
                 // Posted since the latest findings arrived, which any ending but a failure leaves true.
                 run.status = run.status == .posted && status != .failed ? .posted : status

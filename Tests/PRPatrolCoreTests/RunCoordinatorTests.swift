@@ -359,6 +359,22 @@ private func contents(_ url: URL) -> String {
         #expect(RunRequest(repeating: ended).overrides.mode == .headless)
     }
 
+    @Test func continuingARunThatWasDealtWithLeavesItAsItStood() async throws {
+        let world = try await RunWorld()
+        let id = try await world.headless()
+        _ = try await world.wait(id)
+        try await world.idle()
+        try await world.state.modifyRun(id) { $0.status = .posted }
+        try await world.state.markReviewed(runID: id, closedAs: .posted)
+
+        _ = try await world.coordinator.resume(runID: id)
+        #expect(try await world.state.run(id)?.status == .running)
+        await world.coordinator.terminalEnded(runID: id, exitStatus: 0)
+        let ended = try #require(try await world.state.run(id))
+        #expect(ended.status == .posted)
+        #expect(ended.closedAs == .posted)
+    }
+
     @Test func quittingDuringAContinuedSessionLeavesTheRunAsItStood() async throws {
         let world = try await RunWorld(prs: [1, 2])
         let id = try await world.headless(1)

@@ -596,6 +596,24 @@ private func input(
         #expect(try await world.run.state.threads(prKey: world.run.key()).first?.resolvedByPRPatrol == true)
     }
 
+    @Test func heldRepliesSettleTheRunOnceTheyAreSentWithNoReviewLeftToGo() async throws {
+        let world = try await World()
+        _ = await world.posting.automatic(try await world.review())
+        try await world.push("changed 1\nand more\n")
+        let second = try await world.review(.pending)
+        let held = try await world.posting.post(runID: second.runID, options: PostingOptions(sendReplies: false))
+        #expect(held.reviewID == nil)
+        #expect(held.heldReplies == 1)
+        #expect(try await world.run.state.run(second.runID)?.status == .findingsReady)
+
+        let sent = try await world.posting.post(runID: second.runID, options: PostingOptions(sendReview: false))
+        #expect(sent.replied == 1)
+        let run = try #require(try await world.run.state.run(second.runID))
+        #expect(run.status == .posted)
+        #expect(run.closedAs == .posted)
+        #expect(try await world.run.state.pr(world.run.key())?.lastReviewedSha == run.headSha)
+    }
+
     @Test func aThreadSomeoneElseResolvedStaysDismissedWhileTheCodeStands() async throws {
         let world = try await World()
         _ = await world.posting.automatic(try await world.review())
