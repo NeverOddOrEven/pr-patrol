@@ -445,6 +445,32 @@ public actor RunCoordinator {
         try await startOnBranch(prKey: prKey, kind: .rebase, overrides: overrides)
     }
 
+    /// Rebases the pull request's branch onto its base branch and pushes it with a lease, with git alone and no
+    /// agent. It holds the pull request's one session while it works. When the rebase takes someone's judgement
+    /// nothing is changed, and the answer says why: `startRebase` is then the way to do it.
+    public func rebaseDirectly(prKey: String) async throws -> DirectRebase {
+        let runID = "\(SessionKind.rebase.idPrefix)\(Self.makeID(dependencies.now()))"
+        try reserve(prKey, runID: runID, mode: .interactive)
+        sessions[prKey]?.kind = .rebase
+        emit(.changed)
+        let result: Result<DirectRebase, any Error>
+        do {
+            let target = try await target(prKey)
+            let push = PushTarget.make(for: target.pr)
+            guard let destination = push.target else {
+                throw RunError("A rebase has to be pushed, and this one can't be. \(push.problem ?? "PR Patrol has nowhere to push to.")")
+            }
+            result = .success(try await dependencies.worktrees.rebaseAndPush(
+                target.pr.ref, host: target.host, baseRef: target.pr.baseRef, branch: destination.branch, pushURL: destination.url
+            ))
+        } catch {
+            result = .failure(error)
+        }
+        sessions[prKey] = nil
+        emit(.changed)
+        return try result.get()
+    }
+
     /// What a session on the branch takes from Run Options.
     public static func branchOverrides(_ overrides: SettingsOverride) -> SettingsOverride {
         SettingsOverride(agent: overrides.agent, orchestrator: overrides.orchestrator, mode: .interactive)

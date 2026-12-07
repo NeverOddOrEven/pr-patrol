@@ -394,17 +394,24 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
 }
 
 @Suite struct NoWriteBackTests {
-    /// PR Patrol never commits or pushes (SPEC §1): no source passes git either verb.
-    @Test func noSourceAsksGitToCommitOrPush() throws {
+    /// PR Patrol changes a branch in one way only, the rebase the user clicks Rebase for (SPEC §1): no source passes
+    /// git `commit`, and `rebase` and `push` are each passed in one place.
+    @Test func noSourceAsksGitToCommitAndOnlyTheRebaseRewritesAndPushes() throws {
         let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
         var checked = 0
+        var rebases: [String] = []
+        var pushes: [String] = []
         for case let file as URL in files where file.pathExtension == "swift" {
             let text = try String(contentsOf: file, encoding: .utf8)
             checked += 1
-            #expect(text.firstMatch(of: /"(push|commit|send-pack|receive-pack)"/) == nil, "\(file.lastPathComponent)")
+            #expect(text.firstMatch(of: /"(commit|send-pack|receive-pack)"/) == nil, "\(file.lastPathComponent)")
+            rebases += text.matches(of: /"rebase"/).map { _ in file.lastPathComponent }
+            pushes += text.matches(of: /"push"/).map { _ in file.lastPathComponent }
         }
         #expect(checked > 30)
+        #expect(rebases == ["DirectRebase.swift"])
+        #expect(pushes == ["MirrorManager.swift"])
     }
 }
 

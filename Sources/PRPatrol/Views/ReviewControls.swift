@@ -68,7 +68,8 @@ struct FixFeedbackButton: View {
     }
 }
 
-/// One click rebases the PR's branch onto its base branch and pushes it with a lease, in a session that doesn't ask first.
+/// One click rebases the PR's branch onto its base branch and pushes it with a lease: with git alone when that goes
+/// through, and otherwise in a session.
 struct RebaseButton: View {
     @Environment(AppModel.self) private var model
     let pr: PRRecord
@@ -87,7 +88,8 @@ struct RebaseButton: View {
     var body: some View {
         let problem = Self.problem(for: pr)
         let conflicts = pr.branchStatus.map { $0.describes(pr) && $0.hasConflicts } ?? false
-        Button("Rebase", systemImage: "arrow.trianglehead.branch") {
+        let working = model.rebasing.contains(pr.key)
+        Button(working ? "Rebasing…" : "Rebase", systemImage: "arrow.trianglehead.branch") {
             if NSEvent.modifierFlags.contains(.option) {
                 model.showRunOptions(pr.key, kind: .rebase)
             } else {
@@ -95,12 +97,16 @@ struct RebaseButton: View {
             }
         }
         .help(problem ?? "Rebase this pull request's branch onto \(pr.baseRef) and push it, with a lease, in one click. "
-            + "It opens a session in which the agent does exactly that, with your own git credentials, without asking first. "
+            + "PR Patrol runs git itself, as you, and no agent is involved. "
             + (conflicts
-                ? "The rebase is expected to conflict: the agent stops there and settles it with you. "
-                : "It stops and asks if the rebase conflicts, or if the branch worktree holds work that isn't on GitHub. ")
-            + "Option-click to choose the tool and model first.")
-        .disabled(problem != nil || model.repository(for: pr) == nil || model.preparing.contains(pr.key))
+                ? "This one is expected to conflict, so a session opens instead, in which the agent settles it with you. "
+                : "If the rebase can't finish on its own (a conflict, commits you sign, work in the branch worktree that "
+                    + "isn't on GitHub), nothing is changed and a session opens, in which the agent does it with you. ")
+            + "Option-click to go straight to a session, choosing the tool and model.")
+        .disabled(
+            problem != nil || working || model.repository(for: pr) == nil || model.preparing.contains(pr.key)
+                || model.hasSession(pr.key)
+        )
     }
 }
 

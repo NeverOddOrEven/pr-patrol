@@ -167,7 +167,7 @@ extension WorktreeManager {
     }
 
     /// The caller holds the repository's lock.
-    private func inspectFix(_ pr: PRRef, headSha: String?) async throws -> FixWorktreeState? {
+    func inspectFix(_ pr: PRRef, headSha: String?) async throws -> FixWorktreeState? {
         let worktree = paths.fixWorktree(for: pr)
         let mirror = paths.mirror(for: pr.repo)
         guard isCheckedOut(worktree), FileManager.default.fileExists(atPath: mirror.path) else { return nil }
@@ -242,7 +242,7 @@ extension WorktreeManager {
         isCheckedOut(paths.fixWorktree(for: pr))
     }
 
-    private func isCheckedOut(_ worktree: URL) -> Bool {
+    func isCheckedOut(_ worktree: URL) -> Bool {
         FileManager.default.fileExists(atPath: worktree.appending(path: ".git").path)
     }
 

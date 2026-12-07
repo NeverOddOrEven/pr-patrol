@@ -150,9 +150,34 @@ extension AppModel {
         startOnBranch(prKey, kind: .blank, overrides: overrides)
     }
 
-    /// Opens a session that rebases the PR's branch onto its base branch and pushes it with a lease, without asking.
-    func rebase(_ prKey: String, overrides: SettingsOverride = SettingsOverride()) {
-        startOnBranch(prKey, kind: .rebase, overrides: overrides)
+    /// Rebases the PR's branch onto its base branch and pushes it with a lease, with git alone. When that takes
+    /// someone's judgement, a conflict for one, it opens the session that does the same with an agent and the user.
+    func rebase(_ prKey: String) {
+        guard let runs = services?.runs, let pr = overviews.first(where: { $0.id == prKey })?.pr,
+              rebasing.insert(prKey).inserted
+        else { return }
+        let name = "\(pr.repo)#\(pr.number)"
+        Task {
+            defer {
+                rebasing.remove(prKey)
+                runsRevision += 1
+            }
+            do {
+                switch try await runs.rebaseDirectly(prKey: prKey) {
+                case .pushed(let from, let to, let commits):
+                    sessionNotice = "Rebased \(name) onto \(pr.baseRef) and pushed it: "
+                        + "\(commits == 1 ? "1 commit" : "\(commits) commits"), @\(shortSHA(from)) → @\(shortSHA(to))."
+                    refresh()
+                case .needsSession(let why):
+                    sessionNotice = "\(name) couldn't be rebased automatically: \(why). Nothing was changed; a session is doing it with you."
+                    startOnBranch(prKey, kind: .rebase)
+                }
+            } catch let error as RunError where error.activeRunID != nil {
+                await fail("\(name) already has a session. End it before rebasing.")
+            } catch {
+                await fail("Couldn't rebase \(name): \(error.localizedDescription)")
+            }
+        }
     }
 
     func startOnBranch(_ prKey: String, kind: SessionKind, overrides: SettingsOverride = SettingsOverride()) {
@@ -177,7 +202,7 @@ extension AppModel {
                 sessionConflict = SessionConflict(prKey: prKey, start: .onBranch(kind, overrides), activeRunID: error.activeRunID ?? "")
             } catch is CancellationError {
             } catch {
-                let what = kind == .fix ? "fix session" : kind == .rebase ? "rebase" : "session"
+                let what = kind == .fix ? "fix session" : kind == .rebase ? "rebase session" : "session"
                 await fail("Couldn't start the \(what): \(error.localizedDescription)")
             }
         }

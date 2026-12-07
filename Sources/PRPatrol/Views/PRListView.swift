@@ -194,7 +194,7 @@ struct PRMenu: View {
             Divider()
         } else if overview.pr.state == .open, model.repository(for: overview.pr) != nil {
             Button("Rebase onto \(overview.pr.baseRef)") { model.rebase(overview.id) }
-                .disabled(RebaseButton.problem(for: overview.pr) != nil)
+                .disabled(RebaseButton.problem(for: overview.pr) != nil || model.rebasing.contains(overview.id))
             Button("Open Session") { model.openSession(overview.id) }
             Divider()
         }
