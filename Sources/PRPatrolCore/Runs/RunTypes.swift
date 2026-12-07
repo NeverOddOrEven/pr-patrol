@@ -65,13 +65,30 @@ public enum RunStart: Sendable {
 
 /// A review, or a fix session, which works on the pull request's feedback and keeps no run record.
 public enum SessionKind: Sendable {
-    case review, fix
+    /// A review, with a run record.
+    case review
+    /// Grills the user about the open review feedback, then fixes it on the pull request's branch.
+    case fix
+    /// On the pull request's branch with no task: the user says what to do.
+    case blank
 
     static let fixPrefix = "fix-"
+    static let blankPrefix = "session-"
 
     /// Told from the session's id, so that it can be after the session has ended.
     public static func of(runID: String) -> SessionKind {
-        runID.hasPrefix(fixPrefix) ? .fix : .review
+        runID.hasPrefix(fixPrefix) ? .fix : runID.hasPrefix(blankPrefix) ? .blank : .review
+    }
+
+    /// Works in the pull request's fix worktree, on its branch, and keeps no run record.
+    public var isOnBranch: Bool { self != .review }
+
+    var idPrefix: String {
+        switch self {
+        case .review: ""
+        case .fix: Self.fixPrefix
+        case .blank: Self.blankPrefix
+        }
     }
 }
 

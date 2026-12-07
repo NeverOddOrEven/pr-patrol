@@ -207,8 +207,8 @@ struct MainView: View {
             Button("End Session", role: .destructive) { model.endSession(prKey) }
             Button("Keep Running", role: .cancel) {}
         } message: { prKey in
-            if model.activeSession(prKey)?.kind == .fix {
-                Text("The agent is stopped. The fix worktree keeps its changes and commits.")
+            if model.activeSession(prKey)?.kind.isOnBranch == true {
+                Text("The agent is stopped. The branch worktree keeps its changes and commits.")
             } else {
                 Text("The agent is stopped. Its transcript and any findings are kept.")
             }
@@ -222,14 +222,14 @@ struct MainView: View {
             Button("End Session", role: .destructive) { model.answer(closed, ending: true) }
             Button("Keep Open", role: .cancel) {}
         } message: { closed in
-            if closed.kind == .fix {
-                Text("A fix session is still running on it. Ending it also removes the fix worktree, unless it holds changes or commits that aren't pushed.")
+            if closed.kind.isOnBranch {
+                Text("A session is still running on its branch. Ending it also removes the branch worktree, unless it holds changes or commits that aren't pushed.")
             } else {
                 Text("A session is still running on it. Ending it also removes the worktree.")
             }
         }
         .confirmationDialog(
-            "Discard the fix worktree?",
+            "Discard the branch worktree?",
             isPresented: .init(get: { model.discardingFix != nil }, set: { if !$0 { model.discardingFix = nil } }),
             presenting: model.discardingFix
         ) { discard in

@@ -200,6 +200,9 @@ public actor StateStore {
                 table.primaryKey(["host", "login"])
             }
         }
+        migrator.registerMigration("v11") { db in
+            try db.alter(table: "prs") { $0.add(column: "branchStatus", .text) }
+        }
         return migrator
     }
 

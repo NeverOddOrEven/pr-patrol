@@ -1,8 +1,8 @@
 # PR Patrol — Fix sessions
 
-Status: **built 2026-12-07, tests 386 → 404 (74 → 77 suites), all passing; compiled and tested only, not run in the
-app.** On `improvements`, uncommitted, alongside the earlier uncommitted permissions and profile-name work. Not
-committed until asked.
+Status: **built 2026-12-07, tests 386 → 404 (74 → 77 suites), then 417 (79 suites) with round 2, all passing;
+compiled and tested only, not run in the app.** Committed on `improvements` as three local commits (the earlier
+permissions and profile-name work, fix sessions, round 2), not pushed.
 
 ## The ask
 
@@ -46,6 +46,31 @@ cycles". The spec is updated to match.
 - **Cleanup:** closing a PR, the startup sweep and "Clean up worktrees now" remove a fix worktree only when settled.
 - **UI:** "Fix Feedback" beside Review (Overview, Terminal idle view, Threads tab), a Fix worktree section in Overview
   (path, branch, uncommitted/unpushed, Discard with confirmation), fix-aware terminal toolbar and dialogs.
+
+## Round 2: behind-the-base badge and Open Session (2026-12-07)
+
+Ask: "an indicator when a branch requires a rebase and when it requires a rebase due to merge conflicts", and "an empty
+AI session for any PR", to direct it to rebase on the latest main and force-push with lease, or anything else.
+
+- **Status:** `BranchStatus` (behind count, conflicted files) from `rev-list --count` and `merge-tree --write-tree`
+  in the mirror. Every poll does it for every open PR whenever head or base moves (fetching only when the mirror lacks
+  a commit). Stored on the PR (migration v11) and shown only while it names the PR's current head and base. List badge
+  (count, or red "Conflicts"), Overview line.
+- **Open Session:** `SessionKind.blank`, the fix session's launch path without the feedback requirement, writing
+  `.prpatrol/session.md`. Its opening prompt has the agent read that, say where the branch stands and wait: not
+  literally empty, because a bare agent wouldn't know the push URL (fork PRs) or the lease, and the bare mirror has no
+  remote-tracking branches. Offered from Overview, the idle Terminal tab and a row's menu.
+- **Sparse checkout** for the branch worktree, found needed while testing: with skip-worktree alone, `git rebase`
+  refuses whenever the base changed an agent file. Also covers a rebase replaying the PR's own configuration.
+- "Fix worktree" is called "branch worktree" in the UI and docs now that both sessions use it; code names unchanged.
+- **Run Options:** ⌥-click on Fix Feedback or Open Session opens the sheet with only the tool and the orchestrator's
+  model, effort and context; mode is always interactive and post mode doesn't apply.
+
+Owner's answers to the open questions (2026-12-07): ownership is the commit's GitHub author login; Open Session keeps
+its briefing; agent pushing stays (after the user agrees); the agent checks the commit identity and asks; sessions on
+the branch follow the repository's permission mode; transcripts go with the branch worktree; discard keeps the local
+branch. Changed: Run Options on ⌥-click, and the behind/conflicts check for every open PR on each poll (was: eligible
+ones on poll, others when viewed).
 
 ## Not in this round
 - An editable fix prompt (it is app-owned, like the contract).

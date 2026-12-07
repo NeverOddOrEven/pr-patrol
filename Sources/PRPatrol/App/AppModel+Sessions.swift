@@ -5,7 +5,8 @@ import PRPatrolCore
 struct SessionConflict: Identifiable {
     enum Start {
         case review(RunRequest)
-        case fix
+        /// A fix or blank session.
+        case onBranch(SessionKind, SettingsOverride)
     }
 
     var prKey: String
@@ -140,7 +141,16 @@ extension AppModel {
     }
 
     /// Opens a session that grills the user about the PR's open review feedback, then fixes it (SPEC §7.4).
-    func fixFeedback(_ prKey: String) {
+    func fixFeedback(_ prKey: String, overrides: SettingsOverride = SettingsOverride()) {
+        startOnBranch(prKey, kind: .fix, overrides: overrides)
+    }
+
+    /// Opens a session on the PR's branch with no task, for the user to direct.
+    func openSession(_ prKey: String, overrides: SettingsOverride = SettingsOverride()) {
+        startOnBranch(prKey, kind: .blank, overrides: overrides)
+    }
+
+    func startOnBranch(_ prKey: String, kind: SessionKind, overrides: SettingsOverride = SettingsOverride()) {
         guard let runs = services?.runs else { return }
         selectedPR = prKey
         showPullRequests()
@@ -152,12 +162,14 @@ extension AppModel {
                 runsRevision += 1
             }
             do {
-                await host(try await runs.startFix(prKey: prKey))
+                await host(kind == .fix
+                    ? try await runs.startFix(prKey: prKey, overrides: overrides)
+                    : try await runs.startBlank(prKey: prKey, overrides: overrides))
             } catch let error as RunError where error.activeRunID != nil {
-                sessionConflict = SessionConflict(prKey: prKey, start: .fix, activeRunID: error.activeRunID ?? "")
+                sessionConflict = SessionConflict(prKey: prKey, start: .onBranch(kind, overrides), activeRunID: error.activeRunID ?? "")
             } catch is CancellationError {
             } catch {
-                await fail("Couldn't start the fix session: \(error.localizedDescription)")
+                await fail("Couldn't start the \(kind == .fix ? "fix " : "")session: \(error.localizedDescription)")
             }
         }
     }
@@ -179,7 +191,7 @@ extension AppModel {
         guard let worktrees = services?.worktrees, let runs = services?.runs else { return }
         Task {
             guard !hasSession(pr.key) else {
-                await fail("A session is open on this pull request. End it before discarding the fix worktree.")
+                await fail("A session is open on this pull request. End it before discarding the branch worktree.")
                 return
             }
             do {
@@ -188,7 +200,7 @@ extension AppModel {
                     pr.ref, headSha: pr.headSha, onlyIfSettled: false, unless: { await runs.busyPRs().contains(pr.key) }
                 )
             } catch {
-                await fail("Couldn't discard the fix worktree: \(error.localizedDescription)")
+                await fail("Couldn't discard the branch worktree: \(error.localizedDescription)")
             }
             runsRevision += 1
         }
@@ -233,7 +245,7 @@ extension AppModel {
             terminals.close(prKey)
             switch conflict.start {
             case .review(let request): start(request)
-            case .fix: fixFeedback(prKey)
+            case .onBranch(let kind, let overrides): startOnBranch(prKey, kind: kind, overrides: overrides)
             }
         }
     }
@@ -357,7 +369,7 @@ extension AppModel {
     }
 }
 
-/// What discarding a fix worktree would cost, in a sentence or two.
+/// What discarding a branch worktree would cost, in a sentence or two.
 enum FixDiscardText {
     static func message(_ state: FixWorktreeState) -> String {
         func count(_ n: Int, _ noun: String) -> String { n == 1 ? "1 \(noun)" : "\(n) \(noun)s" }
@@ -370,6 +382,6 @@ enum FixDiscardText {
         }
         guard !held.isEmpty else { return "Everything in it is committed and pushed, so nothing is lost." }
         return "It holds \(held.joined(separator: " and ")). Changes not committed are lost. Commits stay on \(state.branch) "
-            + "in PR Patrol's copy of the repository until the next fix session resets it."
+            + "in PR Patrol's copy of the repository until the next session on the branch resets it."
     }
 }

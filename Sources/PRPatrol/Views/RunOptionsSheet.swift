@@ -5,6 +5,8 @@ struct RunOptionsRequest: Identifiable {
     var prKey: String
     /// A run to fill the sheet in from, as for "Retry with…".
     var seed: RunRequest?
+    /// A review, or a session on the branch, which has no harness, mode or post mode.
+    var kind: SessionKind = .review
     var id: String { prKey }
 }
 
@@ -37,6 +39,8 @@ struct RunOptionsSheet: View {
 
     private var chosenHarness: String { harnessID ?? repository.map(model.config.defaultHarness(for:)) ?? "" }
 
+    private var onBranch: Bool { request.kind.isOnBranch }
+
     private var overrides: SettingsOverride {
         func value(_ text: String?) -> String? {
             let trimmed = text?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -47,14 +51,21 @@ struct RunOptionsSheet: View {
     }
 
     private var resolved: ResolvedSettings {
-        SettingsResolver.resolve(
+        if onBranch {
+            // As the coordinator resolves it for the session.
+            return SettingsResolver.resolve(
+                config: model.config, harness: SettingsOverride(), repository: repository?.agentOverrides,
+                run: RunCoordinator.branchOverrides(overrides)
+            )
+        }
+        return SettingsResolver.resolve(
             config: model.config, harness: harnesses.first { $0.id == chosenHarness }?.defaults.override,
             repository: repository?.agentOverrides, run: overrides
         )
     }
 
     private var problem: String? {
-        if !harnesses.contains(where: { $0.id == chosenHarness }) {
+        if !onBranch, !harnesses.contains(where: { $0.id == chosenHarness }) {
             return "There is no usable harness called \(chosenHarness)."
         }
         if [modelName, effort, context].contains(where: { $0?.trimmingCharacters(in: .whitespaces).hasPrefix("-") == true }) {
@@ -72,25 +83,33 @@ struct RunOptionsSheet: View {
         let kind = settings.agent.value
         Form {
             Section {
-                Picker(selection: Binding(get: { chosenHarness }, set: { harnessID = $0 })) {
-                    ForEach(harnesses, id: \.id) { Text($0.name).tag($0.id) }
-                } label: {
-                    label("Harness", harnessID != nil ? "chosen here" : repository?.defaultHarness == nil ? "default" : "repository default")
+                if !onBranch {
+                    Picker(selection: Binding(get: { chosenHarness }, set: { harnessID = $0 })) {
+                        ForEach(harnesses, id: \.id) { Text($0.name).tag($0.id) }
+                    } label: {
+                        label("Harness", harnessID != nil ? "chosen here" : repository?.defaultHarness == nil ? "default" : "repository default")
+                    }
                 }
                 Picker(selection: Binding(get: { kind }, set: choose)) {
                     ForEach(model.toolChoices(selected: kind), id: \.self) { Text(model.toolLabel($0)).tag($0) }
                 } label: {
                     label("Tool", source(settings.agent.source))
                 }
-                Picker(selection: Binding(get: { settings.mode.value }, set: { mode = $0 })) {
-                    ForEach(SessionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                } label: {
-                    label("Mode", source(settings.mode.source))
+                if !onBranch {
+                    Picker(selection: Binding(get: { settings.mode.value }, set: { mode = $0 })) {
+                        ForEach(SessionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    } label: {
+                        label("Mode", source(settings.mode.source))
+                    }
+                    Picker(selection: Binding(get: { settings.postMode.value }, set: { postMode = $0 })) {
+                        ForEach(PostMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    } label: {
+                        label("Post mode", source(settings.postMode.source))
+                    }
                 }
-                Picker(selection: Binding(get: { settings.postMode.value }, set: { postMode = $0 })) {
-                    ForEach(PostMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                } label: {
-                    label("Post mode", source(settings.postMode.source))
+            } footer: {
+                if onBranch {
+                    Text("A session on the branch is always interactive, takes no harness, and posts nothing.")
                 }
             }
             Section {
@@ -117,7 +136,7 @@ struct RunOptionsSheet: View {
                     Text("\(kind.rawValue) runs \(found.version) at \(found.path), and the suggestions come from it. "
                         + "You can type a model or effort that isn't suggested.")
                 } else if model.toolsDetected {
-                    Text("No CLI was found for \(kind.rawValue), so this review can't start. Settings → Tools says why.")
+                    Text("No CLI was found for \(kind.rawValue), so this can't start. Settings → Tools says why.")
                 }
             }
             if let briefing {
@@ -132,18 +151,30 @@ struct RunOptionsSheet: View {
         .onAppear(perform: applySeed)
         .task { await model.detectTools() }
         .task(id: BriefingKey(harness: chosenHarness, settings: settings, excluded: excluded)) {
-            guard let harness = harnesses.first(where: { $0.id == chosenHarness }) else { briefing = nil; return }
+            guard !onBranch, let harness = harnesses.first(where: { $0.id == chosenHarness }) else { briefing = nil; return }
             briefing = await model.briefing(prKey: request.prKey, harness: harness, settings: settings, excluded: excluded)
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button(request.seed == nil ? "Review" : "Retry") {
+                Button(startLabel) {
                     dismiss()
-                    model.review(request.prKey, harness: harnessID, overrides: overrides, excluding: excluded)
+                    if onBranch {
+                        model.startOnBranch(request.prKey, kind: request.kind, overrides: overrides)
+                    } else {
+                        model.review(request.prKey, harness: harnessID, overrides: overrides, excluding: excluded)
+                    }
                 }
                 .disabled(problem != nil)
             }
+        }
+    }
+
+    private var startLabel: String {
+        switch request.kind {
+        case .fix: "Fix Feedback"
+        case .blank: "Open Session"
+        case .review: request.seed == nil ? "Review" : "Retry"
         }
     }
 

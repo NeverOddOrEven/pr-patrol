@@ -187,6 +187,9 @@ struct PRMenu: View {
         if model.hasSession(overview.id) {
             Button("End Session…") { model.endingSession = overview.id }
             Divider()
+        } else if overview.pr.state == .open, model.repository(for: overview.pr) != nil {
+            Button("Open Session") { model.openSession(overview.id) }
+            Divider()
         }
         if preferences.snoozeSha != nil || preferences.snoozeUntil != nil {
             Button("Stop Snoozing") { model.clearSnooze(overview.id) }
@@ -253,6 +256,7 @@ private struct PRRow: View {
                 }
                 HStack(spacing: 10) {
                     ChipView(chip: .of(overview, sessionOpen: sessionOpen))
+                    BranchStatusBadge(pr: pr)
                     if activity.newReplies > 0 {
                         Label("\(activity.newReplies)", systemImage: "bubble.left").help("Unseen replies and feedback")
                     }

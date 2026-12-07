@@ -17,10 +17,11 @@ extension AppModel {
         review(pr.key)
     }
 
-    func showRunOptions(_ prKey: String? = nil) {
+    /// - Parameter kind: What the sheet starts: a review, or a session on the branch.
+    func showRunOptions(_ prKey: String? = nil, kind: SessionKind = .review) {
         guard let key = prKey ?? reviewable?.key else { return }
         showMainWindow?()
-        runOptions = RunOptionsRequest(prKey: key)
+        runOptions = RunOptionsRequest(prKey: key, kind: kind)
     }
 
     /// The selected PR's terminal, or failing that the first one running.

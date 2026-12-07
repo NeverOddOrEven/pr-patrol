@@ -24,6 +24,8 @@ public struct PreparedFix: Equatable, Sendable {
     public var reused: Bool
     /// The branch has the pull request's current head in it.
     public var containsHead: Bool
+    /// How the branch stands against the base branch as fetched, if git could tell.
+    public var status: BranchStatus?
 }
 
 /// Fix sessions work in a checkout of their own, on a local branch named as the pull request's is, kept apart from the
@@ -76,14 +78,16 @@ extension WorktreeManager {
                     )
                 }
                 try FileManager.default.createDirectory(at: worktree.deletingLastPathComponent(), withIntermediateDirectories: true)
-                _ = try await git.run(["--git-dir", mirror.path, "worktree", "add", "--quiet", "-B", branch, worktree.path, fetched.headSha])
-                // Anything the PR tracks under this name, even a link, goes: the folder is PR Patrol's.
-                try SafeDirectory(worktree).remove(Self.scratch)
+                // Checked out by the sanitizer, so that the PR's configuration is never written here.
+                _ = try await git.run([
+                    "--git-dir", mirror.path, "worktree", "add", "--quiet", "--no-checkout", "-B", branch, worktree.path, fetched.headSha,
+                ])
             }
             let tip = try await git.text(["rev-parse", "HEAD"], in: worktree)
             // Again on every launch, against what is checked out now: commits made since may have brought configuration in.
             _ = try await AgentConfigSanitizer.apply(
-                git: git, gitDirectory: mirror, worktree: worktree, headSha: tip, baseSha: fetched.baseSha, excluding: exclusions
+                git: git, gitDirectory: mirror, worktree: worktree, headSha: tip, baseSha: fetched.baseSha, excluding: exclusions,
+                containment: .sparse(patternFile: try await sparsePatternFile(of: worktree, mirror: mirror), populate: !keep)
             )
             var inputs = inputs
             inputs.context.headSha = fetched.headSha
@@ -92,9 +96,21 @@ extension WorktreeManager {
             try await writeFixContext(inputs, into: worktree, mirror: mirror)
             return PreparedFix(
                 url: worktree, fetched: fetched, branch: try await currentBranch(worktree) ?? branch, tip: tip, reused: reused,
-                containsHead: await isAncestor(fetched.headSha, of: tip, mirror: mirror)
+                containsHead: await isAncestor(fetched.headSha, of: tip, mirror: mirror),
+                status: try? await BranchStatus.compute(git: git, mirror: mirror, base: fetched.baseSha, head: tip)
             )
         }
+    }
+
+    /// Where git reads the worktree's sparse-checkout patterns, relative to the mirror. The worktree's `.git` file says
+    /// where its administrative folder is, and the agent can rewrite it, so the answer must be one of the mirror's.
+    private func sparsePatternFile(of worktree: URL, mirror: URL) async throws -> String {
+        let path = try await git.text(["rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"], in: worktree)
+        let file = URL(filePath: path)
+        guard AppPaths.isContained(file, in: mirror.appending(path: "worktrees")),
+              let components = AppPaths.resolvedComponents(file), let root = AppPaths.resolvedComponents(mirror)
+        else { throw GitFailure(message: "\(worktree.path) isn't one of the mirror's worktrees any more.") }
+        return components.dropFirst(root.count).joined(separator: "/")
     }
 
     /// The other worktree that has `branch` checked out, if one does. The caller holds the repository's lock.

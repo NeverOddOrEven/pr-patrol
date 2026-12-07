@@ -11,6 +11,14 @@ private actor Fingerprints: ChangeFingerprinting {
     }
 }
 
+private actor BranchChecks: BranchChecking {
+    var asked: [String] = []
+    func branchStatus(for pr: PRRef, host: GitHubHost, baseRef: String, baseSha: String, headSha: String) -> BranchStatus {
+        asked.append("\(headSha) \(baseSha)")
+        return BranchStatus(headSha: headSha, baseSha: baseSha, behind: 2)
+    }
+}
+
 private actor Closures: ClosedPRHandling {
     var closed: [PRRef] = []
     func pullRequestClosed(_ pr: PRRef) { closed.append(pr) }
@@ -20,6 +28,7 @@ private struct Harness {
     let github = MockGitHub()
     let clock = TestClock()
     let fingerprints = Fingerprints()
+    let branches = BranchChecks()
     let closures = Closures()
     let store: StateStore
     let engine: SyncEngine
@@ -28,7 +37,7 @@ private struct Harness {
     init() throws {
         store = try StateStore()
         engine = SyncEngine(
-            store: store, clients: MockClients(mock: github), fingerprinter: fingerprints,
+            store: store, clients: MockClients(mock: github), fingerprinter: fingerprints, branchChecker: branches,
             closedHandler: closures, now: { [clock] in clock.now }
         )
         config.repositories = [RepositoryConfig(name: "org/repo")]
@@ -57,6 +66,25 @@ private func pr(_ number: Int, author: String = "other", head: String = "h1", la
         #expect(overviews.count == 3)
         // Only eligible PRs have their discussion fetched.
         #expect(await harness.github.detailRequests == [[1, 3]])
+    }
+
+    @Test func everyOpenBranchIsCheckedAgainstItsBaseOnceForEachHeadAndBase() async throws {
+        let harness = try Harness()
+        await harness.github.set(pullRequests: [pr(1), pr(2, labels: [])])
+        await harness.poll()
+        #expect(try await harness.store.pr("github.com/org/repo#1")?.branchStatus?.behind == 2)
+        // Not eligible for review, but its branch can still need a rebase.
+        #expect(try await harness.store.pr("github.com/org/repo#2")?.branchStatus?.behind == 2)
+        await harness.poll()
+        #expect(await harness.branches.asked.count == 2)
+
+        // The base moving on is enough, though nothing about the pull request changed.
+        var moved = pr(1)
+        moved.baseOid = "newer"
+        await harness.github.set(pullRequests: [moved, pr(2, labels: [])])
+        await harness.poll()
+        #expect(await harness.branches.asked.last == "h1 newer")
+        #expect(try await harness.store.pr("github.com/org/repo#1")?.branchStatus?.baseSha == "newer")
     }
 
     @Test func addingTheLabelIsNewsOnce() async throws {

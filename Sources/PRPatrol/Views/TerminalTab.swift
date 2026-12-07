@@ -11,10 +11,10 @@ struct TerminalTab: View {
     var body: some View {
         let terminal = model.terminals.byPR[prKey]
         let session = model.activeSession(prKey)
-        // A fix session pushes to the pull request itself, so the head moving under it is no news.
-        let fixing = terminal.map { SessionKind.of(runID: $0.runID) == .fix } ?? (session?.kind == .fix)
+        // A session on the branch pushes to the pull request itself, so the head moving under it is no news.
+        let onBranch = terminal.map { SessionKind.of(runID: $0.runID).isOnBranch } ?? (session?.kind.isOnBranch == true)
         VStack(spacing: 0) {
-            if !fixing, let latest, let drift = HeadDrift.of(run: latest, pr: overview.pr) {
+            if !onBranch, let latest, let drift = HeadDrift.of(run: latest, pr: overview.pr) {
                 Banner(symbol: "arrow.triangle.2.circlepath", tint: .orange) {
                     Text("The pull request was pushed to after this review started.").bold()
                     Text("Reviewing @\(shortSHA(drift.reviewing)); the pull request is now at @\(shortSHA(drift.current)). Findings may not fit the new code.")
@@ -47,11 +47,15 @@ struct TerminalTab: View {
     }
 
     private func toolbar(_ terminal: TerminalSession) -> some View {
-        let fixing = SessionKind.of(runID: terminal.runID) == .fix
+        let kind = SessionKind.of(runID: terminal.runID)
+        let status = switch kind {
+        case .fix: terminal.isRunning ? "Fixing feedback" : "Fix session ended"
+        case .blank: terminal.isRunning ? "Session on the branch" : "Session ended"
+        case .review: terminal.isRunning ? "Session running" : "Session ended"
+        }
         return HStack {
-            Text(fixing ? (terminal.isRunning ? "Fixing feedback" : "Fix session ended") : (terminal.isRunning ? "Session running" : "Session ended"))
-                .foregroundStyle(.secondary)
-            if fixing {
+            Text(status).foregroundStyle(.secondary)
+            if kind.isOnBranch {
                 if let worktree = model.fixWorktreePath(prKey: prKey) { FolderPath.fixWorktree(worktree) }
             } else if let worktree = model.worktree(prKey: prKey) {
                 FolderPath.worktree(worktree)
@@ -65,13 +69,13 @@ struct TerminalTab: View {
                 .help("Make the terminal text larger.")
             if terminal.isRunning {
                 Button("End Session", systemImage: "xmark.circle") { model.endingSession = prKey }
-                    .help(fixing
-                        ? "Stop the agent and end the session. The fix worktree keeps its changes and commits."
+                    .help(kind.isOnBranch
+                        ? "Stop the agent and end the session. The branch worktree keeps its changes and commits."
                         : "Stop the agent and end the session. Its transcript and findings are kept.")
             } else {
                 Button("Close Tab", systemImage: "xmark") { model.terminals.close(prKey) }
-                    .help(fixing
-                        ? "Close this terminal. The fix worktree, and the session's transcript in it, stay until discarded."
+                    .help(kind.isOnBranch
+                        ? "Close this terminal. The branch worktree, and the session's transcript in it, stay until discarded."
                         : "Close this terminal. The run stays in the Runs tab.")
             }
         }
@@ -118,6 +122,7 @@ struct TerminalTab: View {
         } actions: {
             ReviewButton(pr: overview.pr)
             FixFeedbackButton(pr: overview.pr)
+            OpenSessionButton(pr: overview.pr)
             if let latest, latest.sessionId != nil, latest.endedAt != nil {
                 Button("Continue in Terminal") { model.continueInTerminal(runID: latest.id, prKey: prKey) }
                     .disabled(overview.pr.state != .open)
@@ -144,10 +149,11 @@ struct FolderPath: View {
 
     static func fixWorktree(_ url: URL) -> FolderPath {
         FolderPath(
-            title: "Fix worktree", url: url,
-            explanation: "Where fix sessions work, on the pull request's own branch. It is kept, with any changes and commits, "
-                + "until you discard it, or until the pull request has closed and nothing in it is left to commit or push. "
-                + "Session transcripts are in its hidden .prpatrol folder."
+            title: "Branch worktree", url: url,
+            explanation: "Where Fix Feedback and Open Session work, on the pull request's own branch. It is kept, with any "
+                + "changes and commits, until you discard it, or until the pull request has closed and nothing in it is left "
+                + "to commit or push. Agent configuration is kept out of it, even through a rebase. Session transcripts are "
+                + "in its hidden .prpatrol folder."
         )
     }
 

@@ -47,13 +47,58 @@ struct FixFeedbackButton: View {
     var body: some View {
         let open = FeedbackContext.openFeedback(in: pr.detail)
         Button(open > 0 ? "Fix Feedback (\(open))" : "Fix Feedback", systemImage: "wrench.and.screwdriver") {
-            model.fixFeedback(pr.key)
+            if NSEvent.modifierFlags.contains(.option) {
+                model.showRunOptions(pr.key, kind: .fix)
+            } else {
+                model.fixFeedback(pr.key)
+            }
         }
         .help(open > 0
             ? "Open a session that asks you about the \(open) open review comments until nothing is unclear, then fixes them "
-                + "on the pull request's branch: folded into your own commits, on top of anyone else's. It pushes once you agree."
+                + "on the pull request's branch: folded into your own commits, on top of anyone else's. It pushes once you agree. "
+                + "Option-click to choose the tool and model first."
             : "There's no open review feedback on this pull request.")
         .disabled(open == 0 || pr.state != .open || model.repository(for: pr) == nil || model.preparing.contains(pr.key))
+    }
+}
+
+/// Opens the agent on the PR's branch with no task, for the user to direct.
+struct OpenSessionButton: View {
+    @Environment(AppModel.self) private var model
+    let pr: PRRecord
+
+    var body: some View {
+        Button("Open Session", systemImage: "terminal") {
+            if NSEvent.modifierFlags.contains(.option) {
+                model.showRunOptions(pr.key, kind: .blank)
+            } else {
+                model.openSession(pr.key)
+            }
+        }
+        .help("Open the agent on this pull request's branch with no task, for you to direct: to rebase it onto "
+            + "\(pr.baseRef), for one. It can commit, and pushes to the pull request's branch when you say so. "
+            + "Option-click to choose the tool and model first.")
+            .disabled(pr.state != .open || model.repository(for: pr) == nil || model.preparing.contains(pr.key))
+    }
+}
+
+/// Shown when the branch lacks commits from its base: red when bringing them in would conflict.
+struct BranchStatusBadge: View {
+    let pr: PRRecord
+
+    var body: some View {
+        if let status = pr.branchStatus, status.describes(pr), status.needsRebase {
+            let help = status.summary(base: pr.baseRef) + ". Open Session to rebase it."
+            if status.hasConflicts {
+                Label("Conflicts", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .help(help)
+            } else {
+                Label("\(status.behind) behind", systemImage: "arrow.trianglehead.branch")
+                    .foregroundStyle(.orange)
+                    .help(help)
+            }
+        }
     }
 }
 

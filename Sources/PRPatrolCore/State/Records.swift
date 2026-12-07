@@ -50,6 +50,8 @@ public struct PRRecord: Codable, Equatable, Sendable, FetchableRecord, Persistab
     public var fingerprintedRevision: String?
     /// When a poll first saw it eligible. Set once.
     public var eligibleSince: Date?
+    /// How the branch stands against its base, for the head and base it names.
+    public var branchStatus: BranchStatus?
 
     public var id: String { key }
 

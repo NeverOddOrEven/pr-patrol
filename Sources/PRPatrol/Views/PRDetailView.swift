@@ -66,11 +66,13 @@ private struct OverviewTab: View {
                 Text(pr.title).font(.title2).textSelection(.enabled)
                 LabeledContent("Author", value: model.identity(pr.author, host: pr.host))
                 LabeledContent("Branch", value: "\(pr.headRef) → \(pr.baseRef)")
+                if pr.state == .open { LabeledContent("Base") { BaseLine(pr: pr) } }
                 LabeledContent("Head", value: shortSHA(pr.headSha))
                 LabeledContent("Status") { ChipView(chip: .of(overview, sessionOpen: model.hasSession(pr.key))) }
                 HStack {
                     ReviewButton(pr: pr)
                     FixFeedbackButton(pr: pr)
+                    OpenSessionButton(pr: pr)
                     Button("Open on GitHub", systemImage: "safari") { model.openWeb(pr.url) }
                 }
             }
@@ -299,7 +301,27 @@ private struct ThreadsTab: View {
 }
 
 
-/// Where a fix session works, and whether anything in it would be lost.
+/// How the branch stands against its base, which every poll keeps current.
+private struct BaseLine: View {
+    let pr: PRRecord
+
+    var body: some View {
+        if let status = pr.branchStatus, status.describes(pr) {
+            let text = Text(status.summary(base: pr.baseRef)).textSelection(.enabled)
+            if status.hasConflicts {
+                Label { text } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+            } else if status.needsRebase {
+                Label { text } icon: { Image(systemName: "arrow.trianglehead.branch").foregroundStyle(.orange) }
+            } else {
+                text
+            }
+        } else {
+            Text("Not checked yet").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Where sessions on the branch work, and whether anything in it would be lost.
 private struct FixSection: View {
     @Environment(AppModel.self) private var model
     let pr: PRRecord
@@ -307,16 +329,16 @@ private struct FixSection: View {
     let refresh: () -> Void
 
     var body: some View {
-        Section("Fix worktree") {
+        Section("Branch worktree") {
             FolderPath.fixWorktree(state.url)
             LabeledContent("Branch", value: "\(state.branch) @\(shortSHA(state.tip))")
             LabeledContent("Not committed", value: state.uncommitted.isEmpty ? "Nothing" : count(state.uncommitted.count, "file"))
             LabeledContent("Not pushed", value: unpushed)
             HStack {
                 Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
-                    .help("Look at the fix worktree again.")
+                    .help("Look at the branch worktree again.")
                 Button("Discard…", systemImage: "trash") { model.askToDiscardFix(pr) }
-                    .help("Remove the fix worktree. The branch stays in PR Patrol's copy of the repository until the next fix session resets it.")
+                    .help("Remove the branch worktree. The branch stays in PR Patrol's copy of the repository until the next session on it resets it.")
                     .disabled(model.hasSession(pr.key))
             }
         }

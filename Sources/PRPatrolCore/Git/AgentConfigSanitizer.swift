@@ -239,10 +239,20 @@ public enum AgentConfigSanitizer {
         }.report
     }
 
+    /// How `apply` keeps the PR's configuration out of a worktree.
+    public enum Containment: Sendable {
+        /// Hides what it removes and replaces from git (skip-worktree). Enough where nothing moves the checkout.
+        case hide
+        /// Also git's sparse checkout, so that a rebase, reset or checkout on the branch keeps configuration out too,
+        /// and doesn't refuse to touch the files put in its place. `patternFile` is the worktree's sparse-checkout
+        /// file, relative to `gitDirectory`. `populate` checks out a worktree added with `--no-checkout`.
+        case sparse(patternFile: String, populate: Bool)
+    }
+
     @discardableResult
     public static func apply(
         git: GitRunner, gitDirectory: URL, worktree: URL, headSha: String, baseSha: String,
-        excluding exclusions: Exclusions = .none
+        excluding exclusions: Exclusions = .none, containment: Containment = .hide
     ) async throws -> Report {
         let head = try await tree(headSha, git: git, gitDirectory: gitDirectory)
         let base = try await tree(baseSha, git: git, gitDirectory: gitDirectory)
@@ -250,6 +260,14 @@ public enum AgentConfigSanitizer {
             try await git.run(["--git-dir", gitDirectory.path, "cat-file", "blob", entry.object])
         }
         let plan = try await plan(head: head, base: base, excluding: exclusions, read: blob)
+        if case .sparse(let patternFile, let populate) = containment {
+            let configuration = (head + base).filter { classify($0.path, isSymlink: $0.isSymlink) != nil }.map(\.path)
+            let patterns = try sparsePatterns(exact: configuration + plan.altered)
+            try SafeDirectory(gitDirectory).write(Data(patterns.utf8), to: patternFile)
+            // A fresh checkout leaves out what the patterns name; `reapply` keeps work in progress as it is.
+            let command = populate ? ["read-tree", "-mu", "HEAD"] : ["sparse-checkout", "reapply"]
+            _ = try await git.run(command, in: worktree)
+        }
         let directory = SafeDirectory(worktree)
         for path in plan.removals { try directory.remove(path) }
         for write in plan.writes {
@@ -262,5 +280,46 @@ public enum AgentConfigSanitizer {
             _ = try await git.run(["update-index", "--skip-worktree", "-z", "--stdin"], in: worktree, input: list)
         }
         return plan.report
+    }
+
+    /// Every kind of path `classify` knows, at any depth. Patterns match regardless of case, as the mirror sets
+    /// `core.ignorecase`.
+    static let sparseNames = [
+        "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENT.md", "GEMINI.md", ".cursorrules", ".mcp.json", "/lsp.json",
+        ".claude/", ".cursor/", ".grok/", ".copilot/", ".agents/", ".codex/", ".claude-plugin/", ".grok-plugin/",
+        "**/.github/copilot-instructions.md", "**/.github/instructions/", "**/.github/hooks/", "**/.github/agents/",
+        "**/.github/skills/", "**/.github/prompts/", "**/.github/copilot/", "**/.github/chatmodes/",
+        "**/.github/extensions/", "**/.github/mcp.json", "**/.github/lsp.json", "**/.vscode/mcp.json",
+        "/\(WorktreeManager.scratch)/",
+    ]
+
+    /// Sparse-checkout patterns (git's non-cone kind, in gitignore syntax) that take everything but agent configuration:
+    /// the names `classify` knows, and `exact` spelled out, for the spellings only its folding catches and the paths
+    /// `apply` replaces for other reasons.
+    static func sparsePatterns(exact: [String]) throws -> String {
+        var lines = ["/*"] + sparseNames.map { "!" + $0 }
+        for path in Set(exact).sorted() {
+            // A pattern is one line, so a path with a line break in it can't be named.
+            guard !path.contains(where: \.isNewline) else {
+                throw GitFailure(message: "Can't keep \(path.debugDescription) out of the checkout: its name has a line break in it.")
+            }
+            lines.append("!/" + escapePattern(path))
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Escapes what gitignore syntax would read as a wildcard, and trailing spaces, which it would drop.
+    static func escapePattern(_ path: String) -> String {
+        var escaped = ""
+        for character in path {
+            if "\\*?[".contains(character) { escaped.append("\\") }
+            escaped.append(character)
+        }
+        var trailing = 0
+        while escaped.hasSuffix(" ") {
+            escaped.removeLast()
+            trailing += 1
+        }
+        return escaped + String(repeating: "\\ ", count: trailing)
     }
 }

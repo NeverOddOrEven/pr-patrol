@@ -420,17 +420,34 @@ public actor RunCoordinator {
         }
     }
 
-    // MARK: Fix sessions
+    // MARK: Sessions on the branch
 
     /// Opens a terminal session in the pull request's fix worktree that grills the user about its open review feedback,
     /// then fixes it, commits and pushes (SPEC §7.4). It isn't a review: it keeps no run record, so it changes nothing
     /// a review decides, and it holds the pull request's one session while it runs.
-    public func startFix(prKey: String) async throws -> TerminalLaunch {
-        let runID = "\(SessionKind.fixPrefix)\(Self.makeID(dependencies.now()))"
+    /// - Parameter overrides: The tool and the orchestrator's model, effort and context, from Run Options. Mode and post
+    ///   mode don't apply: the session is always attended, and posts nothing.
+    public func startFix(prKey: String, overrides: SettingsOverride = SettingsOverride()) async throws -> TerminalLaunch {
+        try await startOnBranch(prKey: prKey, kind: .fix, overrides: overrides)
+    }
+
+    /// Opens a terminal session in the pull request's fix worktree with no task, for the user to direct: to rebase the
+    /// branch, for one. Otherwise as `startFix`.
+    public func startBlank(prKey: String, overrides: SettingsOverride = SettingsOverride()) async throws -> TerminalLaunch {
+        try await startOnBranch(prKey: prKey, kind: .blank, overrides: overrides)
+    }
+
+    /// What a session on the branch takes from Run Options.
+    public static func branchOverrides(_ overrides: SettingsOverride) -> SettingsOverride {
+        SettingsOverride(agent: overrides.agent, orchestrator: overrides.orchestrator, mode: .interactive)
+    }
+
+    private func startOnBranch(prKey: String, kind: SessionKind, overrides: SettingsOverride) async throws -> TerminalLaunch {
+        let runID = "\(kind.idPrefix)\(Self.makeID(dependencies.now()))"
         try reserve(prKey, runID: runID, mode: .interactive)
-        sessions[prKey]?.kind = .fix
+        sessions[prKey]?.kind = kind
         do {
-            return try await prepareFix(prKey: prKey, runID: runID)
+            return try await prepareOnBranch(prKey: prKey, runID: runID, kind: kind, overrides: overrides)
         } catch {
             sessions[prKey] = nil
             emit(.changed)
@@ -443,20 +460,22 @@ public actor RunCoordinator {
         command.split(whereSeparator: \.isWhitespace).joined(separator: " ") == "git push"
     }
 
-    private func prepareFix(prKey: String, runID: String) async throws -> TerminalLaunch {
+    private func prepareOnBranch(
+        prKey: String, runID: String, kind: SessionKind, overrides: SettingsOverride
+    ) async throws -> TerminalLaunch {
         let target = try await target(prKey)
         let (config, pr, repository) = (target.config, target.pr, target.repository)
-        // No harness: a fix session takes the repository's agent settings, and is always attended.
+        // No harness: a session on the branch takes the repository's agent settings, and is always attended.
         let settings = SettingsResolver.resolve(
-            config: config, harness: SettingsOverride(), repository: repository.agentOverrides, run: SettingsOverride(mode: .interactive)
+            config: config, harness: SettingsOverride(), repository: repository.agentOverrides, run: Self.branchOverrides(overrides)
         )
-        let kind = settings.agent.value
-        let agentConfig = config.agents[kind]
-        let location = try await dependencies.discovery.preflight(kind, config: agentConfig)
-        let adapter = AgentAdapters.adapter(for: kind)
+        let agent = settings.agent.value
+        let agentConfig = config.agents[agent]
+        let location = try await dependencies.discovery.preflight(agent, config: agentConfig)
+        let adapter = AgentAdapters.adapter(for: agent)
         let requestedModel = settings.model.value
         let available = requestedModel == nil || !adapter.requiresListedModel
-            ? [] : await dependencies.discovery.models(kind, location: location)
+            ? [] : await dependencies.discovery.models(agent, location: location)
         let model = try adapter.composeModel(
             requestedModel, effort: settings.effort.value, context: settings.context.value, config: agentConfig, available: available
         )
@@ -466,7 +485,9 @@ public actor RunCoordinator {
         let viewer = try await client.viewerLogin()
         let detail = try await client.pullRequestDetails([pr.number], in: pr.ref.repo).first
         let feedback = FeedbackContext.collect(detail: detail, viewer: viewer)
-        guard feedback.openCount > 0 else { throw RunError("There's no open review feedback on this pull request to fix.") }
+        if kind == .fix, feedback.openCount == 0 {
+            throw RunError("There's no open review feedback on this pull request to fix.")
+        }
         // Whose commits are whose decides how fixes are committed. Without it the agent asks.
         let logins = (try? await client.commitAuthors(of: pr.ref)) ?? [:]
         let context = PRContext(
@@ -484,13 +505,14 @@ public actor RunCoordinator {
 
         let worktree = SafeDirectory(prepared.url)
         let push = PushTarget.make(for: pr)
-        let prompt = FixSessionPrompt.render(.init(
+        let prompt = BranchSessionPrompt.render(.init(
             repository: pr.repo, number: pr.number, author: pr.author, isMine: pr.isMine, viewer: viewer,
             worktree: prepared.url.path, branch: prepared.branch, tip: prepared.tip, headSha: prepared.fetched.headSha,
             mergeBase: prepared.fetched.mergeBase, containsHead: prepared.containsHead, reused: prepared.reused,
-            push: push.target, pushProblem: push.problem
-        ))
-        try worktree.write(Data(prompt.utf8), to: FixSessionPrompt.path)
+            push: push.target, pushProblem: push.problem,
+            baseRef: pr.baseRef, baseSha: prepared.fetched.baseSha, status: prepared.status
+        ), kind: kind)
+        try worktree.write(Data(prompt.utf8), to: BranchSessionPrompt.path(for: kind))
         let resolved = config.permissions(for: repository)
         let permissions = LaunchPermissions(resolved)
         let denied = resolved.deniedCommands.filter { !Self.isPushRule($0) }
@@ -503,7 +525,7 @@ public actor RunCoordinator {
         secrets.forEach { redactor.register(secret: $0) }
         let sessionID = adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
         let launch = LaunchRequest(
-            mode: .interactive, worktree: prepared.url.path, prompt: FixSessionPrompt.initialPrompt, model: model,
+            mode: .interactive, worktree: prepared.url.path, prompt: BranchSessionPrompt.initialPrompt(for: kind), model: model,
             effort: settings.effort.value, context: settings.context.value, deniedCommands: denied, permissions: permissions,
             extraArgs: agentConfig.extraArgs, sessionID: sessionID, grok: repository.grok
         )
@@ -513,7 +535,7 @@ public actor RunCoordinator {
         // Kept in the fix worktree, with everything else about the fix, and gone with it.
         let folder = "\(WorktreeManager.scratch)/sessions/\(runID)"
         let record = LaunchRecord(
-            agent: kind, mode: .interactive, executable: location.path, arguments: arguments, model: model,
+            agent: agent, mode: .interactive, executable: location.path, arguments: arguments, model: model,
             effort: settings.effort.value, context: settings.context.value, deniedCommands: denied,
             extraArgs: agentConfig.extraArgs, workingDirectory: prepared.url.path,
             worktreeFiles: (try? adapter.worktreeFiles(deniedCommands: denied, permissions: permissions))?.keys.sorted() ?? []
@@ -718,7 +740,7 @@ public actor RunCoordinator {
     /// The app calls this when a hosted terminal session has exited.
     public func terminalEnded(runID: String, exitStatus: Int32?) async {
         guard let session = sessions.values.first(where: { $0.runID == runID }) else { return }
-        if session.kind == .fix {
+        if session.kind.isOnBranch {
             sessions[session.prKey] = nil
             await cleanUpIfClosed(session.prKey)
             emit(.changed)

@@ -43,6 +43,6 @@ struct Services {
             store: state, worktrees: worktrees, inUse: { await runs.busyPRs() },
             report: { await logger.log(.error, $0) }
         )
-        engine = SyncEngine(store: state, clients: clients, fingerprinter: mirrors, closedHandler: janitor)
+        engine = SyncEngine(store: state, clients: clients, fingerprinter: mirrors, branchChecker: mirrors, closedHandler: janitor)
     }
 }

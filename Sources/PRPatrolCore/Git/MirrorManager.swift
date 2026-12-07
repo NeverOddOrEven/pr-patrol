@@ -13,8 +13,8 @@ struct FileTooLarge: Error {}
 
 /// One full bare clone per repository, shared by its worktrees.
 public actor MirrorManager {
-    private let paths: AppPaths
-    private let git: GitRunner
+    let paths: AppPaths
+    let git: GitRunner
     private let tokens: any TokenProviding
     private let cloneURL: @Sendable (RepoRef) -> String
     private let lock = KeyedLock()
@@ -46,6 +46,8 @@ public actor MirrorManager {
 
     /// Agents have write access to the mirror, so its configuration is rewritten from this
     /// template before git is used on it: a planted filter or proxy would otherwise take effect.
+    /// Sparse checkout applies only to worktrees given patterns (fix worktrees). Files there outside the patterns are
+    /// put in place by the sanitizer, and git is told to expect them rather than show them as changes.
     func restoreConfiguration(of repo: RepoRef) throws {
         let mirror = SafeDirectory(paths.mirror(for: repo))
         let config = """
@@ -58,6 +60,10 @@ public actor MirrorManager {
         \tlogallrefupdates = false
         \thooksPath = /dev/null
         \tfsmonitor = false
+        \tsparseCheckout = true
+        \tsparseCheckoutCone = false
+        [sparse]
+        \texpectFilesOutsideOfPatterns = true
         [remote "origin"]
         \turl = \(cloneURL(repo))
 

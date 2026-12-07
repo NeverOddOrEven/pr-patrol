@@ -41,10 +41,12 @@ the rest is untried in real sessions.
 - Cursor: whether a headless run without `--force` can still write the findings file is unknown.
 - Grok Build: whether `dontAsk` works on the native route is unknown (its docs say `acceptEdits` doesn't).
 
-## Fix sessions (added 2026-12-07)
+## Sessions on the branch: Fix Feedback and Open Session (added 2026-12-07)
 
 - Every agent gets its opening prompt through the same launch arguments as a review's, telling it to read
-  `.prpatrol/fix.md` in place of `.prpatrol/prompt.md`. The deny list is the configured one minus
+  `.prpatrol/fix.md` (Fix Feedback) or `.prpatrol/session.md` (Open Session) in place of `.prpatrol/prompt.md`.
+  Open Session's prompt only orients the agent and has it wait; every CLI's help shows its opening prompt as optional,
+  so a launch with none at all is possible too (not done, and untried). The deny list is the configured one minus
   the plain `git push` entry, so a narrower rule such as `git push --force` still applies. Untried with a real agent.
 - Which commits are the user's: GitHub REST `GET /repos/{owner}/{repo}/pulls/{pull_number}/commits`, `per_page` at
   most 100, at most 250 commits in all; `sha`, and the author's login at top-level `author.login`. `author` is an
@@ -55,6 +57,19 @@ the rest is untried in real sessions.
 - Fixups: `git commit --fixup=<sha>` then `git -c sequence.editor=: rebase -i --autosquash <merge base>`, checked by
   hand on git 2.54 in a worktree of a bare clone with skip-worktree files: the fix folds into the commit, later
   commits keep their authors, and the swapped files stay out of every commit.
+- skip-worktree alone isn't enough once a session rebases: git refuses to check out over a skip-worktree file whose
+  content differs from the index ("Your local changes … would be overwritten"), which is every base-branch instruction
+  file put in place of an older one. So the branch worktree also uses sparse checkout (non-cone patterns that exclude
+  agent configuration, in the worktree's own `info/sparse-checkout`), with `core.sparseCheckout`,
+  `core.sparseCheckoutCone=false` and `sparse.expectFilesOutsideOfPatterns=true` (git 2.37 or later) in the mirror's
+  config. Checked by hand and in tests on git 2.54: a rebase onto a base that changed `CLAUDE.md` goes through, the
+  PR's `.claude/settings.json` never reaches the folder, `git add -A` leaves the files put in place out, patterns
+  match regardless of case with `core.ignorecase`, `git sparse-checkout reapply` keeps work in progress as it is, and
+  review worktrees (no pattern file, so no sparse checkout) behave as before. A rebase conflict in an excluded file
+  is written into the folder with conflict markers and needs `git add --sparse`, so the session is told to stop.
+- Behind and conflicts: `git rev-list --count <head>..<base>`, then `git merge-tree --write-tree -z --name-only
+  --no-messages <base> <head>` (git 2.38 or later): exit 0 for a clean merge, 1 for conflicts, with the tree id
+  then the conflicted paths, NUL-separated. From `git help merge-tree` on git 2.54, and tried on it.
 
 ## Claude Code (verified)
 

@@ -76,6 +76,19 @@ public struct GitRunner: Sendable {
         input: Data? = nil,
         timeout: Duration = .seconds(600)
     ) async throws -> Data {
+        try await answer(arguments, in: directory, credential: credential, input: input, timeout: timeout, answers: [0]).output
+    }
+
+    /// Runs a command whose exit status is part of its answer, such as `merge-tree`, which exits 1 for conflicts.
+    /// Any status outside `answers` is a failure.
+    public func answer(
+        _ arguments: [String],
+        in directory: URL? = nil,
+        credential: GitCredential? = nil,
+        input: Data? = nil,
+        timeout: Duration = .seconds(600),
+        answers: Set<Int32>
+    ) async throws -> (status: Int32, output: Data) {
         var environment = baseEnvironment.filter { !$0.key.hasPrefix("GIT_") && !LoginShell.tokenVariables.contains($0.key) }
         environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
         environment["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -107,12 +120,12 @@ public struct GitRunner: Sendable {
             input: input
         )
         let result = try await runner.run(spec, timeout: timeout)
-        guard result.succeeded else {
+        guard !result.timedOut, answers.contains(result.status) else {
             let command = arguments.first { !$0.hasPrefix("-") && !$0.hasPrefix("/") } ?? "git"
             let detail = result.timedOut ? "timed out" : result.errorText.trimmingCharacters(in: .whitespacesAndNewlines)
             throw GitFailure(message: "git \(command) failed: \(Redactor().redact(detail))")
         }
-        return result.standardOutput
+        return (result.status, result.standardOutput)
     }
 
     public func text(_ arguments: [String], in directory: URL? = nil) async throws -> String {

@@ -86,18 +86,21 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(PushTarget.make(for: pr(headRef: "main", headRepository: "../x")).target == nil)
     }
 
-    private func parameters(push: PushTarget?, containsHead: Bool = true, reused: Bool = false) -> FixSessionPrompt.Parameters {
+    private func parameters(
+        push: PushTarget?, containsHead: Bool = true, reused: Bool = false, baseRef: String = "main", status: BranchStatus? = nil
+    ) -> BranchSessionPrompt.Parameters {
         .init(
             repository: "org/repo", number: 7, author: "someone", isMine: false, viewer: "me", worktree: "/w", branch: "feature",
             tip: "t1p", headSha: "h3ad", mergeBase: "m3rge", containsHead: containsHead, reused: reused,
-            push: push, pushProblem: push == nil ? "the branch name is odd" : nil
+            push: push, pushProblem: push == nil ? "the branch name is odd" : nil,
+            baseRef: baseRef, baseSha: "b4se", status: status
         )
     }
 
     @Test func theSessionGrillsBeforeItFixesAndFoldsFixesOnlyIntoMyCommits() {
         let target = PushTarget(url: "https://github.com/org/repo.git", branch: "feature")
-        let prompt = FixSessionPrompt.render(parameters(push: target))
-        #expect(FixSessionPrompt.initialPrompt.hasPrefix("Grill me"))
+        let prompt = BranchSessionPrompt.render(parameters(push: target), kind: .fix)
+        #expect(BranchSessionPrompt.initialPrompt(for: .fix).hasPrefix("Grill me"))
         #expect(prompt.contains("## 2. Grill me"))
         #expect(prompt.contains("Wait\n  for my go-ahead") || prompt.contains("Wait for my go-ahead"))
         #expect(prompt.contains("git commit --fixup=<that commit>"))
@@ -107,11 +110,33 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(prompt.contains(target.forceCommand(expecting: "h3ad")))
         #expect(prompt.contains("@someone's, not mine"))
         #expect(!prompt.contains("Ask me before you merge or rebase onto it"))
-        #expect(!prompt.contains("earlier fix session"))
+        #expect(!prompt.contains("earlier session"))
+    }
+
+    @Test func aBlankSessionWaitsForMeAndKnowsHowToBringTheBranchUpToDate() {
+        let target = PushTarget(url: "https://github.com/org/repo.git", branch: "feature")
+        let status = BranchStatus(headSha: "t1p", baseSha: "b4se", behind: 3, conflicts: ["a.txt"], conflictCount: 2)
+        let prompt = BranchSessionPrompt.render(parameters(push: target, status: status), kind: .blank)
+        #expect(BranchSessionPrompt.initialPrompt(for: .blank).contains("wait for my instructions"))
+        #expect(BranchSessionPrompt.path(for: .blank) == ".prpatrol/session.md")
+        #expect(prompt.contains("Wait for my instructions"))
+        #expect(!prompt.contains("Grill me"))
+        #expect(prompt.contains("It has 3 commits the branch doesn't. Bringing them in would conflict in `a.txt`, and 1 more."))
+        #expect(prompt.contains("`git rebase b4se`"))
+        #expect(prompt.contains("`git fetch origin 'refs/heads/main'`"))
+        #expect(prompt.contains(target.forceCommand(expecting: "h3ad")))
+        #expect(prompt.contains("Push only when I say so."))
+        #expect(prompt.contains("sparse checkout"))
+    }
+
+    @Test func anOddBaseBranchNameIsNeverPutInACommand() {
+        let prompt = BranchSessionPrompt.render(parameters(push: nil, baseRef: "main';id;'"), kind: .blank)
+        #expect(!prompt.contains("git fetch"))
+        #expect(prompt.contains("`git rebase b4se`"))
     }
 
     @Test func withNowhereSafeToPushTheSessionLeavesPushingToMe() {
-        let prompt = FixSessionPrompt.render(parameters(push: nil, containsHead: false, reused: true))
+        let prompt = BranchSessionPrompt.render(parameters(push: nil, containsHead: false, reused: true), kind: .fix)
         #expect(!prompt.contains("git push"))
         #expect(prompt.contains("Don't push: the branch name is odd"))
         #expect(prompt.contains("Ask me before you merge or rebase onto it"))
@@ -323,14 +348,14 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         let launch = try await world.coordinator.startFix(prKey: world.key())
         let fixWorktree = world.remote.paths.fixWorktree(for: PRRef(repo: world.remote.repo, number: 1))
         #expect(launch.directory == fixWorktree)
-        #expect(launch.arguments.first == FixSessionPrompt.initialPrompt)
+        #expect(launch.arguments.first == BranchSessionPrompt.initialPrompt(for: .fix))
         #expect(launch.arguments.contains("Bash(gh:*)"))
         #expect(!launch.arguments.contains("Bash(git push:*)"))
         #expect(launch.transcript.path.hasPrefix(fixWorktree.appending(path: ".prpatrol/sessions").path))
         #expect(await world.coordinator.openSessions().map(\.kind) == [.fix])
         #expect(SessionKind.of(runID: launch.runID) == .fix)
 
-        let prompt = read(fixWorktree, FixSessionPrompt.path) ?? ""
+        let prompt = read(fixWorktree, BranchSessionPrompt.path(for: .fix)) ?? ""
         #expect(prompt.contains("## 2. Grill me"))
         #expect(prompt.contains("git push 'https://github.com/org/repo.git' 'HEAD:refs/heads/feature'"))
         #expect(read(fixWorktree, ".prpatrol/context/feedback.json")?.contains("Rename this") == true)
@@ -351,5 +376,37 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         let world = try await world(feedback: false)
         await #expect(throws: RunError.self) { try await world.coordinator.startFix(prKey: world.key()) }
         #expect(await world.coordinator.openSessions().isEmpty)
+    }
+
+    @Test func aBlankSessionOpensOnTheBranchWithNoTaskAndNeedsNoFeedback() async throws {
+        let world = try await world(feedback: false)
+        let launch = try await world.coordinator.startBlank(prKey: world.key())
+        let fixWorktree = world.remote.paths.fixWorktree(for: PRRef(repo: world.remote.repo, number: 1))
+        #expect(launch.directory == fixWorktree)
+        #expect(launch.arguments.first == BranchSessionPrompt.initialPrompt(for: .blank))
+        #expect(!launch.arguments.contains("Bash(git push:*)"))
+        #expect(SessionKind.of(runID: launch.runID) == .blank)
+        #expect(await world.coordinator.openSessions().map(\.kind) == [.blank])
+
+        let prompt = read(fixWorktree, BranchSessionPrompt.path(for: .blank)) ?? ""
+        #expect(prompt.contains("Wait for my instructions"))
+        #expect(prompt.contains("The branch has everything on it."))
+        #expect(prompt.contains("git push 'https://github.com/org/repo.git' 'HEAD:refs/heads/feature'"))
+        #expect(read(fixWorktree, BranchSessionPrompt.path(for: .fix)) == nil)
+
+        await world.coordinator.terminalEnded(runID: launch.runID, exitStatus: 0)
+        #expect(await world.coordinator.openSessions().isEmpty)
+        #expect(try await world.state.runs(prKey: world.key()).isEmpty)
+    }
+
+    @Test func runOptionsChooseTheModelButNeverMakeASessionOnTheBranchHeadless() async throws {
+        let world = try await world(feedback: false)
+        let launch = try await world.coordinator.startBlank(prKey: world.key(), overrides: SettingsOverride(
+            orchestrator: OrchestratorOverride(model: "chosen-model"), mode: .headless, postMode: .comment
+        ))
+        #expect(launch.arguments.contains("chosen-model"))
+        #expect(!launch.arguments.contains("-p"))
+        #expect(await world.coordinator.openSessions().map(\.mode) == [.interactive])
+        await world.coordinator.terminalEnded(runID: launch.runID, exitStatus: 0)
     }
 }
