@@ -35,7 +35,7 @@ public struct AgentVerification: Sendable {
     ) async throws -> AgentTrial {
         let agent = config.agents[kind]
         let location = try await discovery.preflight(kind, config: agent)
-        let adapter = AgentAdapters.adapter(for: kind, version: location.version)
+        let adapter = AgentAdapters.adapter(for: kind)
         let folder = FileManager.default.temporaryDirectory
             .appending(path: "prpatrol-verify-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -46,7 +46,7 @@ public struct AgentVerification: Sendable {
             try SafeDirectory(folder).write(data, to: path)
         }
         let requested = agent.orchestrator.model
-        let available = requested == nil ? [] : await discovery.models(kind, location: location)
+        let available = requested == nil || !adapter.requiresListedModel ? [] : await discovery.models(kind, location: location)
         let model = try adapter.composeModel(
             requested, effort: agent.orchestrator.effort, context: agent.orchestrator.context,
             config: agent, available: available
@@ -91,7 +91,7 @@ public struct AgentVerification: Sendable {
 
     /// A Markdown report on one agent. Runs two short sessions unless `sessions` is false.
     public func report(_ kind: AgentKind, config: Config, sessions: Bool = true) async -> String {
-        var adapter = AgentAdapters.adapter(for: kind)
+        let adapter = AgentAdapters.adapter(for: kind)
         var report = "## \(kind.rawValue)\n\n"
         let location: AgentLocation
         do {
@@ -99,7 +99,6 @@ public struct AgentVerification: Sendable {
         } catch {
             return report + "Not usable: \(error.localizedDescription)\n\n"
         }
-        adapter = AgentAdapters.adapter(for: kind, version: location.version)
         report += "- path: `\(location.path)`\n- version: `\(location.version)`\n"
         do {
             _ = try await discovery.preflight(kind, config: config.agents[kind])
@@ -113,8 +112,9 @@ public struct AgentVerification: Sendable {
             currentDirectory: FileManager.default.temporaryDirectory
         ), timeout: .seconds(30))
         report += section("--help", help.map { $0.outputText + $0.errorText } ?? "failed", limit: 30_000)
-        let models = await discovery.models(kind, location: location)
-        report += section("Models", models.isEmpty ? "No list available. Built-in suggestions: \(adapter.fixedModels)" : models.joined(separator: "\n"))
+        let capabilities = await discovery.capabilities(kind, location: location)
+        report += section("Models", capabilities.models?.joined(separator: "\n") ?? "No list available. Built-in suggestions: \(adapter.fixedModels)")
+        report += section("Effort levels", capabilities.efforts?.joined(separator: ", ") ?? "Not listed by the CLI. Built-in suggestions: \(adapter.knownEfforts)")
         guard sessions else { return report }
         do {
             let hello = try await trial(kind, config: config)

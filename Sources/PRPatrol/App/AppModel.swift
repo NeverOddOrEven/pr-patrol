@@ -48,7 +48,10 @@ final class AppModel {
     var shownRun: String?
     /// Sessions on a closed or merged PR that someone has answered for, by run.
     var answeredAboutClosed: Set<String> = []
-    var listedModels: [AgentKind: [String]] = [:]
+    /// Each tool's CLI as found on this machine, with what it says it accepts. A tool with no entry isn't installed.
+    var detectedAgents: [AgentKind: DetectedAgent] = [:]
+    /// False until every tool has been looked for once.
+    var toolsDetected = false
     /// Copilot has no model list to ask for, so what has been used is offered again.
     private(set) var usedCopilotModels: Set<String> = []
     var runOptions: RunOptionsRequest?
@@ -109,6 +112,7 @@ final class AppModel {
         applySleepPolicy()
         await tidyWorktrees()
         await startPolling()
+        subscriptions.append(Task { [weak self] in await self?.detectTools() })
         let states = await store.states()
         // Compared with what was last acted on: a control shows its new value before the save lands.
         var applied = configState
@@ -122,6 +126,7 @@ final class AppModel {
                 await report(state)
                 await scheduler?.reschedule()
                 await reload()
+                await detectTools()
             }
         })
     }
@@ -449,26 +454,57 @@ extension AppModel {
 
 // MARK: - Suggestions for agent settings
 
+struct DetectedAgent: Equatable {
+    var location: AgentLocation
+    var capabilities: AgentCapabilities
+}
+
 extension AppModel {
     func knownModels(for agent: AgentKind) -> [String] {
         let configured = [config.agents[agent].orchestrator.model].compactMap { $0 }
             + config.agents[agent].modelSlugs.map(\.model)
         let fromHarnesses = library.entries.compactMap(\.harness).filter { $0.defaults.agent == agent }.compactMap(\.defaults.model)
-        let listed = (listedModels[agent] ?? []) + (agent == .copilot ? Array(usedCopilotModels) : [])
+        let listed = (detectedAgents[agent]?.capabilities.models ?? []) + (agent == .copilot ? Array(usedCopilotModels) : [])
         return Set(configured + fromHarnesses + AgentAdapters.adapter(for: agent).fixedModels + listed)
             .filter { !$0.isEmpty }.sorted()
     }
 
-    /// Asks the agent's CLI for its models, once; Settings → Agents asks again on Re-detect.
-    func loadModels(for agent: AgentKind) async {
-        guard listedModels[agent] == nil, let discovery = services?.discovery,
-              let location = try? await discovery.locate(agent, config: config.agents[agent])
-        else { return }
-        listedModels[agent] = await discovery.models(agent, location: location)
+    /// Looks for each tool's CLI and reads what it accepts, again only where a different CLI is found.
+    /// Settings → Tools looks afresh on Re-detect.
+    func detectTools() async {
+        guard let discovery = services?.discovery else { return }
+        for agent in AgentKind.allCases {
+            guard let location = try? await discovery.locate(agent, config: config.agents[agent]) else {
+                detectedAgents[agent] = nil
+                continue
+            }
+            guard detectedAgents[agent]?.location != location else { continue }
+            detectedAgents[agent] = DetectedAgent(location: location, capabilities: await discovery.capabilities(agent, location: location))
+        }
+        toolsDetected = true
     }
 
-    func knownEfforts(for agent: AgentKind) -> [String] {
-        AgentAdapters.adapter(for: agent).knownEfforts
+    /// The tools to choose between: the installed ones, and the one already chosen even if it isn't.
+    func toolChoices(selected: AgentKind?) -> [AgentKind] {
+        AgentKind.allCases.filter { !toolsDetected || detectedAgents[$0] != nil || $0 == selected }
+    }
+
+    func toolLabel(_ agent: AgentKind) -> String {
+        toolsDetected && detectedAgents[agent] == nil ? "\(agent.rawValue) (not installed)" : agent.rawValue
+    }
+
+    private func effortQuery(for agent: AgentKind, model: String?) -> EffortQuery {
+        EffortQuery(model: model, capabilities: detectedAgents[agent]?.capabilities ?? .init(), config: config.agents[agent])
+    }
+
+    func knownEfforts(for agent: AgentKind, model: String?) -> [String] {
+        AgentAdapters.adapter(for: agent).efforts(for: effortQuery(for: agent, model: model))
+    }
+
+    /// Nil until the CLI has been looked at, so that nothing is said about it before then.
+    func effortNotice(for agent: AgentKind, model: String?, effort: String) -> EffortNotice? {
+        guard detectedAgents[agent] != nil else { return nil }
+        return AgentAdapters.adapter(for: agent).effortNotice(effort, for: effortQuery(for: agent, model: model))
     }
 
     func knownContexts(for agent: AgentKind) -> [String] {

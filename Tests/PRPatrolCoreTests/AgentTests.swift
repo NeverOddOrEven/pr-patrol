@@ -39,7 +39,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     }
 
     @Test func legacyCursorArguments() throws {
-        let legacy = CursorAdapter(flavour: .legacy)
+        let legacy = CursorAdapter()
         #expect(try legacy.arguments(request(.interactive, session: nil)) == ["--force", "--model", "m", "--extra", "go"])
         #expect(try legacy.arguments(request(.headless, session: nil)) == [
             "-p", "--output-format", "stream-json", "--workspace", "/w", "--trust", "--force", "--model", "m", "--extra", "go",
@@ -48,7 +48,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     }
 
     @Test func grokBuildArgumentsKeepThePromptAwayFromFlagsThatTakeOptionalValues() throws {
-        let grok = CursorAdapter(flavour: .grok)
+        let grok = GrokAdapter()
         #expect(grok.preassignsSessionID)
         #expect(try grok.arguments(request(.interactive)) == [
             "go", "--session-id", "S", "--always-approve", "--model", "m", "--effort", "high",
@@ -67,14 +67,14 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
 
     @Test func grokBuildNeverTrustsAPullRequestsFolder() throws {
         for mode in [SessionMode.interactive, .headless] {
-            let arguments = try CursorAdapter(flavour: .grok).arguments(request(mode))
+            let arguments = try GrokAdapter().arguments(request(mode))
             #expect(!arguments.contains("--trust"))
             #expect(!arguments.contains("--trust-folder"))
         }
     }
 
     @Test func grokBuildTakesTrustHardeningAndASandboxOnlyWhenAsked() throws {
-        let grok = CursorAdapter(flavour: .grok)
+        let grok = GrokAdapter()
         var asked = request(.headless)
         asked.grok = GrokSettings(trust: true, hardened: true, sandbox: "strict")
         for arguments in [try grok.arguments(asked), try grok.resumeArguments(sessionID: "OLD", asked)] {
@@ -92,36 +92,36 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     @Test func theLegacyAndOtherAgentsIgnoreGrokSettings() throws {
         var asked = request(.headless)
         asked.grok = GrokSettings(trust: true, hardened: true, sandbox: "strict")
-        #expect(try CursorAdapter(flavour: .legacy).arguments(asked) == (try CursorAdapter(flavour: .legacy).arguments(request(.headless))))
+        #expect(try CursorAdapter().arguments(asked) == (try CursorAdapter().arguments(request(.headless))))
         #expect(try ClaudeAdapter().arguments(asked) == (try ClaudeAdapter().arguments(request(.headless))))
     }
 
     @Test func grokBuildRefusesADeniedCommandItWouldSplitOrCannotExpress() {
         var asked = request(.headless)
         asked.deniedCommands = ["a,b"]
-        #expect(throws: AgentError.self) { try CursorAdapter(flavour: .grok).arguments(asked) }
+        #expect(throws: AgentError.self) { try GrokAdapter().arguments(asked) }
         asked.deniedCommands = ["a\nb"]
-        #expect(throws: AgentError.self) { try CursorAdapter(flavour: .grok).arguments(asked) }
+        #expect(throws: AgentError.self) { try GrokAdapter().arguments(asked) }
     }
 
     @Test func grokBuildRefusesValuesThatLookLikeFlags() {
-        #expect(throws: AgentError.self) { try CursorAdapter(flavour: .grok).arguments(request(.headless, model: "--yolo")) }
-        #expect(throws: AgentError.self) { try CursorAdapter(flavour: .grok).arguments(request(.headless, effort: "--yolo")) }
-        #expect(throws: AgentError.self) { try CursorAdapter(flavour: .grok).resumeArguments(sessionID: "--yolo", request(.interactive)) }
+        #expect(throws: AgentError.self) { try GrokAdapter().arguments(request(.headless, model: "--yolo")) }
+        #expect(throws: AgentError.self) { try GrokAdapter().arguments(request(.headless, effort: "--yolo")) }
+        #expect(throws: AgentError.self) { try GrokAdapter().resumeArguments(sessionID: "--yolo", request(.interactive)) }
     }
 
     @Test func grokBuildHasNoContextAndDeniesThroughFlagsNotAProjectFile() throws {
-        let grok = CursorAdapter(flavour: .grok)
+        let grok = GrokAdapter()
         #expect(try grok.composeModel("grok-4.6", effort: "high", context: "default", config: AgentConfig(), available: []) == "grok-4.6")
         #expect(try grok.composeModel(nil, effort: "high", context: "default", config: AgentConfig(), available: []) == nil)
         #expect(throws: AgentError.self) { try grok.composeModel("grok-4.6", effort: "high", context: "1m", config: AgentConfig(), available: []) }
         #expect(try grok.worktreeFiles(deniedCommands: denied).isEmpty)
         #expect(grok.authArguments == nil)
-        #expect(grok.modelListArguments == nil)
+        #expect(grok.modelListArguments == ["models"])
     }
 
     @Test func grokBuildMessageStreamsGiveTheModelSessionAndFinalText() {
-        let grok = CursorAdapter(flavour: .grok)
+        let grok = GrokAdapter()
         var outcome = HeadlessOutcome()
         _ = grok.consume(Data(#"{"type":"system","subtype":"init","session_id":"abc","model":"grok-4.6"}"#.utf8), into: &outcome)
         _ = grok.consume(Data(#"{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"abc"}"#.utf8), into: &outcome)
@@ -133,18 +133,20 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         #expect(outcome.errorMessage == "error_max_turns")
     }
 
-    @Test func theFlavourComesFromTheVersionTheCLIReports() {
-        #expect(CursorAdapter.Flavour.of(version: "grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]") == .grok)
-        #expect(CursorAdapter.Flavour.of(version: "2.1.0") == .grok)
-        #expect(CursorAdapter.Flavour.of(version: "2025.10.28-abc") == .legacy)
-        #expect(CursorAdapter.Flavour.of(version: "") == .legacy)
-        #expect((AgentAdapters.adapter(for: .cursor, version: "2025.10.28") as? CursorAdapter)?.flavour == .legacy)
-        #expect((AgentAdapters.adapter(for: .cursor, version: "grok 2.0.9") as? CursorAdapter)?.flavour == .grok)
-        #expect((AgentAdapters.adapter(for: .cursor) as? CursorAdapter)?.flavour == .grok)
+    @Test func grokBuildIsToldFromCursorByTheVersionTheCLIReports() {
+        #expect(GrokAdapter.isGrokBuild(version: "grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]"))
+        #expect(GrokAdapter.isGrokBuild(version: "2.1.0"))
+        #expect(!GrokAdapter.isGrokBuild(version: "2025.10.28-abc"))
+        #expect(!GrokAdapter.isGrokBuild(version: "2026.12.04-3564be9"))
+        #expect(!GrokAdapter.isGrokBuild(version: ""))
+        #expect(AgentAdapters.adapter(for: .cursor) is CursorAdapter)
+        #expect(AgentAdapters.adapter(for: .grok) is GrokAdapter)
+        #expect(AgentAdapters.adapter(for: .cursor).executableNames == ["cursor-agent", "agent"])
+        #expect(AgentAdapters.adapter(for: .grok).executableNames.first == "grok")
     }
 
     @Test func cursorDeniesThroughAProjectFile() throws {
-        let file = try #require(try CursorAdapter(flavour: .legacy).worktreeFiles(deniedCommands: denied)[".cursor/cli.json"])
+        let file = try #require(try CursorAdapter().worktreeFiles(deniedCommands: denied)[".cursor/cli.json"])
         let json = try #require(try JSONSerialization.jsonObject(with: file) as? [String: [String: [String]]])
         #expect(json["permissions"]?["deny"] == ["Shell(gh)", "Shell(git push)"])
     }
@@ -152,7 +154,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     @Test func cursorComposesSlugsAndBlocksUnlistedOnes() throws {
         var config = AgentConfig()
         config.modelSlugs = [ModelSlug(model: "big", effort: "high", slug: "big-thinking-high")]
-        let adapter = CursorAdapter(flavour: .legacy)
+        let adapter = CursorAdapter()
         let listed = ["big-thinking-high", "small"]
         #expect(try adapter.composeModel("big", effort: "high", context: "default", config: config, available: listed) == "big-thinking-high")
         #expect(try adapter.composeModel("small", effort: "high", context: "default", config: config, available: listed) == "small")
@@ -162,16 +164,19 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         #expect(try adapter.composeModel("big", effort: "low", context: "default", config: config, available: []) == "big")
     }
 
-    @Test func cursorIdentity() {
-        let adapter = CursorAdapter()
-        #expect(adapter.identityProblem(name: "cursor-agent", version: "2025.10.28-abc", about: "") == nil)
-        #expect(adapter.identityProblem(name: "agent", version: "2025.10.28", about: "Cursor CLI") == nil)
-        #expect(adapter.identityProblem(name: "agent", version: "3.1", about: "Some other agent")?.contains("doesn't identify") == true)
-        #expect(adapter.identityProblem(name: "grok", version: "grok 2.0.9", about: "") == nil)
-        #expect(adapter.identityProblem(name: "agent", version: "grok 2.0.4", about: "") == nil)
-        #expect(adapter.identityProblem(name: "grok", version: "1.4", about: "")?.contains("isn't the Grok Build") == true)
+    @Test func cursorAndGrokBuildEachClaimOnlyTheirOwnCLI() {
+        let cursor = CursorAdapter()
+        #expect(cursor.identityProblem(name: "cursor-agent", version: "2025.10.28-abc", about: "") == nil)
+        #expect(cursor.identityProblem(name: "agent", version: "2025.10.28", about: "Cursor CLI") == nil)
+        #expect(cursor.identityProblem(name: "agent", version: "3.1", about: "Some other agent")?.contains("doesn't identify") == true)
+        #expect(cursor.identityProblem(name: "agent", version: "grok 2.0.4", about: "")?.contains("is Grok Build") == true)
+        let grok = GrokAdapter()
+        #expect(grok.identityProblem(name: "grok", version: "grok 2.0.9", about: "") == nil)
+        #expect(grok.identityProblem(name: "grok", version: "1.4", about: "")?.contains("isn't the Grok Build") == true)
+        #expect(grok.identityProblem(name: "cursor-agent", version: "2026.12.04-3564be9", about: "")?.contains("isn't the Grok Build") == true)
         // After the migration the old name can be the new program.
-        #expect(adapter.identityProblem(name: "cursor-agent", version: "grok 2.0.4", about: "") == nil)
+        #expect(grok.identityProblem(name: "cursor-agent", version: "grok 2.0.4", about: "") == nil)
+        #expect(cursor.identityProblem(name: "cursor-agent", version: "grok 2.0.4", about: "")?.contains("is Grok Build") == true)
     }
 
     @Test func copilotArguments() throws {
@@ -246,7 +251,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
 
     @Test func parsesCursorModelLists() {
         let output = "Available models\n\n  auto - Auto\n  gpt-5 - GPT 5\n  sonnet-4.5-thinking (current)\nTip: use --model\n"
-        #expect(CursorAdapter(flavour: .legacy).models(fromList: output) == ["auto", "gpt-5", "sonnet-4.5-thinking"])
+        #expect(CursorAdapter().models(fromList: output) == ["auto", "gpt-5", "sonnet-4.5-thinking"])
     }
 
     @Test func explainsDisabledHeadlessMode() {

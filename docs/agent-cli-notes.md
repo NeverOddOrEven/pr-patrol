@@ -3,13 +3,13 @@
 What PR Patrol relies on in each CLI, and how sure of it we are (SPEC §7.4). All of an
 agent's flags live in its adapter under `Sources/PRPatrolCore/Agents/`.
 
-Last checked 2026-12-07 (headless runs of all three, below); instruction loading 2026-12-06; the rest 2026-12-04.
+Last checked 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
 
 | Agent | Status |
 |---|---|
 | Claude Code | **Verified** against 2.1.337 on macOS: `make verify-agents` (trial and denial) and a full headless review through the run pipeline, 2026-12-07 |
-| Cursor, legacy `cursor-agent` | **Headless verified** against 2026.12.04-3564be9 (free plan, model `auto`), 2026-12-07: trial, denial through `.cursor/cli.json`, and a full headless review. Interactive and resume untried |
-| Cursor, Grok Build | **Unverified.** Documentation only; not installed |
+| Cursor (`cursor-agent`) | **Headless verified** against 2026.12.04-3564be9 (free plan, model `auto`), 2026-12-07: trial, denial through `.cursor/cli.json`, and a full headless review. Interactive and resume untried |
+| Grok Build (`grok`) | **Unverified.** Documentation only. 2.0.13 was installed on 2026-12-07 but not signed in: found, identified and asked for its models and help, never run |
 | Copilot | **Headless verified** against 1.0.121 and 1.0.122, 2026-12-07: trial, denial, and a full headless review. Interactive and resume untried |
 
 The full headless review is the gated `LiveAgentTests` suite: it polls a sandbox repository, runs the agent on a pull
@@ -60,11 +60,13 @@ denied-command test. The report holds raw CLI output, so check it before sharing
 by `cursor-agent update --channel grok` and reversed by `cursor-agent update --channel cursor`.
 The old CLI's documentation could no longer be read.
 
-PR Patrol now drives **both**, choosing by the version the binary reports: `grok …` or a version
-starting `2.` is Grok Build; anything else (a date such as `2025.10.28`) is the old `cursor-agent`.
-Candidates are looked for in the order `grok`, `cursor-agent`, `agent`, and `agent` must say
-"cursor" or "grok" in its version or `about` output. After `cursor-agent update --channel grok`
-the old names may or may not be the new program; the version decides.
+PR Patrol drives **both, as two separate agents** (`cursor` and `grok`, since 2026-12-07: both can be
+installed side by side, and were here). The version a binary reports says which it is: `grok …` or a
+version starting `2.` is Grok Build; anything else (a date such as `2025.10.28`) is `cursor-agent`.
+`cursor` looks for `cursor-agent`, then `agent`, and takes neither if it is Grok Build; `agent` must
+also say "cursor" in its version or `about` output. `grok` looks for `grok`, then `agent` and
+`cursor-agent`, and takes only Grok Build: after `cursor-agent update --channel grok` the old names
+may be the new program. Each agent has its own `agents.<name>` settings.
 
 ### Grok Build (as PR Patrol runs it; researched 2026-12-06 from documentation, **nothing run locally**)
 
@@ -96,9 +98,14 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
   folder, and the folder is a worktree whose content a pull request chose. So `--trust` is passed only where a repository
   sets `repositories[].grok.trust: true` (decided 2026-12-07); the default is that a headless Grok review may not read
   the base branch's `AGENTS.md`. Each worktree path is new, so grants accumulate in `~/.grok/trusted_folders.toml`.
-- **No context flag, no sign-in check, no parsed model list.** Context is a per-model property in its config, so
-  any context other than `default` is refused. There is no `auth status`; `grok models` exists but its output is
-  undocumented, so it isn't parsed. A signed-out run fails with the CLI's own error.
+- **No context flag, no sign-in check.** Context is a per-model property in its config, so any context other than
+  `default` is refused. There is no `auth status`, so a signed-out run fails with the CLI's own error.
+- **Models:** `grok models` (2.0.13) prints `Default model: <id>` and, under `Available models:`, one id a line
+  with `*` on the current one; PR Patrol offers those ids. Signed out it prints `You are not authenticated.` and
+  lists only `default`, which PR Patrol shows as a note beside the list. The signed-in form hasn't been seen.
+- **Effort:** `--reasoning-effort <EFFORT>` (alias `--effort`); neither `--help` nor the reference names the
+  levels. PR Patrol's record of them per model comes from xAI's API page, on the assumption that Grok Build
+  passes the level through (see "Effort levels" below).
 - **Not used:** `--force`, `--workspace` and `stream-json` are not in the public CLI definition (a third-party summary says
   aliases exist; not relied on). `--trust` is hidden from `--help`.
 - **Environment:** `XAI_API_KEY` is the API-key fallback and `GROK_HOME` moves `~/.grok`. Login credentials sit in
@@ -115,7 +122,7 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
   project `.grok/sandbox.toml` is removed from the worktree. **Try each on the sandbox repository before relying on it.**
 - Re-check `grok --help` once it is installed; the public repository may lag the shipped binary.
 
-### Legacy `cursor-agent` (headless verified 2026-12-07 against 2026.12.04-3564be9)
+### `cursor-agent` (headless verified 2026-12-07 against 2026.12.04-3564be9)
 
 | Use | Arguments |
 |---|---|
@@ -130,7 +137,12 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
 - `--list-models` lists slugs such as `auto`, `claude-4.6-sonnet-medium-thinking` and `claude-fable-5-2-high`; the
   stream's `init` reports the model as `Auto` when `auto` is chosen.
 - Whether interactive mode needs `--force` is unconfirmed.
-- Effort and context are encoded in model slugs: map them with `agents.cursor.modelSlugs`.
+- Effort and context are encoded in model slugs. Most models are listed once for each effort
+  (`claude-opus-5-5-low` … `-max`, some with `-fast` after it), so for a model and an effort PR Patrol uses
+  `<model>-<effort>` when that is listed, and offers as efforts only the ones listed that way. Anything else
+  (`gpt-5.5-extra-high`, `claude-opus-5-thinking-high`) is chosen by its full slug or mapped with
+  `agents.cursor.modelSlugs`. The list's closing tip says parameterised models also take
+  `'<model>[context=1m,effort=high,fast=false]'`; PR Patrol doesn't compose that form.
 - The stream is read as the same `system`/`assistant`/`result` events as Claude's.
 - Detection of an administrator disabling headless mode matches on wording that is a guess.
 
@@ -162,12 +174,38 @@ and `copilot --help` (1.0.121):
   `assistant.message` carries `data.content` (the final one has `phase: final_answer`) and `data.model`. PR Patrol
   takes the last non-empty `assistant.message` as the final message, and still searches every event for a
   `prpatrol-findings` block. The normal path is the `findings.json` file.
-- No non-interactive login check or model list is documented (`copilot help` lists topics, not models).
+- No non-interactive login check is documented. Models: `copilot help config` lists the values of the `model`
+  setting, which PR Patrol offers (custom and local models aren't among them). Effort: `--help` lists the values of
+  `--reasoning-effort` and says the supported ones depend on the model, but nothing outside the interactive
+  `/model` picker says which (see "Effort levels" below).
 - `--trust-folder` is deliberately not passed: it would trust a folder's hooks and MCP servers.
   Interactive sessions may ask about folder trust.
 - Copilot also reads `GEMINI.md`, so review worktrees take that file from the base branch too.
 - It prefers `COPILOT_GITHUB_TOKEN` for its own login; PR Patrol leaves that variable alone
   unless it holds PR Patrol's token. `GH_TOKEN` and `GITHUB_TOKEN` are removed.
+
+## Effort levels (checked 2026-12-07)
+
+What PR Patrol offers and checks for a model's effort, in the order it trusts them:
+
+1. **The CLI itself.** `cursor-agent --list-models` names a model once per effort. Copilot refuses any effort when
+   it picks the model (`auto`, or none). The levels an option accepts at all are read from `--help`: Claude Code's
+   `--effort` line and Copilot's `[possible values: …]`.
+2. **`agents.<agent>.modelEfforts`** in config.yaml: the user's own record, for a new model or a wrong entry below.
+3. **`ModelEffortCatalog.swift`**, PR Patrol's record of the documentation:
+   - Claude Code, from [model configuration](https://code.claude.com/docs/en/model-config#adjust-effort-level): Fable
+     models, Opus 5.5, Sonnet 5.5, Haiku 5.5, Opus 5, Sonnet 5, Opus 4.8 and Opus 4.7 take `low`, `medium`, `high`,
+     `xhigh`, `max`; Opus 4.6 and Sonnet 4.6 take `low`, `medium`, `high`, `max`; other models take none. A level the
+     model doesn't take runs as the highest one at or below it. The aliases are recorded as the Anthropic API
+     resolves them.
+   - Grok Build, from xAI's [reasoning page](https://docs.grok.com/developers/model-capabilities/text/reasoning),
+     which is about the API: `grok-4.7` and `grok-4.6` take `low`, `medium`, `high`, `xhigh`; `grok-4.5` takes `low`,
+     `medium`, `high`; `grok-4.3` takes `none`, `low`, `medium`. Unconfirmed for the CLI.
+   - Copilot: none recorded. GitHub's [supported models](https://docs.github.com/en/copilot/reference/ai-models/supported-models)
+     says which models have a reasoning level to choose, not which levels. The servers decide per model; starting
+     the CLI as an ACP server reports nothing about models before a session exists.
+
+Where none of the three knows the model, every level the CLI lists is offered and the choice is marked as unchecked.
 
 ## What each agent reads from a repository (checked 2026-12-06)
 

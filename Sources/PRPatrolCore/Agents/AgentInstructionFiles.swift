@@ -67,6 +67,7 @@ public enum AgentInstructionFiles {
         case .claude: claude
         case .cursor: cursor
         case .copilot: copilot
+        case .grok: grok
         }
     }
 
@@ -106,21 +107,32 @@ public enum AgentInstructionFiles {
         parentFiles: ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]
     )
 
-    // The Cursor CLI's documentation now redirects to docs.grok.com, and its successor reads the files below.
-    // The old `cursor-agent` is undocumented; `.cursorrules` is what PR Patrol's adapter has assumed for it.
+    // Grok Build's documentation, at docs.grok.com.
+    private static let grokRepository: [AgentInstructionSources.Entry] = [
+        .init("AGENTS.md", example: "app/AGENTS.md"),
+        .init("AGENT.md", example: "AGENT.md"),
+        .init("CLAUDE.md", example: "app/CLAUDE.md"),
+        .init("CLAUDE.local.md"),
+        .init(".claude/CLAUDE.md"),
+        .init(".cursor/rules/*.md", example: ".cursor/rules/style.md", note: "Not in sub-folders. `.mdc` is not loaded."),
+        .init(".claude/rules/*.md", example: ".claude/rules/style.md", note: "Not in sub-folders."),
+        .init(".grok/rules/*.md", example: ".grok/rules/style.md", note: "Not in sub-folders."),
+    ]
+
+    static let grok = AgentInstructionSources(
+        agent: .grok, verifiedLocally: false,
+        repository: grokRepository,
+        imports: nil,
+        parents: .toGitRoot,
+        userLevel: ["~/.grok/rules/", "~/.claude/rules/", "~/.cursor/rules/"],
+        parentFiles: []
+    )
+
+    // `cursor-agent` is undocumented: the Cursor CLI's documentation redirects to docs.grok.com. This takes it to
+    // read what Grok Build is documented to, and `.cursorrules`, which PR Patrol's adapter has always assumed.
     static let cursor = AgentInstructionSources(
         agent: .cursor, verifiedLocally: false,
-        repository: [
-            .init("AGENTS.md", example: "app/AGENTS.md"),
-            .init("AGENT.md", example: "AGENT.md", note: "Grok Build only."),
-            .init("CLAUDE.md", example: "app/CLAUDE.md"),
-            .init("CLAUDE.local.md"),
-            .init(".claude/CLAUDE.md"),
-            .init(".cursor/rules/*.md", example: ".cursor/rules/style.md", note: "Not in sub-folders. `.mdc` is not loaded by the new CLI."),
-            .init(".claude/rules/*.md", example: ".claude/rules/style.md", note: "Not in sub-folders."),
-            .init(".grok/rules/*.md", example: ".grok/rules/style.md", note: "Not in sub-folders."),
-            .init(".cursorrules", load: .unstated, note: "Assumed for the old `cursor-agent`; not documented."),
-        ],
+        repository: grokRepository + [.init(".cursorrules", load: .unstated, note: "Assumed; not documented.")],
         imports: nil,
         parents: .toGitRoot,
         userLevel: ["~/.grok/rules/", "~/.claude/rules/", "~/.cursor/rules/"],

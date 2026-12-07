@@ -129,7 +129,7 @@ struct InstructionDetail: View {
     }
 
     private func description(of file: AgentConfigSanitizer.Report.Inherited) -> String {
-        var text = "\(file.path) — read by \(file.readBy.isEmpty ? "no known agent" : file.readBy.map(\.rawValue).joined(separator: ", "))"
+        var text = "\(file.path) — read by \(file.readBy.isEmpty ? "no known tool" : file.readBy.map(\.rawValue).joined(separator: ", "))"
         if let skipped = file.skipped { text += " — not loaded: \(skipped == .tooLarge ? "too large" : "a link that leaves the repository")" }
         switch file.excluded {
         case .chosen: text += " — switched off for this run"

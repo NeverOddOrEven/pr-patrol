@@ -154,11 +154,12 @@ public enum BriefingBuilder {
     /// What the agent will be asked and given for a PR, using what the last poll stored.
     public static func make(
         pr: PRRecord, harness: Harness, settings: ResolvedSettings, config: Config, paths: AppPaths,
-        mirrors: MirrorManager, agentVersion: String? = nil, excluding exclusions: AgentConfigSanitizer.Exclusions = .none,
+        mirrors: MirrorManager, listedModels: [String] = [],
+        excluding exclusions: AgentConfigSanitizer.Exclusions = .none,
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) async -> ReviewBriefing {
         let kind = settings.agent.value
-        let adapter = AgentAdapters.adapter(for: kind, version: agentVersion)
+        let adapter = AgentAdapters.adapter(for: kind)
         let worktree = paths.worktree(for: pr.ref)
 
         var analysis: InstructionAnalysis?
@@ -178,7 +179,7 @@ public enum BriefingBuilder {
         ))
         let launch = launchRecord(
             adapter: adapter, settings: settings, config: config, worktree: worktree, sessionID: "<session id>",
-            executable: nil, grok: config.repositories.first { RepoRef($0).key == pr.repoKey }?.grok ?? .init()
+            executable: nil, listedModels: listedModels, grok: config.repositories.first { RepoRef($0).key == pr.repoKey }?.grok ?? .init()
         )
         return ReviewBriefing(
             harnessID: harness.id, harnessName: harness.name, postMode: settings.postMode.value, prompt: prompt, launch: launch, analysis: analysis,
@@ -190,13 +191,14 @@ public enum BriefingBuilder {
     /// The launch line for resolved settings. `executable` is the found binary, once there is one.
     public static func launchRecord(
         adapter: any AgentAdapter, settings: ResolvedSettings, config: Config, worktree: URL, sessionID: String?,
-        executable: String?, composedModel: String? = nil, grok: GrokSettings = .init()
+        executable: String?, composedModel: String? = nil, listedModels: [String] = [], grok: GrokSettings = .init()
     ) -> LaunchRecord {
         let kind = adapter.kind
         let agentConfig = config.agents[kind]
         let model = composedModel
             ?? ((try? adapter.composeModel(
-                settings.model.value, effort: settings.effort.value, context: settings.context.value, config: agentConfig, available: []
+                settings.model.value, effort: settings.effort.value, context: settings.context.value, config: agentConfig,
+                available: adapter.requiresListedModel ? listedModels : []
             )) ?? settings.model.value)
         let request = LaunchRequest(
             mode: settings.mode.value, worktree: worktree.path, model: model, effort: settings.effort.value,

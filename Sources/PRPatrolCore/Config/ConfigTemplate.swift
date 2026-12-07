@@ -41,12 +41,13 @@ enum ConfigTemplate {
       trackAllFeedback: true
 
     agents:
-      default: cursor                     # cursor | claude | copilot
+      default: cursor                     # cursor | claude | copilot | grok
       claude:
         binary: auto                      # or a full path
         orchestrator: { effort: high, context: default }   # add model: to pin one
         extraArgs: []
         timeoutMinutes: 60                # headless only
+        modelEfforts: []                  # - { model: "claude-opus-6*", efforts: [low, medium, high] }
       cursor:
         binary: auto
         orchestrator: { effort: high, context: default }
@@ -54,6 +55,11 @@ enum ConfigTemplate {
         timeoutMinutes: 60
         modelSlugs: []                    # - { model: x, effort: high, context: default, slug: x-high }
       copilot:
+        binary: auto
+        orchestrator: { effort: high, context: default }
+        extraArgs: []
+        timeoutMinutes: 60
+      grok:
         binary: auto
         orchestrator: { effort: high, context: default }
         extraArgs: []

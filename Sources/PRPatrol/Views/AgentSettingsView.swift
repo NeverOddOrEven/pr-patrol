@@ -8,8 +8,8 @@ struct AgentSettings: View {
 
     var body: some View {
         Section {
-            Picker("Default agent", selection: model.binding(\.agents.defaultAgent)) {
-                ForEach(AgentKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Picker("Default tool", selection: model.binding(\.agents.defaultAgent)) {
+                ForEach(model.toolChoices(selected: model.config.agents.defaultAgent), id: \.self) { Text(model.toolLabel($0)).tag($0) }
             }
             CommitField(
                 "Denied commands", value: model.config.agents.deniedCommands.joined(separator: ", ")
@@ -18,7 +18,7 @@ struct AgentSettings: View {
                 model.update { $0.agents.deniedCommands = commands }
             }
         } footer: {
-            Text("Agents have full shell access. Denying commands adds friction; it isn't a security boundary.")
+            Text("Only installed tools can be chosen. Agents have full shell access: denying commands adds friction, and isn't a security boundary.")
         }
         ForEach(AgentKind.allCases, id: \.self) { kind in
             AgentSection(kind: kind, detection: detections[kind])
@@ -32,7 +32,7 @@ struct AgentSettings: View {
             }
             Button("Open config.yaml") { model.openConfigFile() }
         } footer: {
-            Text("Extra arguments, timeouts, and Cursor model slugs are edited in config.yaml.")
+            Text("Extra arguments, timeouts, Cursor model slugs, and the effort levels of models PR Patrol doesn't know (modelEfforts) are edited in config.yaml.")
         }
         .task(id: Key(generation: generation, binaries: AgentKind.allCases.map { model.config.agents[$0].binary })) {
             await detect()
@@ -51,11 +51,15 @@ struct AgentSettings: View {
             do {
                 let location = try await discovery.locate(kind, config: model.config.agents[kind])
                 detections[kind] = .found(location)
-                model.listedModels[kind] = await discovery.models(kind, location: location)
+                model.detectedAgents[kind] = DetectedAgent(
+                    location: location, capabilities: await discovery.capabilities(kind, location: location)
+                )
             } catch {
                 detections[kind] = .missing(error.localizedDescription)
+                model.detectedAgents[kind] = nil
             }
         }
+        model.toolsDetected = true
     }
 }
 
@@ -92,9 +96,14 @@ private struct AgentSection: View {
                 }
             }
             LabeledContent("Effort") {
-                CommitSuggestion("high", value: config.orchestrator.effort, suggestions: model.knownEfforts(for: kind)) { text in
+                CommitSuggestion(
+                    "high", value: config.orchestrator.effort, suggestions: model.knownEfforts(for: kind, model: config.orchestrator.model)
+                ) { text in
                     change { $0.orchestrator.effort = text.isEmpty ? "high" : text }
                 }
+            }
+            if let notice = model.effortNotice(for: kind, model: config.orchestrator.model, effort: config.orchestrator.effort) {
+                EffortNoticeLabel(notice: notice)
             }
             LabeledContent("Context") {
                 CommitSuggestion("default", value: config.orchestrator.context, suggestions: model.knownContexts(for: kind)) { text in
@@ -114,6 +123,7 @@ private struct AgentSection: View {
         case .claude: "Claude Code"
         case .cursor: "Cursor (not yet verified)"
         case .copilot: "GitHub Copilot (not yet verified)"
+        case .grok: "Grok Build (not yet verified)"
         }
     }
 

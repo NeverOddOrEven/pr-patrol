@@ -53,17 +53,26 @@ public struct HeadlessOutcome: Equatable, Sendable {
 /// All knowledge of one agent CLI's flags and output (SPEC §7.4).
 public protocol AgentAdapter: Sendable {
     var kind: AgentKind { get }
+    /// What the CLI is called in messages.
+    var displayName: String { get }
     /// Names to look for on the PATH, in order.
     var executableNames: [String] { get }
     /// Whether PR Patrol chooses the session ID rather than reading it from the output.
     var preassignsSessionID: Bool { get }
+    /// Effort levels to offer when the CLI's help doesn't list them.
     var knownEfforts: [String] { get }
     var knownContexts: [String] { get }
     /// Models to suggest when the CLI can't list them.
     var fixedModels: [String] { get }
     var versionArguments: [String] { get }
     var authArguments: [String]? { get }
+    /// A command whose output names the models to offer.
     var modelListArguments: [String]? { get }
+    /// Whether a run's model has to be one of those the CLI lists.
+    var requiresListedModel: Bool { get }
+    var helpArguments: [String] { get }
+    /// The option whose help lists the effort levels, if there is one.
+    var effortOption: String? { get }
 
     /// Why a candidate found under a generic name isn't this agent.
     func identityProblem(name: String, version: String, about: String) -> String?
@@ -71,6 +80,18 @@ public protocol AgentAdapter: Sendable {
     /// Why the agent isn't usable, from its authentication check.
     func authProblem(_ result: ProcessResult) -> String?
     func models(fromList output: String) -> [String]
+    /// Why the list is shorter than it could be, when its output says.
+    func modelListNote(_ output: String) -> String?
+    /// PR Patrol's own record of the effort levels models take in this CLI.
+    var catalogedEfforts: [ModelEfforts] { get }
+    /// What the CLI does with a level the model doesn't take, as a sentence.
+    var unsupportedEffortOutcome: String? { get }
+    /// Where someone can see a model's effort levels for themselves, as a sentence.
+    var effortLevelsHint: String? { get }
+    /// The effort levels to offer for a model.
+    func efforts(for query: EffortQuery) -> [String]
+    /// What to say about an effort that is wrong for the model, or can't be checked before the run.
+    func effortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice?
 
     /// The model argument for a choice of model, effort and context.
     func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String?
@@ -88,10 +109,62 @@ public protocol AgentAdapter: Sendable {
 extension AgentAdapter {
     public var aboutArguments: [String]? { nil }
     public var modelListArguments: [String]? { nil }
+    public var requiresListedModel: Bool { false }
+    public var helpArguments: [String] { ["--help"] }
+    public var effortOption: String? { nil }
     public var fixedModels: [String] { [] }
     public func identityProblem(name: String, version: String, about: String) -> String? { nil }
     public func authProblem(_ result: ProcessResult) -> String? { nil }
     public func models(fromList output: String) -> [String] { [] }
+    public func modelListNote(_ output: String) -> String? { nil }
+    public var catalogedEfforts: [ModelEfforts] { [] }
+    public var unsupportedEffortOutcome: String? { nil }
+    public var effortLevelsHint: String? { nil }
+    public func efforts(for query: EffortQuery) -> [String] { settingEfforts(for: query) }
+    public func effortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice? { settingEffortNotice(effort, for: query) }
+
+    /// The levels on record for the model: the user's record if it has one, or else PR Patrol's.
+    func recordedEfforts(for query: EffortQuery) -> (levels: [String], fromSettings: Bool)? {
+        let name = ModelPattern.name(query.model)
+        if let entry = query.config.modelEfforts.first(where: { ModelPattern.matches($0.model, name) }) {
+            return (entry.efforts, true)
+        }
+        guard let entry = catalogedEfforts.first(where: { ModelPattern.matches($0.model, name) }) else { return nil }
+        // The installed CLI's list is newer than PR Patrol's record, so a level it has dropped isn't offered.
+        let listed = query.capabilities.efforts
+        return (entry.efforts.filter { listed?.contains($0) ?? true }, false)
+    }
+
+    /// For a CLI that takes effort as a setting of its own.
+    func settingEfforts(for query: EffortQuery) -> [String] {
+        recordedEfforts(for: query)?.levels ?? query.capabilities.efforts ?? knownEfforts
+    }
+
+    /// For a CLI that takes effort as a setting of its own.
+    func settingEffortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice? {
+        guard !["", "default"].contains(effort) else { return nil }
+        let model = query.model.flatMap { $0.isEmpty ? nil : $0 }
+        let setting = "agents.\(kind.rawValue).modelEfforts in config.yaml"
+        if let recorded = recordedEfforts(for: query) {
+            guard !recorded.levels.contains(effort) else { return nil }
+            let subject = model.map { "\"\($0)\"" } ?? "\(displayName)'s default model"
+            let source = recorded.fromSettings ? "That is what \(setting) says." : "That is PR Patrol's own record, which \(setting) overrides."
+            guard !recorded.levels.isEmpty else {
+                return EffortNotice(text: "\(subject) takes no effort setting in \(displayName). \(source)", isProblem: true)
+            }
+            let mismatch = "\(subject) takes \(recorded.levels.joined(separator: ", ")) in \(displayName), not \"\(effort)\"."
+            return EffortNotice(text: [mismatch, unsupportedEffortOutcome, source].compactMap { $0 }.joined(separator: " "), isProblem: true)
+        }
+        if let listed = query.capabilities.efforts, !listed.contains(effort) {
+            let levels = listed.joined(separator: ", ")
+            return EffortNotice(text: "\(displayName) lists these effort levels: \(levels). \"\(effort)\" isn't one of them.", isProblem: true)
+        }
+        let unknown = model.map { "which effort levels \"\($0)\" takes in \(displayName)" } ?? "which model \(displayName) will pick"
+        let unchecked = "PR Patrol can't tell \(unknown), so check that \"\(effort)\" is right for it."
+        let remedy = "To have a model's levels offered and checked here, list them under \(setting)."
+        return EffortNotice(text: [unchecked, effortLevelsHint, remedy].compactMap { $0 }.joined(separator: " "), isProblem: false)
+    }
+
     public func worktreeFiles(deniedCommands: [String]) throws -> [String: Data] { [:] }
     public func explain(errorOutput: String) -> String? { nil }
 
@@ -103,12 +176,12 @@ extension AgentAdapter {
 }
 
 public enum AgentAdapters {
-    /// - Parameter version: What the CLI reported, when known, for the agents that exist in more than one form.
-    public static func adapter(for kind: AgentKind, version: String? = nil) -> any AgentAdapter {
+    public static func adapter(for kind: AgentKind) -> any AgentAdapter {
         switch kind {
         case .claude: ClaudeAdapter()
-        case .cursor: version.map { CursorAdapter(flavour: .of(version: $0)) } ?? CursorAdapter()
+        case .cursor: CursorAdapter()
         case .copilot: CopilotAdapter()
+        case .grok: GrokAdapter()
         }
     }
 }

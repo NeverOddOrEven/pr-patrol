@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Enumerations
 
 public enum AgentKind: String, Codable, Sendable, CaseIterable {
-    case cursor, claude, copilot
+    case cursor, claude, copilot, grok
 }
 
 public enum SessionMode: String, Codable, Sendable, CaseIterable {
@@ -222,6 +222,7 @@ public struct AgentsConfig: Codable, Equatable, Sendable {
     public var claude = AgentConfig()
     public var cursor = AgentConfig()
     public var copilot = AgentConfig()
+    public var grok = AgentConfig()
     public var deniedCommands = ["gh", "curl", "wget", "git push"]
 
     public init() {}
@@ -232,6 +233,7 @@ public struct AgentsConfig: Codable, Equatable, Sendable {
             case .claude: claude
             case .cursor: cursor
             case .copilot: copilot
+            case .grok: grok
             }
         }
         set {
@@ -239,13 +241,14 @@ public struct AgentsConfig: Codable, Equatable, Sendable {
             case .claude: claude = newValue
             case .cursor: cursor = newValue
             case .copilot: copilot = newValue
+            case .grok: grok = newValue
             }
         }
     }
 
     enum CodingKeys: String, CodingKey {
         case defaultAgent = "default"
-        case claude, cursor, copilot, deniedCommands
+        case claude, cursor, copilot, grok, deniedCommands
     }
 
     public init(from decoder: any Decoder) throws {
@@ -254,6 +257,7 @@ public struct AgentsConfig: Codable, Equatable, Sendable {
         try values.read(.claude, into: &claude)
         try values.read(.cursor, into: &cursor)
         try values.read(.copilot, into: &copilot)
+        try values.read(.grok, into: &grok)
         try values.read(.deniedCommands, into: &deniedCommands)
     }
 }
@@ -266,11 +270,13 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var timeoutMinutes = 60
     /// Cursor only: the model slug that stands for a model at a given effort and context.
     public var modelSlugs: [ModelSlug] = []
+    /// The effort levels models take, read before PR Patrol's own record of them.
+    public var modelEfforts: [ModelEfforts] = []
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case binary, orchestrator, extraArgs, timeoutMinutes, modelSlugs
+        case binary, orchestrator, extraArgs, timeoutMinutes, modelSlugs, modelEfforts
     }
 
     public init(from decoder: any Decoder) throws {
@@ -280,6 +286,29 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         try values.read(.extraArgs, into: &extraArgs)
         try values.read(.timeoutMinutes, into: &timeoutMinutes)
         try values.read(.modelSlugs, into: &modelSlugs)
+        try values.read(.modelEfforts, into: &modelEfforts)
+    }
+}
+
+public struct ModelEfforts: Codable, Equatable, Sendable {
+    /// A model name, in which `*` stands for any run of characters. `default` is the model the CLI picks.
+    public var model: String
+    /// Empty for a model that takes no effort setting.
+    public var efforts: [String]
+
+    public init(model: String, efforts: [String]) {
+        self.model = model
+        self.efforts = efforts
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case model, efforts
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        model = try values.decode(String.self, forKey: .model)
+        efforts = try values.decode([String].self, forKey: .efforts)
     }
 }
 

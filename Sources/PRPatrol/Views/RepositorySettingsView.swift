@@ -119,7 +119,7 @@ private struct RepositoryEditor: View {
                     TextField("Default harness", text: $draft.repository.defaultHarness)
                     TextField("Excluded paths", text: $excludedPaths)
                 }
-                Text("Separate list entries with commas. Per-repository agent overrides are edited in config.yaml.")
+                Text("Separate list entries with commas. Per-repository tool and model overrides (agentOverrides) are edited in config.yaml.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .formStyle(.grouped)

@@ -5,6 +5,7 @@ public struct CopilotAdapter: AgentAdapter {
     public init() {}
 
     public var kind: AgentKind { .copilot }
+    public var displayName: String { "Copilot" }
     public var executableNames: [String] { ["copilot"] }
     public var preassignsSessionID: Bool { true }
     public var knownEfforts: [String] { ["none", "minimal", "low", "medium", "high", "xhigh", "max"] }
@@ -12,6 +13,45 @@ public struct CopilotAdapter: AgentAdapter {
     public var versionArguments: [String] { ["--version"] }
     // No non-interactive login check is documented.
     public var authArguments: [String]? { nil }
+    // The values of the `model` setting are the models; custom and local ones aren't among them.
+    public var modelListArguments: [String]? { ["help", "config"] }
+    public var effortOption: String? { "--reasoning-effort" }
+    public var catalogedEfforts: [ModelEfforts] { ModelEffortCatalog.copilot }
+    public var effortLevelsHint: String? { "In `copilot`, the /model picker shows each model's levels." }
+
+    public func models(fromList output: String) -> [String] {
+        var models: [String] = []
+        var underModel = false
+        for line in output.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let value = trimmed.wholeMatch(of: /- "([^"]+)"/) {
+                if underModel { models.append(String(value.1)) }
+            } else if !models.isEmpty {
+                break
+            } else if trimmed.hasPrefix("`") {
+                underModel = trimmed.hasPrefix("`model`:")
+            }
+        }
+        return models
+    }
+
+    /// With no model, or `auto`, Copilot chooses one itself and then refuses any effort.
+    private func picksItsOwnModel(_ model: String?) -> Bool {
+        ["", "auto"].contains(model ?? "")
+    }
+
+    public func efforts(for query: EffortQuery) -> [String] {
+        picksItsOwnModel(query.model) ? [] : settingEfforts(for: query)
+    }
+
+    public func effortNotice(_ effort: String, for query: EffortQuery) -> EffortNotice? {
+        guard picksItsOwnModel(query.model) else { return settingEffortNotice(effort, for: query) }
+        guard !["", "default"].contains(effort) else { return nil }
+        return EffortNotice(
+            text: "Not sent: Copilot refuses an effort setting when it picks the model itself. Choose a model to set one.",
+            isProblem: false
+        )
+    }
 
     public func composeModel(_ model: String?, effort: String, context: String, config: AgentConfig, available: [String]) throws -> String? {
         guard knownContexts.contains(context) || context.isEmpty else {
@@ -30,7 +70,7 @@ public struct CopilotAdapter: AgentAdapter {
         }
         if let model = request.model { arguments += ["--model", model] }
         // With no model Copilot picks "auto", which refuses any effort and ends the session before it starts.
-        if let model = request.model, model != "auto", !["", "default"].contains(request.effort) {
+        if !picksItsOwnModel(request.model), !["", "default"].contains(request.effort) {
             arguments += ["--reasoning-effort", request.effort]
         }
         if !["", "default"].contains(request.context) { arguments += ["--context", request.context] }

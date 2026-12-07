@@ -45,13 +45,12 @@ public actor AgentDiscovery {
     }
 
     private func probe(_ kind: AgentKind, path: String, name: String) async throws -> AgentLocation {
-        var adapter = AgentAdapters.adapter(for: kind)
+        let adapter = AgentAdapters.adapter(for: kind)
         let result = try await output(path, adapter.versionArguments)
         guard result.succeeded else {
             throw AgentError("\(path) \(adapter.versionArguments.joined(separator: " ")) failed: \(result.errorText.prefix(300))")
         }
         let version = result.outputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        adapter = AgentAdapters.adapter(for: kind, version: version)
         var about = ""
         if let arguments = adapter.aboutArguments, name == "agent" {
             about = (try? await output(path, arguments))?.outputText ?? ""
@@ -81,12 +80,13 @@ public actor AgentDiscovery {
                 cache[key] = location
                 return location
             } catch {
-                rejection = rejection ?? error
+                // Under a name it shares with another tool, a CLI that isn't this one is that tool's, and no fault.
+                if name == adapter.executableNames.first { rejection = rejection ?? error }
             }
         }
         if let rejection { throw rejection }
-        let names = adapter.executableNames.joined(separator: " or ")
-        throw AgentError("Couldn't find \(names). Install it, or set agents.\(kind.rawValue).binary to its full path.")
+        let name = adapter.executableNames.first ?? kind.rawValue
+        throw AgentError("Couldn't find \(name). Install it, or set agents.\(kind.rawValue).binary to its full path.")
     }
 
     /// What was found earlier, without looking again.
@@ -97,7 +97,7 @@ public actor AgentDiscovery {
     /// Finds the agent and checks it is signed in.
     public func preflight(_ kind: AgentKind, config: AgentConfig) async throws -> AgentLocation {
         let location = try await locate(kind, config: config)
-        let adapter = AgentAdapters.adapter(for: kind, version: location.version)
+        let adapter = AgentAdapters.adapter(for: kind)
         if let arguments = adapter.authArguments, let result = try? await output(location.path, arguments),
            let problem = adapter.authProblem(result) {
             throw AgentError(problem)
@@ -105,13 +105,34 @@ public actor AgentDiscovery {
         return location
     }
 
+    private func text(_ path: String, _ arguments: [String]) async -> String? {
+        guard let result = try? await output(path, arguments), result.succeeded else { return nil }
+        return result.outputText.isEmpty ? result.errorText : result.outputText
+    }
+
     /// The models the CLI lists, or empty if it can't say.
     public func models(_ kind: AgentKind, location: AgentLocation) async -> [String] {
-        let adapter = AgentAdapters.adapter(for: kind, version: location.version)
-        guard let arguments = adapter.modelListArguments,
-              let result = try? await output(location.path, arguments), result.succeeded
-        else { return [] }
-        return adapter.models(fromList: result.outputText)
+        let adapter = AgentAdapters.adapter(for: kind)
+        guard let arguments = adapter.modelListArguments, let list = await text(location.path, arguments) else { return [] }
+        return adapter.models(fromList: list)
+    }
+
+    /// What the installed CLI's own output says it accepts.
+    public func capabilities(_ kind: AgentKind, location: AgentLocation) async -> AgentCapabilities {
+        let adapter = AgentAdapters.adapter(for: kind)
+        var found = AgentCapabilities()
+        var help: String?
+        if let arguments = adapter.modelListArguments, let list = await text(location.path, arguments) {
+            let models = adapter.models(fromList: list)
+            found.models = models.isEmpty ? nil : models
+            found.modelsNote = adapter.modelListNote(list)
+            if arguments == adapter.helpArguments { help = list }
+        }
+        if let option = adapter.effortOption {
+            if help == nil { help = await text(location.path, adapter.helpArguments) }
+            found.efforts = help.flatMap { HelpText.values(of: option, in: $0) }
+        }
+        return found
     }
 }
 

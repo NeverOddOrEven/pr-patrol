@@ -11,7 +11,7 @@ Rules for working on the app:
 
 PR Patrol (`PRPatrol`) is a macOS Dock app that:
 1. Watches configured GitHub repositories for open pull requests that carry a required label.
-2. Starts an AI review of a pull request with Claude Code, the Cursor CLI (Grok Build, or the older `cursor-agent`) or the GitHub Copilot CLI, in an isolated git worktree, driven by a harness (a prompt) the user picks.
+2. Starts an AI review of a pull request with Claude Code, the Cursor CLI (`cursor-agent`), Grok Build or the GitHub Copilot CLI, in an isolated git worktree, driven by a harness (a prompt) the user picks.
 3. Runs that review in an in-app terminal by default, so the user can steer the orchestrating agent while it reconciles and adjudicates its sub-agents' findings. A headless mode is available for quick runs.
 4. Posts the adjudicated findings to the pull request as inline review comments.
 5. On later reviews, confirms which earlier findings are fixed, replies saying so, and resolves those threads.
@@ -44,7 +44,7 @@ The configuration file is editable in-app and by hand. It hot-reloads; if it bec
 - **Notifications:** Dock badge (counts what needs the user, or what is unseen), Dock bounce, system pop-ups (off by default), a menu-bar item (off), and a toggle per event.
 - **GitHub hosts:** github.com and any number of GHES hosts, each authenticated through the `gh` CLI or a Keychain token.
 - **Own pull requests:** on by default; label not required, drafts included, all feedback tracked.
-- **Agents:** the default agent (Cursor, Claude or Copilot); for each, a binary (auto-detected or a path), orchestrator model, effort and context, extra arguments, a timeout, and for Cursor a table mapping model, effort and context to a slug. A list of denied shell commands (default `gh`, `curl`, `wget`, `git push`).
+- **Agents ("Tools" in the app):** the default agent (Cursor, Claude, Copilot or Grok Build); for each, a binary (auto-detected or a path), orchestrator model, effort and context, extra arguments, a timeout, for Cursor a table mapping model, effort and context to a slug, and a table of the effort levels models take, which is read before PR Patrol's own. A list of denied shell commands (default `gh`, `curl`, `wget`, `git push`).
 - **Review:** mode (interactive or headless), how many headless runs at once, post mode (`comment`, `pending` or `triage`), whether interactive findings post on confirmation or automatically, minimum severity, inline comment cap, the attribution footer, resolving fixed findings, the editor used to open files.
 - **Storage:** run retention.
 - **Per repository:** host, enabled, required and excluded labels (all-or-any), drafts, skipped authors, default harness and an allow-list, per-repository overrides of agent, model, effort, context, mode and post mode, excluded paths, base-branch instruction files never given to the agent, and Grok Build opt-ins (trust, hardening, sandbox), all off.
@@ -99,7 +99,9 @@ The prompt is the harness body plus an app-owned, versioned contract that harnes
 
 ### 7.3 Agent discovery
 
-GUI apps don't inherit the shell's PATH, so binaries are found through the user's login shell and the usual install locations, tolerating stray shell output. Cursor is found as `grok`, `cursor-agent` or `agent`; which program a binary is follows from its reported version. Settings shows each agent's path and version, with Re-detect and a manual path. Before every session a preflight checks the binary is present, signed in and, for headless, permitted. Terminals get the user's full login-shell environment minus the scrubbed variables.
+GUI apps don't inherit the shell's PATH, so binaries are found through the user's login shell and the usual install locations, tolerating stray shell output. Cursor is found as `cursor-agent` or `agent`, and Grok Build as `grok`, or under those two names where it has replaced Cursor's CLI; which of the two a binary is follows from its reported version, and each is offered only as itself. Settings shows each agent's path and version, with Re-detect and a manual path. Only agents that were found are offered when a review is set up.
+
+Each CLI is also asked what it accepts: its models (Claude Code's help, Copilot's `help config`, `grok models`, `cursor-agent --list-models`) and the effort levels its help lists. Which of those levels a given model takes comes from the CLI where it says (`cursor-agent` names a model once for each effort), otherwise from the user's `modelEfforts`, otherwise from PR Patrol's built-in record of each CLI's documentation. Where none of them knows, the levels are offered unfiltered with a notice that the choice is unchecked; a level known to be wrong for the model is flagged. Model, effort and context stay free text. Before every session a preflight checks the binary is present, signed in and, for headless, permitted. Terminals get the user's full login-shell environment minus the scrubbed variables.
 
 ### 7.4 Sessions and agents
 
@@ -107,7 +109,7 @@ GUI apps don't inherit the shell's PATH, so binaries are found through the user'
 
 **Headless.** For quick runs, with timeout and Cancel (terminate the process group, kill after 10 seconds). The session id is captured so "Continue in Terminal" can resume it.
 
-**Orchestrator settings.** Claude takes model and effort. Copilot takes model, effort and a context choice; when Copilot picks the model itself, effort is left to it, because it refuses one. Cursor encodes effort and context in the model slug, so a table maps model, effort and context to a slug; a composed slug the CLI doesn't list blocks the run with a clear message, and the model the session reports is recorded. Grok Build has no context setting and takes the model as is. A Cursor team may disable headless mode; that failure is detected and explained.
+**Orchestrator settings.** Claude takes model and effort. Copilot takes model, effort and a context choice; when Copilot picks the model itself, effort is left to it, because it refuses one. Cursor encodes effort and context in the model slug: `<model>-<effort>` is used where the CLI lists it, and a table maps any other model, effort and context to a slug; a composed slug the CLI doesn't list blocks the run with a clear message, and the model the session reports is recorded. Grok Build has no context setting and takes the model as is. A Cursor team may disable headless mode; that failure is detected and explained.
 
 **Shell access is always on**, in both modes and for every agent, with each denied command passed to the agent as a deny rule. Deny rules are friction, not a boundary.
 
@@ -170,7 +172,7 @@ When a run marks a PR Patrol thread fixed and resolving is enabled, PR Patrol re
 
 **Keyboard:** ⌘R refresh, ⌘↩ review with defaults, ⌘⇧↩ review with options, J/K move, ⌘T jump to the terminal, ⌘⇧P post findings, ⌘. end session or cancel run.
 
-**Settings:** General, GitHub, Agents (paths, defaults, model lists, denied commands, a test session), Repositories, Harnesses, Notifications, Storage (root, disk use, retention, clean up worktrees now).
+**Settings:** General, GitHub, Tools (paths, defaults, model lists, denied commands, a test session), Repositories, Harnesses, Notifications, Storage (root, disk use, retention, clean up worktrees now).
 
 ## 12. Security
 
@@ -192,7 +194,7 @@ When a run marks a PR Patrol thread fixed and resolving is enabled, PR Patrol re
 - Default post mode is `comment`, including on the user's own pull requests.
 - GitHub Enterprise Server is supported alongside github.com, built against mocks and documentation until verified on a work machine.
 - The user's own pull requests are first-class. No fix cycles.
-- Claude Code, Cursor and Copilot are all supported; Cursor is the default.
+- Claude Code, Cursor, Copilot and Grok Build are all supported, each as its own choice; Cursor is the default.
 - Live write testing uses a private sandbox repository.
 - The shipped review harness is a generic example.
 - The "review requested from me" badge is not built.

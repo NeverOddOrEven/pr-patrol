@@ -64,8 +64,8 @@ struct BatchSheet: View {
                     Text("Each repository's default").tag("")
                     ForEach(harnesses, id: \.id) { Text($0.name).tag($0.id) }
                 }
-                Picker("Agent", selection: Binding(get: { agent ?? defaultAgent }, set: { agent = $0 })) {
-                    ForEach(AgentKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker("Tool", selection: Binding(get: { agent ?? defaultAgent }, set: { agent = $0 })) {
+                    ForEach(model.toolChoices(selected: agent ?? defaultAgent), id: \.self) { Text(model.toolLabel($0)).tag($0) }
                 }
                 Picker("When they finish", selection: $postMode) {
                     Text("Hold findings for me to pick (triage)").tag(PostMode.triage)

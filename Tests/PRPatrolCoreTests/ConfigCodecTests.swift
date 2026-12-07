@@ -15,6 +15,30 @@ private func problems(in yaml: String) -> String {
         #expect(try ConfigCodec.decode(ConfigTemplate.text) == Config())
     }
 
+    @Test func readsEffortRecordsAndTheGrokTool() throws {
+        let config = try ConfigCodec.decode("""
+        agents:
+          default: grok
+          grok: { orchestrator: { model: grok-4.7 } }
+          copilot:
+            modelEfforts:
+              - { model: "gpt-7*", efforts: [low, high] }
+              - { model: tiny, efforts: [] }
+        """)
+        #expect(config.agents.defaultAgent == .grok)
+        #expect(config.agents.grok.orchestrator.model == "grok-4.7")
+        #expect(config.agents.copilot.modelEfforts == [
+            ModelEfforts(model: "gpt-7*", efforts: ["low", "high"]), ModelEfforts(model: "tiny", efforts: []),
+        ])
+        #expect(try ConfigCodec.decode(ConfigCodec.encode(config)) == config)
+    }
+
+    @Test func rejectsEffortRecordsThatCouldNotBeUsed() {
+        #expect(problems(in: "agents: { claude: { modelEfforts: [ { model: x, efforts: [--yolo] } ] } }").contains("hyphen"))
+        #expect(problems(in: "agents: { claude: { modelEfforts: [ { model: ' ', efforts: [low] } ] } }").contains("needs a model"))
+        #expect(problems(in: "agents: { claude: { modelEfforts: [ { model: x } ] } }").contains("efforts"))
+    }
+
     @Test func omittedSettingsKeepTheirDefaults() throws {
         let config = try ConfigCodec.decode("""
         pollIntervalMinutes: 5

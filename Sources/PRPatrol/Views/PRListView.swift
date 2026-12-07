@@ -57,7 +57,7 @@ struct PRListView: View {
             if model.batchCandidates.count > 1 {
                 ToolbarItem {
                     Button("Review \(model.batchCandidates.count) Selected…", systemImage: "play.circle") { model.showBatch() }
-                        .help("Review the selected pull requests in the background. You choose the harness, agent, and post mode first.")
+                        .help("Review the selected pull requests in the background. You choose the harness, tool, and post mode first.")
                 }
             }
         }

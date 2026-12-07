@@ -20,10 +20,14 @@ public enum ConfigValidator {
                 "agents.\(kind.rawValue).binary must be \"auto\" or a full path."
             )
             let values = [agent.orchestrator.model, agent.orchestrator.effort, agent.orchestrator.context]
-                .compactMap { $0 } + agent.modelSlugs.map(\.slug)
+                .compactMap { $0 } + agent.modelSlugs.map(\.slug) + agent.modelEfforts.flatMap(\.efforts)
             require(
                 !values.contains { $0.hasPrefix("-") },
                 "agents.\(kind.rawValue): models, efforts and contexts can't start with a hyphen."
+            )
+            require(
+                agent.modelEfforts.allSatisfy { !$0.model.trimmingCharacters(in: .whitespaces).isEmpty },
+                "agents.\(kind.rawValue).modelEfforts: each entry needs a model."
             )
         }
         require(

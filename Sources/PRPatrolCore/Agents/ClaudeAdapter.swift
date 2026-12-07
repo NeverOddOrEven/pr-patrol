@@ -5,6 +5,7 @@ public struct ClaudeAdapter: AgentAdapter {
     public init() {}
 
     public var kind: AgentKind { .claude }
+    public var displayName: String { "Claude Code" }
     public var executableNames: [String] { ["claude"] }
     public var preassignsSessionID: Bool { true }
     public var knownEfforts: [String] { ["low", "medium", "high", "xhigh", "max"] }
@@ -12,6 +13,16 @@ public struct ClaudeAdapter: AgentAdapter {
     public var fixedModels: [String] { ["fable", "opus", "sonnet", "haiku"] }
     public var versionArguments: [String] { ["--version"] }
     public var authArguments: [String]? { ["auth", "status"] }
+    // There is no command that lists models; the help names the current aliases as examples.
+    public var modelListArguments: [String]? { ["--help"] }
+    public var effortOption: String? { "--effort" }
+    public var catalogedEfforts: [ModelEfforts] { ModelEffortCatalog.claudeCode }
+    public var unsupportedEffortOutcome: String? { "Claude Code runs the highest level at or below it instead." }
+
+    public func models(fromList output: String) -> [String] {
+        guard let text = HelpText.description(of: "--model", in: output) else { return [] }
+        return text.matches(of: /'([a-z][a-z0-9.-]*)'/).map { String($0.1) }
+    }
 
     public func authProblem(_ result: ProcessResult) -> String? {
         let status = (try? JSONSerialization.jsonObject(with: result.standardOutput)) as? [String: Any]

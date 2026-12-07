@@ -169,10 +169,12 @@ private struct HarnessEditor: View {
                     TextField("Description", text: binding(\.description)).labelsHidden().gridCellColumns(3)
                 }
                 GridRow {
-                    Text("Agent")
-                    Picker("Agent", selection: binding(\.defaults.agent)) {
+                    Text("Tool")
+                    Picker("Tool", selection: binding(\.defaults.agent)) {
                         Text("Inherit").tag(AgentKind?.none)
-                        ForEach(AgentKind.allCases, id: \.self) { Text($0.rawValue).tag(AgentKind?.some($0)) }
+                        ForEach(model.toolChoices(selected: (model.library.drafts[harness.id] ?? harness).defaults.agent), id: \.self) {
+                            Text(model.toolLabel($0)).tag(AgentKind?.some($0))
+                        }
                     }
                     .labelsHidden()
                     Text("Mode")
@@ -186,7 +188,10 @@ private struct HarnessEditor: View {
                     Text("Model")
                     SuggestionField("Inherit", text: optional(\.defaults.model), suggestions: model.knownModels(for: agent))
                     Text("Effort")
-                    SuggestionField("Inherit", text: optional(\.defaults.effort), suggestions: model.knownEfforts(for: agent))
+                    SuggestionField(
+                        "Inherit", text: optional(\.defaults.effort),
+                        suggestions: model.knownEfforts(for: agent, model: (model.library.drafts[harness.id] ?? harness).defaults.model)
+                    )
                 }
                 GridRow {
                     Text("Context")
@@ -208,7 +213,7 @@ private struct HarnessEditor: View {
         }
         .padding(10)
         .sheet(isPresented: $previewing) { PromptPreview(harness: model.library.drafts[harness.id] ?? harness) }
-        .task(id: agent) { await model.loadModels(for: agent) }
+        .task { await model.detectTools() }
     }
 
     private var agent: AgentKind {

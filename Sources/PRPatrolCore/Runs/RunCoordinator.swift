@@ -231,9 +231,10 @@ public actor RunCoordinator {
         emit(.changed)
 
         let location = try await dependencies.discovery.preflight(kind, config: agentConfig)
-        let adapter = AgentAdapters.adapter(for: kind, version: location.version)
+        let adapter = AgentAdapters.adapter(for: kind)
         let requestedModel = settings.model.value
-        let available = requestedModel == nil ? [] : await dependencies.discovery.models(kind, location: location)
+        let available = requestedModel == nil || !adapter.requiresListedModel
+            ? [] : await dependencies.discovery.models(kind, location: location)
         let model = try adapter.composeModel(
             requestedModel, effort: run.effort, context: run.context, config: agentConfig, available: available
         )
@@ -357,7 +358,7 @@ public actor RunCoordinator {
             }
             let agentConfig = target.config.agents[run.agent]
             let location = try await dependencies.discovery.preflight(run.agent, config: agentConfig)
-            let adapter = AgentAdapters.adapter(for: run.agent, version: location.version)
+            let adapter = AgentAdapters.adapter(for: run.agent)
             let prepared = try await dependencies.worktrees.prepare(
                 pr.ref, host: target.host, context: context, threads: [], revision: run.headSha,
                 excluding: .init(paths: Set(run.excludedInstructions ?? []), globs: target.repository.instructionExcludes)

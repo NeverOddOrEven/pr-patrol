@@ -216,11 +216,11 @@ extension AppModel {
         prKey: String, harness: Harness, settings: ResolvedSettings, excluded: Set<String> = []
     ) async -> ReviewBriefing? {
         guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr else { return nil }
-        let version = await services.discovery.known(settings.agent.value, config: config.agents[settings.agent.value])?.version
         let globs = repository(for: pr)?.instructionExcludes ?? []
         return await BriefingBuilder.make(
             pr: pr, harness: harness, settings: settings, config: config, paths: paths, mirrors: services.mirrors,
-            agentVersion: version, excluding: .init(paths: excluded, globs: globs)
+            listedModels: detectedAgents[settings.agent.value]?.capabilities.models ?? [],
+            excluding: .init(paths: excluded, globs: globs)
         )
     }
 

@@ -74,9 +74,9 @@ struct RunOptionsSheet: View {
                     label("Harness", harnessID == nil ? "repository default" : "chosen here")
                 }
                 Picker(selection: Binding(get: { kind }, set: choose)) {
-                    ForEach(AgentKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(model.toolChoices(selected: kind), id: \.self) { Text(model.toolLabel($0)).tag($0) }
                 } label: {
-                    label("Agent", source(settings.agent.source))
+                    label("Tool", source(settings.agent.source))
                 }
                 Picker(selection: Binding(get: { settings.mode.value }, set: { mode = $0 })) {
                     ForEach(SessionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -89,13 +89,28 @@ struct RunOptionsSheet: View {
                     label("Post mode", source(settings.postMode.source))
                 }
             }
-            Section("Orchestrator") {
+            Section {
                 field("Model", text: $modelName, resolved: settings.model.value, source: settings.model.source,
                       suggestions: model.knownModels(for: kind))
+                if let note = model.detectedAgents[kind]?.capabilities.modelsNote {
+                    EffortNoticeLabel(notice: EffortNotice(text: note, isProblem: false))
+                }
                 field("Effort", text: $effort, resolved: settings.effort.value, source: settings.effort.source,
-                      suggestions: model.knownEfforts(for: kind))
+                      suggestions: model.knownEfforts(for: kind, model: settings.model.value))
+                if let notice = model.effortNotice(for: kind, model: settings.model.value, effort: settings.effort.value) {
+                    EffortNoticeLabel(notice: notice)
+                }
                 field("Context", text: $context, resolved: settings.context.value, source: settings.context.source,
                       suggestions: model.knownContexts(for: kind))
+            } header: {
+                Text("Orchestrator")
+            } footer: {
+                if let found = model.detectedAgents[kind]?.location {
+                    Text("\(kind.rawValue) runs \(found.version) at \(found.path), and the suggestions come from it. "
+                        + "You can type a model or effort that isn't suggested.")
+                } else if model.toolsDetected {
+                    Text("No CLI was found for \(kind.rawValue), so this review can't start. Settings → Tools says why.")
+                }
             }
             if let briefing {
                 Section { BriefingView(briefing: briefing, excluded: $excluded) }
@@ -107,7 +122,7 @@ struct RunOptionsSheet: View {
         .formStyle(.grouped)
         .frame(width: 560, height: 620)
         .onAppear(perform: applySeed)
-        .task(id: kind) { await model.loadModels(for: kind) }
+        .task { await model.detectTools() }
         .task(id: BriefingKey(harness: chosenHarness, settings: settings, excluded: excluded)) {
             guard let harness = harnesses.first(where: { $0.id == chosenHarness }) else { briefing = nil; return }
             briefing = await model.briefing(prKey: request.prKey, harness: harness, settings: settings, excluded: excluded)
@@ -194,5 +209,18 @@ struct RunOptionsSheet: View {
         } label: {
             label(title, text.wrappedValue?.isEmpty == true ? "empty keeps the default" : self.source(source))
         }
+    }
+}
+
+/// Something to know about a model or effort that the run won't check until it starts.
+struct EffortNoticeLabel: View {
+    let notice: EffortNotice
+
+    var body: some View {
+        Label(notice.text, systemImage: notice.isProblem ? "exclamationmark.triangle" : "info.circle")
+            .font(.callout)
+            .foregroundStyle(notice.isProblem ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
     }
 }

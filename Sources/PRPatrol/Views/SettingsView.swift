@@ -7,7 +7,7 @@ struct SettingsView: View {
         TabView {
             Tab("General", systemImage: "gearshape") { SettingsPane { GeneralSettings() } }
             Tab("GitHub", systemImage: "network") { SettingsPane { GitHubSettings() } }
-            Tab("Agents", systemImage: "cpu") { SettingsPane { AgentSettings() } }
+            Tab("Tools", systemImage: "cpu") { SettingsPane { AgentSettings() } }
             Tab("Repositories", systemImage: "folder") { SettingsPane { RepositorySettings() } }
             Tab("Harnesses", systemImage: "doc.text") {
                 HarnessSettings()

@@ -1,6 +1,6 @@
 # PR Patrol
 
-A macOS app for running AI reviews of GitHub pull requests. It watches repositories for pull requests that are ready for review, runs Claude Code, the Cursor CLI, or the GitHub Copilot CLI on one in an isolated git worktree, and posts the findings as inline review comments. On a re-review it replies to and resolves its own findings that have been fixed. It also tracks replies, resolutions, and mentions, including all feedback on your own pull requests.
+A macOS app for running AI reviews of GitHub pull requests. It watches repositories for pull requests that are ready for review, runs Claude Code, the Cursor CLI, Grok Build, or the GitHub Copilot CLI on one in an isolated git worktree, and posts the findings as inline review comments. On a re-review it replies to and resolves its own findings that have been fixed. It also tracks replies, resolutions, and mentions, including all feedback on your own pull requests.
 
 It never approves, requests changes, labels, commits, or pushes.
 
@@ -12,9 +12,9 @@ It never approves, requests changes, labels, commits, or pushes.
 |---|---|
 | github.com, `gh` authentication | Exercised against a private test repository, including posting, re-review, and resolving |
 | Claude Code | Verified against 2.1.337 with real sessions, including a full headless review of a sandbox pull request |
-| Cursor CLI, older `cursor-agent` | Headless reviews verified against 2026.12.04 (free plan, model `auto`), including denied commands. Interactive sessions and resume not yet tried |
+| Cursor CLI (`cursor-agent`) | Headless reviews verified against 2026.12.04 (free plan, model `auto`), including denied commands. Interactive sessions and resume not yet tried |
 | Copilot CLI | Headless reviews verified against 1.0.121–1.0.122, including denied commands. Interactive sessions and resume not yet tried |
-| Cursor CLI, Grok Build | **Unverified.** Built from documentation; not installed. PR Patrol tells the two Cursor forms apart by version. See [`docs/agent-cli-notes.md`](docs/agent-cli-notes.md) |
+| Grok Build (`grok`) | **Unverified.** Built from documentation, and found and asked for its models on 2.0.13, but never signed in or run. A separate tool from Cursor: PR Patrol tells the two CLIs apart by version. See [`docs/agent-cli-notes.md`](docs/agent-cli-notes.md) |
 | GitHub Enterprise Server | **Unverified.** Tested against mocks only |
 | Keychain token authentication | Not exercised against a live host |
 | The app's screens added in the improvements round (briefing, findings checking, Your move, after-a-push, recovery, batches, instruction switches) | Compiled and covered through the logic they call; **not driven by hand in the running app** (the app does launch, on a fresh home, with every migration applied and the shipped harnesses seeded; nothing could be clicked through). Replying to and resolving a thread was exercised against the sandbox repository |
@@ -53,7 +53,7 @@ The first build that signs with it asks for access to the key. Choose **Always A
 
 1. Start the app. It creates its home at `~/PRPatrol` with a commented `config.yaml` and an example harness, `deep-review`.
 2. **Settings → GitHub:** check each host with **Test Connection**.
-3. **Settings → Agents:** pick the default agent (Cursor unless you change it), check the detected path and version, and use **Test Session**.
+3. **Settings → Tools:** pick the default tool (Cursor unless you change it), check the detected path and version, and use **Test Session**. Only tools whose CLI is installed can be chosen for a review.
 4. **Settings → Repositories:** add `owner/repo` and the label that marks a pull request ready, then use **Check Access**. It reads only, so a token that may not post shows up at the first post.
 5. Select a pull request and choose **Review** (⌘↩).
 
@@ -123,12 +123,13 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `ownPRs.enabled` | `true` | Include your own pull requests |
 | `ownPRs.requireLabel` / `includeDrafts` | `false` / `true` | Gates for your own |
 | `ownPRs.trackAllFeedback` | `true` | Track every reviewer thread and review on them |
-| `agents.default` | `cursor` | `cursor`, `claude`, or `copilot` |
+| `agents.default` | `cursor` | `cursor`, `claude`, `copilot`, or `grok` |
 | `agents.<agent>.binary` | `auto` | Or a full path |
 | `agents.<agent>.orchestrator` | effort `high`, context `default` | `model`, `effort`, `context`. No `model` means the CLI's default |
 | `agents.<agent>.extraArgs` | `[]` | Appended to every launch |
 | `agents.<agent>.timeoutMinutes` | `60` | Headless runs only |
-| `agents.cursor.modelSlugs[]` | `[]` | `{ model, effort, context, slug }`, since Cursor encodes effort and context in the model name |
+| `agents.cursor.modelSlugs[]` | `[]` | `{ model, effort, context, slug }`, since Cursor encodes effort and context in the model name. Not needed where `cursor-agent` lists `<model>-<effort>` itself |
+| `agents.<agent>.modelEfforts[]` | `[]` | `{ model, efforts }`: the effort levels a model takes, for a model PR Patrol's built-in list doesn't know or has wrong. `*` in `model` matches any run of characters, and `default` is the model the CLI picks. Read before the built-in list |
 | `agents.deniedCommands` | `gh, curl, wget, git push` | Passed to each CLI as deny rules |
 | `review.mode` | `interactive` | Or `headless` |
 | `review.maxConcurrent` | `2` | Limit on headless runs; interactive ones only warn |
