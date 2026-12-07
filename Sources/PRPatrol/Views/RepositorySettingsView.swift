@@ -77,7 +77,7 @@ struct RepositoryDraft: Identifiable {
     }
 }
 
-private struct RepositoryEditor: View {
+struct RepositoryEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var draft: RepositoryDraft

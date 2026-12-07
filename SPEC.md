@@ -85,7 +85,7 @@ PR Patrol never adds, removes or changes labels on a pull request.
 
 ### 7.1 Harnesses
 
-A harness is a markdown prompt with front-matter (id, name, description, default agent, model, effort, context, mode). They are managed in-app, under Harnesses in the sidebar, where the default is starred and can be changed: create blank, from a template, by pasting or by importing; edit with form fields and a find-and-replace editor that validates on save; duplicate, rename, delete (with confirmation), reveal in Finder; preview the full rendered prompt for a sample pull request. Two examples ship: a reconcile-then-adjudicate review, and "Re-check earlier findings", which only confirms or rejects fixes. A home made before the second existed gets it once; deleting it is respected.
+A harness is a markdown prompt with front-matter (id, name, description, default agent, model, effort, context, mode). They are managed in-app, under Review Harnesses in the sidebar, where the default is starred and can be changed: create blank, from a template, by pasting or by importing; edit with form fields and a find-and-replace editor that validates on save; duplicate, rename, delete (with confirmation), reveal in Finder; preview the full rendered prompt for a sample pull request. Two examples ship: a reconcile-then-adjudicate review, and "Re-check earlier findings", which only confirms or rejects fixes. A home made before the second existed gets it once; deleting it is respected.
 
 ### 7.2 The PR Patrol contract
 
@@ -145,7 +145,7 @@ When a run marks a PR Patrol thread fixed and resolving is enabled, PR Patrol re
 ## 9. Power and scheduling
 
 - No polling while the screen is locked or the session inactive; catch-up follows §5. Running sessions continue while locked.
-- Sleep prevention follows `power.preventIdleSleep` (while the app is open, only while reviewing, or never), is released on quit and mode change, and shows whether it is active. The display is never kept awake.
+- Sleep prevention follows `power.preventIdleSleep` (only while reviewing, the default; while the app is open; or never), is released on quit and mode change, and shows whether it is active. The display is never kept awake.
 - Launch at login is a toggle.
 
 ## 10. Notifications
@@ -157,7 +157,7 @@ When a run marks a PR Patrol thread fixed and resolving is enabled, PR Patrol re
 
 ## 11. Interface
 
-**Sidebar:** Your Move, Needs Attention, Waiting on Others, Done, My PRs, All Eligible, one entry per repository (grouped by host), Sessions, History, and Harnesses, which shows the harness list and editor in place of the pull request list and detail. The app opens on Needs Attention. Every open, eligible pull request is in exactly one of Your Move, Waiting on Others and Done. Your Move holds what needs the user: findings waiting to post or close, a failed review, a push since the user's review, a thread whose last comment isn't theirs, a pull request not yet reviewed, and on their own pull requests changes requested, an approval or new feedback. Waiting on Others holds snoozed pull requests and ones whose next move is someone else's. A row says briefly why it is where it is, and shows its size and how long ago it was first seen eligible.
+**Sidebar:** Your Move, Needs Attention, Waiting on Others, Done, My PRs, All Eligible, one entry per repository (grouped by host, each host's heading with + to add a repository and a gear for Settings → Repositories), Sessions and History under Activity, and Review Harnesses under Configuration, which shows the harness list and editor in place of the pull request list and detail. The app opens on Needs Attention. Every open, eligible pull request is in exactly one of Your Move, Waiting on Others and Done. Your Move holds what needs the user: findings waiting to post or close, a failed review, a push since the user's review, a thread whose last comment isn't theirs, a pull request not yet reviewed, and on their own pull requests changes requested, an approval or new feedback. Waiting on Others holds snoozed pull requests and ones whose next move is someone else's. A row says briefly why it is where it is, and shows its size and how long ago it was first seen eligible.
 
 **List:** rows show repository and number, title, author, age, labels, a status chip (Eligible, Session open, Reviewing, Findings ready, Reviewed, Updated since review, Failed), thread activity and an unseen dot. The list can be searched and sorted; a row's menu can snooze until the next push or 08:00 tomorrow, pin, mute the pull request or its repository, or mark activity unseen. J and K mark a pull request seen only once the selection rests about a second. Activity entries that belong to a thread open it. Several pull requests can be selected and reviewed together: a confirmation shows the count, harness, agent and what happens to findings, and batch reviews run in the background and hold findings for the user to pick unless they choose otherwise. Under Sessions, runs waiting for a free place are listed in order and each can be cancelled without ever starting.
 

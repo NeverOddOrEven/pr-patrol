@@ -54,7 +54,7 @@ The first build that signs with it asks for access to the key. Choose **Always A
 1. Start the app. It creates its home at `~/PRPatrol` with a commented `config.yaml` and an example harness, `deep-review`.
 2. **Settings → GitHub:** check each host with **Test Connection**.
 3. **Settings → Tools:** pick the default tool (Cursor unless you change it), check the detected path and version, and use **Test Session**. Only tools whose CLI is installed can be chosen for a review.
-4. **Settings → Repositories:** add `owner/repo` and the label that marks a pull request ready, then use **Check Access**. It reads only, so a token that may not post shows up at the first post.
+4. **Settings → Repositories**, or **+** beside a host in the sidebar: add `owner/repo` and the label that marks a pull request ready, then use **Check Access**. It reads only, so a token that may not post shows up at the first post.
 5. Select a pull request and choose **Review** (⌘↩).
 
 On a new machine, or after a CLI updates, run:
@@ -113,7 +113,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | Key | Default | Meaning |
 |---|---|---|
 | `pollIntervalMinutes` | `15` | How often to poll |
-| `power.preventIdleSleep` | `whileRunning` | `whileRunning` (app open), `whileReviewing` (any active session), or `never`. The display may still sleep |
+| `power.preventIdleSleep` | `whileReviewing` | `whileReviewing` (any active session), `whileRunning` (app open), or `never`. The display may still sleep |
 | `notifications.dockBadge` / `dockBounce` | `true` / `false` | Badge the Dock icon / bounce on news |
 | `notifications.dockBadgeCounts` | `yourMove` | What the badge counts: `yourMove` (pull requests that need you) or `unseen` (the old behaviour) |
 | `notifications.systemNotifications` | `false` | Master switch for pop-ups |
@@ -134,7 +134,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `review.mode` | `interactive` | Or `headless` |
 | `review.maxConcurrent` | `2` | Limit on headless runs; interactive ones only warn |
 | `review.postMode` | `comment` | `comment`, `pending`, or `triage` |
-| `review.defaultHarness` | `deep-review` | The harness Review uses where a repository doesn't choose its own; starred under **Harnesses** |
+| `review.defaultHarness` | `deep-review` | The harness Review uses where a repository doesn't choose its own; starred under **Review Harnesses** |
 | `review.editorApp` | unset | An application (a name such as `Zed`, or a path to a `.app`) that Open in Editor uses; the system's choice when unset |
 | `review.interactivePost` | `confirm` | Or `auto` |
 | `review.minSeverity` | `low` | Findings below it go in the review body |
@@ -163,7 +163,7 @@ Precedence for agent, model, effort, context, mode, and post mode: this run, the
 
 ### Harnesses
 
-A harness is the review prompt: markdown with YAML front matter in `harnesses/<id>.md`, editable under **Harnesses** in the sidebar, where a star marks the one Review uses (**Make Default** changes it). PR Patrol appends its own contract (where the context files are, and the `findings.json` format), and the preview there shows the whole rendered prompt.
+A harness is the review prompt: markdown with YAML front matter in `harnesses/<id>.md`, editable under **Review Harnesses** in the sidebar, where a star marks the one Review uses (**Make Default** changes it). PR Patrol appends its own contract (where the context files are, and the `findings.json` format), and the preview there shows the whole rendered prompt.
 
 ### GitHub access
 

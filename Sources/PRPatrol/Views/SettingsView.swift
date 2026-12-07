@@ -2,15 +2,22 @@ import PRPatrolCore
 import ServiceManagement
 import SwiftUI
 
+enum SettingsTab: Hashable {
+    case general, github, tools, repositories, notifications, storage
+}
+
 struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { SettingsPane { GeneralSettings() } }
-            Tab("GitHub", systemImage: "network") { SettingsPane { GitHubSettings() } }
-            Tab("Tools", systemImage: "cpu") { SettingsPane { AgentSettings() } }
-            Tab("Repositories", systemImage: "folder") { SettingsPane { RepositorySettings() } }
-            Tab("Notifications", systemImage: "bell") { SettingsPane { NotificationSettings() } }
-            Tab("Storage", systemImage: "internaldrive") { SettingsPane { StorageSettings() } }
+        @Bindable var model = model
+        TabView(selection: $model.settingsTab) {
+            Tab("General", systemImage: "gearshape", value: .general) { SettingsPane { GeneralSettings() } }
+            Tab("GitHub", systemImage: "network", value: .github) { SettingsPane { GitHubSettings() } }
+            Tab("Tools", systemImage: "cpu", value: .tools) { SettingsPane { AgentSettings() } }
+            Tab("Repositories", systemImage: "folder", value: .repositories) { SettingsPane { RepositorySettings() } }
+            Tab("Notifications", systemImage: "bell", value: .notifications) { SettingsPane { NotificationSettings() } }
+            Tab("Storage", systemImage: "internaldrive", value: .storage) { SettingsPane { StorageSettings() } }
         }
         .frame(width: 780, height: 580)
     }

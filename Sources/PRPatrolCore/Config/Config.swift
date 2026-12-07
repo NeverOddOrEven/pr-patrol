@@ -81,7 +81,7 @@ public struct Config: Codable, Equatable, Sendable {
 }
 
 public struct PowerConfig: Codable, Equatable, Sendable {
-    public var preventIdleSleep = SleepPolicy.whileRunning
+    public var preventIdleSleep = SleepPolicy.whileReviewing
 
     public init() {}
 

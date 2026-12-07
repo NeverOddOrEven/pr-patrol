@@ -2,7 +2,7 @@ import PRPatrolCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The harness list: the main window's middle column when Harnesses is chosen in the sidebar.
+/// The harness list: the main window's middle column when Review Harnesses is chosen in the sidebar.
 struct HarnessList: View {
     @Environment(AppModel.self) private var model
     @State private var pasting = false
@@ -25,7 +25,7 @@ struct HarnessList: View {
                 .padding(.horizontal, 8).padding(.top, 6)
             toolbar
         }
-        .navigationTitle("Harnesses")
+        .navigationTitle("Review Harnesses")
         .onAppear { library.reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             library.reload()
@@ -157,7 +157,7 @@ private struct HarnessRow: View {
     }
 }
 
-/// The selected harness: the main window's detail column when Harnesses is chosen in the sidebar.
+/// The selected harness: the main window's detail column when Review Harnesses is chosen in the sidebar.
 struct HarnessDetail: View {
     @Environment(AppModel.self) private var model
 

@@ -21,6 +21,8 @@ final class AppModel {
     /// When polling last resumed after the screen unlocked or the Mac woke.
     @ObservationIgnored private var resumedAt: Date?
     var detailTab: DetailTab = .overview
+    /// Kept here so the main window can open Settings at a particular tab.
+    var settingsTab = SettingsTab.general
     /// A failed startup or user action, shown until dismissed.
     var failure: String?
     let terminals = TerminalSessions()
@@ -471,7 +473,7 @@ extension AppModel {
             .filter { !$0.isEmpty && $0 != adapter.unpinnedModel }.sorted()
     }
 
-    /// Leaves Harnesses for a list of pull requests, for something that selects one: the detail column shows a
+    /// Leaves Review Harnesses for a list of pull requests, for something that selects one: the detail column shows a
     /// pull request only there. The selected one stays listed in Sessions even before its session starts.
     func showPullRequests() {
         if sidebar == .harnesses { sidebar = .sessions }

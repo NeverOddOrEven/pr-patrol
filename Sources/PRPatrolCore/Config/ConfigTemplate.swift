@@ -7,7 +7,7 @@ enum ConfigTemplate {
     pollIntervalMinutes: 15
 
     power:
-      preventIdleSleep: whileRunning      # whileRunning | whileReviewing | never
+      preventIdleSleep: whileReviewing    # whileReviewing | whileRunning | never
 
     notifications:
       dockBadge: true

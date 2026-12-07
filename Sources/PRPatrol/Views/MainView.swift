@@ -18,7 +18,7 @@ enum SidebarItem: Hashable {
         case .allEligible: "All Eligible"
         case .sessions: "Sessions"
         case .history: "History"
-        case .harnesses: "Harnesses"
+        case .harnesses: "Review Harnesses"
         case .repository(_, let name): name
         case .fromNotification: "From Notification"
         }
@@ -233,6 +233,8 @@ struct MainView: View {
 
 private struct Sidebar: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+    @State private var adding: RepositoryDraft?
 
     var body: some View {
         List(selection: Binding(get: { model.sidebar }, set: { if let item = $0 { model.showList(item) } })) {
@@ -256,22 +258,48 @@ private struct Sidebar: View {
                 let repositories = model.config.repositories.filter {
                     $0.host.caseInsensitiveCompare(host.host) == .orderedSame
                 }
-                if !repositories.isEmpty {
-                    Section(host.host) {
-                        ForEach(repositories, id: \.name) { repository in
-                            row(.repository(key: RepoRef(repository).key, name: repository.name))
-                        }
+                // Shown with no repositories too, as the place to add the first one.
+                Section {
+                    ForEach(repositories, id: \.name) { repository in
+                        row(.repository(key: RepoRef(repository).key, name: repository.name))
                     }
+                } header: {
+                    hostHeader(host.host)
                 }
             }
-            Section {
+            Section("Activity") {
                 row(.sessions)
                 row(.history)
             }
-            Section {
+            Section("Configuration") {
                 row(.harnesses)
             }
         }
+        .sheet(item: $adding) { RepositoryEditor(draft: $0) }
+    }
+
+    private func hostHeader(_ host: String) -> some View {
+        HStack {
+            Text(host)
+            Spacer()
+            Button {
+                adding = RepositoryDraft(host: host)
+            } label: {
+                Image(systemName: "plus")
+            }
+            .help("Add a repository on \(host).")
+            .accessibilityLabel("Add repository")
+            Button {
+                model.settingsTab = .repositories
+                openSettings()
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .help("Open Settings → Repositories.")
+            .accessibilityLabel("Repository settings")
+        }
+        .buttonStyle(.borderless)
+        .disabled(model.configState.error != nil)
     }
 
     private func row(_ item: SidebarItem) -> some View {
