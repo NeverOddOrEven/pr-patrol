@@ -90,6 +90,10 @@ enum ConfigTemplate {
     #     pathExcludes: ["**/*.lock", "vendor/**", "**/*.generated.*"]
     #     muted: false                    # stays listed, with no badge and no notification
     #     instructionExcludes: []         # base-branch instruction files never given to the agent, e.g. ["docs/AGENTS.md", "CLAUDE.local.md"]
+    #     grok:                           # Grok Build only; all off unless set
+    #       trust: false                  # --trust, so base-branch AGENTS.md is read; records a grant for each worktree folder
+    #       hardened: false               # --no-memory, and deny reads of .grok/auth.json
+    #       sandbox: ""                   # "", workspace, read-only or strict (--sandbox); strict may stop git reaching the mirror
 
     """
 }

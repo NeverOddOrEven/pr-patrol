@@ -61,6 +61,26 @@ private func problems(in yaml: String) -> String {
         #expect(overrides.postMode == .triage)
     }
 
+    @Test func grokOptInsAreOffUnlessSetAndCheckedWhenRead() throws {
+        let plain = try ConfigCodec.decode("repositories:\n  - name: org/repo\n")
+        #expect(plain.repositories[0].grok == GrokSettings())
+        let set = try ConfigCodec.decode("""
+        repositories:
+          - name: org/repo
+            grok: { trust: true, hardened: true, sandbox: strict }
+        """)
+        #expect(set.repositories[0].grok == GrokSettings(trust: true, hardened: true, sandbox: "strict"))
+        #expect(problems(in: "repositories:\n  - name: org/repo\n    grok: { turst: true }\n").contains("turst"))
+        var config = Config()
+        var repository = RepositoryConfig(name: "org/repo")
+        repository.grok.sandbox = "off; rm"
+        config.repositories = [repository]
+        #expect(ConfigValidator.problems(in: config).contains { $0.contains("grok.sandbox") })
+        repository.grok.sandbox = "workspace"
+        config.repositories = [repository]
+        #expect(ConfigValidator.problems(in: config).isEmpty)
+    }
+
     @Test func encodingRoundTrips() throws {
         var config = Config()
         config.agents.claude.orchestrator.model = "opus"

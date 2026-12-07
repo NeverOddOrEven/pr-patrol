@@ -149,6 +149,7 @@ Each entry in `repositories`:
 | `excludedLabels`, `skipAuthors` | `[]` | |
 | `muted` | `false` | Stays listed, with no badge and no notification |
 | `instructionExcludes` | `[]` | Base-branch instruction files never given to the agent, e.g. `docs/AGENTS.md` or `CLAUDE.local.md` (a pattern with no `/` matches at any depth, ignoring case) |
+| `grok` | all off | Grok Build only. `trust: true` passes `--trust` so the base branch's `AGENTS.md` is read, and records a trust grant for each review's folder; without it a headless Grok review may ignore your instruction files. `hardened: true` adds `--no-memory` and denies reads of `.grok/auth.json`. `sandbox: strict` (or `workspace`, `read-only`) adds `--sandbox`; `strict` may stop git working inside the review. None of these has been run against a real review: try them on a throwaway repository first |
 | `skipDrafts` | `true` | |
 | `defaultHarness`, `harnesses` | `deep-review`, `[]` | `harnesses` is an allow-list; empty allows all |
 | `agentOverrides` | `{}` | `agent`, `orchestrator`, `mode`, `postMode` |

@@ -397,6 +397,8 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     public var muted = false
     /// Base-branch instruction files never given to the agent in this repository. A pattern with no `/` matches at any depth.
     public var instructionExcludes: [String] = []
+    /// Opt-ins for Grok Build in this repository; every one is off by default.
+    public var grok = GrokSettings()
 
     public init(name: String, host: String = "github.com") {
         self.name = name
@@ -405,7 +407,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case name, host, enabled, requiredLabels, labelMatch, excludedLabels, skipDrafts, skipAuthors
-        case defaultHarness, harnesses, agentOverrides, pathExcludes, muted, instructionExcludes
+        case defaultHarness, harnesses, agentOverrides, pathExcludes, muted, instructionExcludes, grok
     }
 
     public init(from decoder: any Decoder) throws {
@@ -424,6 +426,34 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
         try values.read(.pathExcludes, into: &pathExcludes)
         try values.read(.muted, into: &muted)
         try values.read(.instructionExcludes, into: &instructionExcludes)
+        try values.read(.grok, into: &grok)
+    }
+}
+
+/// What Grok Build is allowed to do beyond its defaults for one repository. Documented behaviour only; not yet run against a real review.
+public struct GrokSettings: Codable, Equatable, Sendable {
+    public static let sandboxProfiles = ["workspace", "read-only", "strict"]
+
+    /// Pass `--trust`, so Grok loads the base branch's instruction files. It records a grant for the worktree folder.
+    public var trust = false
+    /// Pass `--no-memory` and deny reads of `auth.json` under `.grok`.
+    public var hardened = false
+    /// A built-in `--sandbox` profile, or empty for none.
+    public var sandbox = ""
+
+    public init(trust: Bool = false, hardened: Bool = false, sandbox: String = "") {
+        self.trust = trust
+        self.hardened = hardened
+        self.sandbox = sandbox
+    }
+
+    enum CodingKeys: String, CodingKey { case trust, hardened, sandbox }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
+        try values.read(.trust, into: &trust)
+        try values.read(.hardened, into: &hardened)
+        try values.read(.sandbox, into: &sandbox)
     }
 }
 

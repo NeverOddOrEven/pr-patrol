@@ -279,7 +279,8 @@ public actor RunCoordinator {
         let sessionID = adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
         let launch = LaunchRequest(
             mode: mode, worktree: prepared.url.path, model: model, effort: run.effort, context: run.context,
-            deniedCommands: config.agents.deniedCommands, extraArgs: agentConfig.extraArgs, sessionID: sessionID
+            deniedCommands: config.agents.deniedCommands, extraArgs: agentConfig.extraArgs, sessionID: sessionID,
+            grok: repository.grok
         )
         let arguments = try adapter.arguments(launch)
         let environment = AgentEnvironment.make(
@@ -289,7 +290,7 @@ public actor RunCoordinator {
         // What the agent was given and how it starts, kept before it can change anything.
         var launchRecord = BriefingBuilder.launchRecord(
             adapter: adapter, settings: settings, config: config, worktree: prepared.url, sessionID: sessionID,
-            executable: location.path, composedModel: model
+            executable: location.path, composedModel: model, grok: repository.grok
         )
         launchRecord.arguments = arguments
         try artifacts.write(launchRecord, to: "launch.json", redactor: redactor)
@@ -368,7 +369,8 @@ public actor RunCoordinator {
             secrets.forEach { redactor.register(secret: $0) }
             let arguments = try adapter.resumeArguments(sessionID: sessionID, LaunchRequest(
                 mode: .interactive, worktree: prepared.url.path, model: run.modelRequested, effort: run.effort,
-                context: run.context, deniedCommands: target.config.agents.deniedCommands, extraArgs: agentConfig.extraArgs
+                context: run.context, deniedCommands: target.config.agents.deniedCommands, extraArgs: agentConfig.extraArgs,
+                grok: target.repository.grok
             ))
             let environment = AgentEnvironment.make(
                 base: await dependencies.shell.environment(), secrets: secrets, terminal: true

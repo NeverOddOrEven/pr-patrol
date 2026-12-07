@@ -87,18 +87,28 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
   `$(…)`) are not documented to be caught by deny rules in headless mode; don't treat deny as isolation.
 - **Folder trust.** The folder-trust gate covers repository MCP servers, hooks, project instruction files
   (`AGENTS.md`, `CLAUDE.md`) and project permission rules. Interactively it asks a question in the terminal; in
-  headless mode an untrusted folder with such files **runs with them ignored**, without an error. PR Patrol never
-  passes `--trust`, which would record a permanent grant for a folder whose content a pull request chose. The
-  consequence: a headless Grok review may not read the base branch's `AGENTS.md`. Open question for the user.
+  headless mode an untrusted folder with such files **runs with them ignored**, without an error ("Headless startup with
+  these sources requires `--trust` or a prior grant", `22-permissions-and-safety.md`). `--trust` records a grant for the
+  folder, and the folder is a worktree whose content a pull request chose. So `--trust` is passed only where a repository
+  sets `repositories[].grok.trust: true` (decided 2026-12-07); the default is that a headless Grok review may not read
+  the base branch's `AGENTS.md`. Each worktree path is new, so grants accumulate in `~/.grok/trusted_folders.toml`.
 - **No context flag, no sign-in check, no parsed model list.** Context is a per-model property in its config, so
   any context other than `default` is refused. There is no `auth status`; `grok models` exists but its output is
   undocumented, so it isn't parsed. A signed-out run fails with the CLI's own error.
 - **Not used:** `--force`, `--workspace` and `stream-json` are not in the public CLI definition (a third-party summary says
   aliases exist; not relied on). `--trust` is hidden from `--help`.
 - **Environment:** `XAI_API_KEY` is the API-key fallback and `GROK_HOME` moves `~/.grok`. Login credentials sit in
-  `~/.grok/auth.json`, which an agent can read; `--sandbox strict` or a `Read(**/.grok/auth.json)` deny would limit that,
-  and neither is applied yet. `GROK_MEMORY=0` / `--no-memory` would stop cross-session memory carrying data between pull
-  requests; not applied yet either.
+  `~/.grok/auth.json`, which an agent can read.
+- **Hardening, opt-in per repository (decided 2026-12-07; sources `18-sandbox.md`, `22-permissions-and-safety.md`, the
+  CLI reference; none of it run).** `grok.hardened: true` adds `--no-memory` (CLI reference: "disable a feature for this
+  session"; memory is experimental and enabled by `--experimental-memory`, so this may change nothing) and
+  `--deny 'Read(**/.grok/auth.json)'` (a `**/` pattern matches at any depth; deny also covers shell commands touching the
+  path). `grok.sandbox: workspace|read-only|strict` adds `--sandbox <profile>`: macOS Seatbelt, off by default. Cautions:
+  `strict` can read only the working directory, system paths and `~/.grok`, so it can still read `auth.json` (the deny
+  rule is what covers that) and it probably stops git inside the worktree, whose git directory is in the mirror outside
+  the working directory; `read-only` blocks writes to the working directory, where a review may need to write; child
+  network blocking is Linux-only. Custom profiles need `~/.grok/sandbox.toml`, which PR Patrol does not write, and a
+  project `.grok/sandbox.toml` is removed from the worktree. **Try each on the sandbox repository before relying on it.**
 - Re-check `grok --help` once it is installed; the public repository may lag the shipped binary.
 
 ### Legacy `cursor-agent` (assumed, to confirm on the work machine)

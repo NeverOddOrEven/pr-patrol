@@ -73,6 +73,29 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         }
     }
 
+    @Test func grokBuildTakesTrustHardeningAndASandboxOnlyWhenAsked() throws {
+        let grok = CursorAdapter(flavour: .grok)
+        var asked = request(.headless)
+        asked.grok = GrokSettings(trust: true, hardened: true, sandbox: "strict")
+        for arguments in [try grok.arguments(asked), try grok.resumeArguments(sessionID: "OLD", asked)] {
+            #expect(arguments.contains("--trust"))
+            #expect(arguments.contains("--no-memory"))
+            let deny = arguments.indices.filter { arguments[$0] == "--deny" }.map { arguments[$0 + 1] }
+            #expect(deny.contains("Read(**/.grok/auth.json)"))
+            let sandbox = try #require(arguments.firstIndex(of: "--sandbox"))
+            #expect(arguments[sandbox + 1] == "strict")
+        }
+        asked.grok = GrokSettings(sandbox: "--yolo")
+        #expect(throws: AgentError.self) { try grok.arguments(asked) }
+    }
+
+    @Test func theLegacyAndOtherAgentsIgnoreGrokSettings() throws {
+        var asked = request(.headless)
+        asked.grok = GrokSettings(trust: true, hardened: true, sandbox: "strict")
+        #expect(try CursorAdapter(flavour: .legacy).arguments(asked) == (try CursorAdapter(flavour: .legacy).arguments(request(.headless))))
+        #expect(try ClaudeAdapter().arguments(asked) == (try ClaudeAdapter().arguments(request(.headless))))
+    }
+
     @Test func grokBuildRefusesADeniedCommandItWouldSplitOrCannotExpress() {
         var asked = request(.headless)
         asked.deniedCommands = ["a,b"]

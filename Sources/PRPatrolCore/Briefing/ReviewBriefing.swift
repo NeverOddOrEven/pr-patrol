@@ -178,7 +178,7 @@ public enum BriefingBuilder {
         ))
         let launch = launchRecord(
             adapter: adapter, settings: settings, config: config, worktree: worktree, sessionID: "<session id>",
-            executable: nil
+            executable: nil, grok: config.repositories.first { RepoRef($0).key == pr.repoKey }?.grok ?? .init()
         )
         return ReviewBriefing(
             harnessID: harness.id, harnessName: harness.name, postMode: settings.postMode.value, prompt: prompt, launch: launch, analysis: analysis,
@@ -190,7 +190,7 @@ public enum BriefingBuilder {
     /// The launch line for resolved settings. `executable` is the found binary, once there is one.
     public static func launchRecord(
         adapter: any AgentAdapter, settings: ResolvedSettings, config: Config, worktree: URL, sessionID: String?,
-        executable: String?, composedModel: String? = nil
+        executable: String?, composedModel: String? = nil, grok: GrokSettings = .init()
     ) -> LaunchRecord {
         let kind = adapter.kind
         let agentConfig = config.agents[kind]
@@ -201,7 +201,7 @@ public enum BriefingBuilder {
         let request = LaunchRequest(
             mode: settings.mode.value, worktree: worktree.path, model: model, effort: settings.effort.value,
             context: settings.context.value, deniedCommands: config.agents.deniedCommands, extraArgs: agentConfig.extraArgs,
-            sessionID: adapter.preassignsSessionID ? sessionID : nil
+            sessionID: adapter.preassignsSessionID ? sessionID : nil, grok: grok
         )
         let files = (try? adapter.worktreeFiles(deniedCommands: config.agents.deniedCommands))?.keys.sorted() ?? []
         return LaunchRecord(

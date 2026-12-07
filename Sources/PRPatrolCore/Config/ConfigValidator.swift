@@ -54,6 +54,10 @@ public enum ConfigValidator {
                 require(isHarnessID(harness), "\(label): \"\(harness)\" isn't a valid harness id.")
             }
             require(
+                repository.grok.sandbox.isEmpty || GrokSettings.sandboxProfiles.contains(repository.grok.sandbox),
+                "\(label): grok.sandbox must be empty or one of \(GrokSettings.sandboxProfiles.joined(separator: ", "))."
+            )
+            require(
                 repository.harnesses.isEmpty || repository.harnesses.contains(repository.defaultHarness),
                 "\(label): defaultHarness isn't in the harnesses allow-list."
             )

@@ -17,11 +17,13 @@ public struct LaunchRequest: Equatable, Sendable {
     public var deniedCommands: [String]
     public var extraArgs: [String]
     public var sessionID: String?
+    /// Only Grok Build reads these.
+    public var grok: GrokSettings
 
     public init(
         mode: SessionMode, worktree: String, prompt: String = PromptRenderer.initialPrompt, model: String? = nil,
         effort: String = "default", context: String = "default", deniedCommands: [String] = [],
-        extraArgs: [String] = [], sessionID: String? = nil
+        extraArgs: [String] = [], sessionID: String? = nil, grok: GrokSettings = .init()
     ) {
         self.mode = mode
         self.worktree = worktree
@@ -32,6 +34,7 @@ public struct LaunchRequest: Equatable, Sendable {
         self.deniedCommands = deniedCommands
         self.extraArgs = extraArgs
         self.sessionID = sessionID
+        self.grok = grok
     }
 }
 

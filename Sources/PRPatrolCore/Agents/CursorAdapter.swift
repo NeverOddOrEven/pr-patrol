@@ -104,6 +104,15 @@ public struct CursorAdapter: AgentAdapter {
             // A trailing space and star, so that `gh` doesn't also stop `ghost`.
             arguments += ["--deny", "Bash(\(command) *)"]
         }
+        let grok = request.grok
+        if grok.trust { arguments.append("--trust") }
+        if grok.hardened { arguments += ["--no-memory", "--deny", "Read(**/.grok/auth.json)"] }
+        if !grok.sandbox.isEmpty {
+            guard GrokSettings.sandboxProfiles.contains(grok.sandbox) else {
+                throw AgentError("\"\(grok.sandbox)\" isn't a Grok sandbox profile PR Patrol uses.")
+            }
+            arguments += ["--sandbox", grok.sandbox]
+        }
         return arguments
     }
 
@@ -120,7 +129,7 @@ public struct CursorAdapter: AgentAdapter {
                 try validate([session])
                 arguments += ["--session-id", session]
             }
-            // Not `--trust`: that records a grant for the folder, and a pull request chose what is in it.
+            // `--trust` only when the repository opts in: it records a grant for a folder a pull request chose the content of.
             return arguments + (try options(request)) + request.extraArgs
         }
         var arguments: [String] = []
