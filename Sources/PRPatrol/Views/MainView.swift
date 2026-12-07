@@ -148,7 +148,7 @@ private struct Sidebar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        List(selection: Binding(get: { model.sidebar }, set: { if let item = $0 { model.sidebar = item } })) {
+        List(selection: Binding(get: { model.sidebar }, set: { if let item = $0 { model.showList(item) } })) {
             if !model.notificationKeys.isEmpty {
                 Section {
                     row(.fromNotification(keys: model.notificationKeys))
@@ -186,7 +186,7 @@ private struct Sidebar: View {
 
     private func row(_ item: SidebarItem) -> some View {
         Label(item.title, systemImage: item.symbol)
-            .badge(item == .history || item == .done ? 0 : model.overviews(in: item).count)
+            .badge(item == .history || item == .done ? 0 : model.overviews(in: item, keepingSelection: false).count)
             .tag(item)
     }
 }

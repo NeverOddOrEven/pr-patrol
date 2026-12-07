@@ -316,14 +316,24 @@ final class AppModel {
         overviews.first { $0.id == selectedPR }
     }
 
-    func overviews(in item: SidebarItem) -> [PROverview] {
+    func overviews(in item: SidebarItem, keepingSelection: Bool = true) -> [PROverview] {
         // The selected PR stays listed after reading it removes it from a filter.
         let now = Date()
         let listed = overviews.filter {
-            (item.filter.includes($0, hasSession: hasSession($0.id), now: now) || ($0.id == selectedPR && item == sidebar))
+            (item.filter.includes($0, hasSession: hasSession($0.id), now: now)
+                || keepingSelection && $0.id == selectedPR && item == sidebar)
                 && PRListing.matches($0, query: searchText)
         }
         return PRListing.order(listed, by: sort)
+    }
+
+    /// The selected PR stays selected only if the new list has it, or it would be kept listed in every list shown.
+    func showList(_ item: SidebarItem) {
+        guard item != sidebar else { return }
+        sidebar = item
+        if let selectedPR, !overviews(in: item, keepingSelection: false).contains(where: { $0.id == selectedPR }) {
+            self.selectedPR = nil
+        }
     }
 
     func markSeen(_ prKey: String) {

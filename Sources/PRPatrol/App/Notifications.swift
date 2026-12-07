@@ -142,7 +142,7 @@ extension AppModel {
 
     func dismissNotificationList() {
         notificationKeys = []
-        if case .fromNotification = sidebar { sidebar = .needsAttention }
+        if case .fromNotification = sidebar { showList(.needsAttention) }
     }
 
     /// Brings a pull request up in the main window.
