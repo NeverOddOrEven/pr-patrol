@@ -176,14 +176,36 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
 
     @Test func copilotArguments() throws {
         #expect(try CopilotAdapter().arguments(request(.interactive, context: "long_context")) == [
-            "--allow-all-tools", "--deny-tool", "shell(gh:*)", "--deny-tool", "shell(git push)", "--model", "m",
-            "--effort", "high", "--context", "long_context", "--session-id", "S", "--extra", "-i", "go",
+            "--allow-all-tools", "--disable-builtin-mcps", "--deny-tool", "shell(gh:*)", "--deny-tool", "shell(git push)", "--model", "m",
+            "--reasoning-effort", "high", "--context", "long_context", "--session-id", "S", "--extra", "-i", "go",
         ])
         let headless = try CopilotAdapter().arguments(request(.headless))
         #expect(headless.suffix(2) == ["-p", "go"])
         #expect(headless.contains("--no-ask-user"))
         #expect(headless.contains("json"))
         #expect(try CopilotAdapter().resumeArguments(sessionID: "OLD", request(.interactive)).first == "--resume=OLD")
+    }
+
+    @Test func copilotReadsTheFinalAnswerAndDenialsFromItsStream() {
+        var outcome = HeadlessOutcome()
+        let lines = [
+            #"{"type":"tool.execution_complete","data":{"success":false,"model":"m1","error":{"message":"Permission to run this tool was denied due to the following rules: `shell(curl:*)`"}}}"#,
+            #"{"type":"tool.execution_complete","data":{"success":false,"error":{"message":"exit 1"}}}"#,
+            #"{"type":"assistant.message","data":{"model":"m1","content":"","toolRequests":[]}}"#,
+            #"{"type":"assistant.message","data":{"model":"m1","content":"REFUSED"}}"#,
+            #"{"type":"result","sessionId":"s1","exitCode":0}"#,
+        ]
+        for line in lines { _ = CopilotAdapter().consume(Data(line.utf8), into: &outcome) }
+        #expect(outcome.finalMessage == "REFUSED")
+        #expect(outcome.deniedCount == 1)
+        #expect(outcome.sessionID == "s1")
+        #expect(outcome.modelReported == "m1")
+    }
+
+    @Test func copilotLeavesEffortOutWhenItWouldPickTheModelItself() throws {
+        for model in [nil, "auto"] as [String?] {
+            #expect(!(try CopilotAdapter().arguments(request(.headless, model: model))).contains("--reasoning-effort"))
+        }
     }
 
     @Test(arguments: AgentKind.allCases)

@@ -3,13 +3,17 @@
 What PR Patrol relies on in each CLI, and how sure of it we are (SPEC §7.4). All of an
 agent's flags live in its adapter under `Sources/PRPatrolCore/Agents/`.
 
-Last checked 2026-12-06 (instruction loading, below); the rest 2026-12-04.
+Last checked 2026-12-07 (headless runs of all three, below); instruction loading 2026-12-06; the rest 2026-12-04.
 
 | Agent | Status |
 |---|---|
-| Claude Code | **Verified** against 2.1.337 on macOS, with real sessions |
-| Cursor | **Unverified.** Built from `SPEC.md`; the CLI has been renamed (below) |
-| Copilot | **Unverified.** Built from GitHub's documentation; not installed here |
+| Claude Code | **Verified** against 2.1.337 on macOS: `make verify-agents` (trial and denial) and a full headless review through the run pipeline, 2026-12-07 |
+| Cursor, legacy `cursor-agent` | **Headless verified** against 2026.12.04-3564be9 (free plan, model `auto`), 2026-12-07: trial, denial through `.cursor/cli.json`, and a full headless review. Interactive and resume untried |
+| Cursor, Grok Build | **Unverified.** Documentation only; not installed |
+| Copilot | **Headless verified** against 1.0.121 and 1.0.122, 2026-12-07: trial, denial, and a full headless review. Interactive and resume untried |
+
+The full headless review is the gated `LiveAgentTests` suite: it polls a sandbox repository, runs the agent on a pull
+request through the same coordinator the app uses, and plans (never sends) what would be posted.
 
 Run `make verify-agents` on a machine that has the CLIs. It writes
 `build/verify-agents-report.md` with each version, help text, model list, a trial session and a
@@ -111,7 +115,7 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
   project `.grok/sandbox.toml` is removed from the worktree. **Try each on the sandbox repository before relying on it.**
 - Re-check `grok --help` once it is installed; the public repository may lag the shipped binary.
 
-### Legacy `cursor-agent` (assumed, to confirm on the work machine)
+### Legacy `cursor-agent` (headless verified 2026-12-07 against 2026.12.04-3564be9)
 
 | Use | Arguments |
 |---|---|
@@ -120,31 +124,45 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
 | Resume | `--resume <id> --force [--model slug]` |
 | Version / identity / login / models | `--version`, `about`, `status`, `--list-models` |
 
-- Deny rules are written to the worktree's `.cursor/cli.json` as `Shell(cmd)`. Whether
-  project-level permissions load in both modes is unconfirmed.
+- Deny rules are written to the worktree's `.cursor/cli.json` as `Shell(cmd)`. **Headless: they load and work**:
+  `curl --version` ended in a `permissionDenied` result, "Command blocked by permissions configuration". Interactive is
+  unconfirmed.
+- `--list-models` lists slugs such as `auto`, `claude-4.6-sonnet-medium-thinking` and `claude-fable-5-2-high`; the
+  stream's `init` reports the model as `Auto` when `auto` is chosen.
 - Whether interactive mode needs `--force` is unconfirmed.
 - Effort and context are encoded in model slugs: map them with `agents.cursor.modelSlugs`.
 - The stream is read as the same `system`/`assistant`/`result` events as Claude's.
 - Detection of an administrator disabling headless mode matches on wording that is a guess.
 
-## Copilot (unverified)
+## Copilot (headless verified 2026-12-07 against 1.0.121 and 1.0.122)
 
-From the [command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference):
+From the [command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
+and `copilot --help` (1.0.121):
 
 | Use | Arguments |
 |---|---|
-| Interactive | `--allow-all-tools --deny-tool … [--model m] [--effort e] [--context c] --session-id <uuid> -i "<prompt>"` |
+| Interactive | `--allow-all-tools --disable-builtin-mcps --deny-tool … [--model m] [--reasoning-effort e] [--context c] --session-id <uuid> -i "<prompt>"` |
 | Headless | the same options, then `-s --output-format json --no-ask-user -p "<prompt>"` |
 | Resume | `--resume=<id>` plus the options |
 
 - `-i PROMPT` (start interactive and run the prompt) **is** in the command reference's options table (checked 2026-12-06); an earlier note here said it wasn't. Still untried.
 - Deny rules: `shell(gh:*)` for a single command, `shell(git push)` for a two-word one. Deny
   beats allow.
-- Efforts: `low`, `medium`, `high`, `xhigh`, `max`. Contexts: `default`, `long_context`
-  (documented for new interactive sessions; headless behaviour unconfirmed).
-- The JSON Lines event schema is undocumented, so PR Patrol searches events for the session id,
-  model and a `prpatrol-findings` block. The normal path is the `findings.json` file.
-- No non-interactive login check or model list is documented.
+- **Effort.** `--help` names `--reasoning-effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`;
+  "supported levels depend on the model"); `--effort` was accepted too but isn't listed, so PR Patrol uses the listed
+  name. With no `--model`, Copilot picks `auto`, which **refuses any effort and exits 1 before the session starts**
+  ("Model \"auto\" does not support reasoning effort configuration"). So effort is passed only with a model other than
+  `auto`. On this account `auto` resolved to `mai-code-2-flash`. Contexts: `default`, `long_context`.
+- **Built-in MCP servers.** Without flags a session connects `github-mcp-server`, signed in as the user, which would
+  give the reviewing agent GitHub access. `--disable-builtin-mcps` (in `--help`: "currently github-mcp-server,
+  githubiq") is always passed; the stream then shows it `disabled`.
+- **Denial works headless**: `curl --version` ended in a failed `tool.execution_complete` with "Permission to run this
+  tool was denied due to the following rules: `shell(curl:*)`". PR Patrol counts those.
+- **Stream** (JSON Lines, schema undocumented): `session.start` and the final `result` carry `sessionId`;
+  `assistant.message` carries `data.content` (the final one has `phase: final_answer`) and `data.model`. PR Patrol
+  takes the last non-empty `assistant.message` as the final message, and still searches every event for a
+  `prpatrol-findings` block. The normal path is the `findings.json` file.
+- No non-interactive login check or model list is documented (`copilot help` lists topics, not models).
 - `--trust-folder` is deliberately not passed: it would trust a folder's hooks and MCP servers.
   Interactive sessions may ask about folder trust.
 - Copilot also reads `GEMINI.md`, so review worktrees take that file from the base branch too.

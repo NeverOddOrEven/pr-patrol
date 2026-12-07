@@ -11,8 +11,10 @@ It never approves, requests changes, labels, commits, or pushes.
 | Part | State |
 |---|---|
 | github.com, `gh` authentication | Exercised against a private test repository, including posting, re-review, and resolving |
-| Claude Code | Verified against 2.1.337 with real sessions |
-| Cursor CLI (now Grok Build, or the older `cursor-agent`), Copilot CLI | **Unverified.** Built from documentation; neither was available. PR Patrol tells the two Cursor forms apart by version. See [`docs/agent-cli-notes.md`](docs/agent-cli-notes.md) |
+| Claude Code | Verified against 2.1.337 with real sessions, including a full headless review of a sandbox pull request |
+| Cursor CLI, older `cursor-agent` | Headless reviews verified against 2026.12.04 (free plan, model `auto`), including denied commands. Interactive sessions and resume not yet tried |
+| Copilot CLI | Headless reviews verified against 1.0.121–1.0.122, including denied commands. Interactive sessions and resume not yet tried |
+| Cursor CLI, Grok Build | **Unverified.** Built from documentation; not installed. PR Patrol tells the two Cursor forms apart by version. See [`docs/agent-cli-notes.md`](docs/agent-cli-notes.md) |
 | GitHub Enterprise Server | **Unverified.** Tested against mocks only |
 | Keychain token authentication | Not exercised against a live host |
 | The app's screens added in the improvements round (briefing, findings checking, Your move, after-a-push, recovery, batches, instruction switches) | Compiled and covered through the logic they call; **not driven by hand in the running app** (the app does launch, on a fresh home, with every migration applied and the shipped harnesses seeded; nothing could be clicked through). Replying to and resolving a thread was exercised against the sandbox repository |

@@ -1,14 +1,13 @@
 import Foundation
 
-/// GitHub Copilot CLI. Unverified against a real install: built from GitHub's documentation
-/// (see docs/agent-cli-notes.md).
+/// GitHub Copilot CLI, checked against 1.0.121 (see docs/agent-cli-notes.md).
 public struct CopilotAdapter: AgentAdapter {
     public init() {}
 
     public var kind: AgentKind { .copilot }
     public var executableNames: [String] { ["copilot"] }
     public var preassignsSessionID: Bool { true }
-    public var knownEfforts: [String] { ["low", "medium", "high", "xhigh", "max"] }
+    public var knownEfforts: [String] { ["none", "minimal", "low", "medium", "high", "xhigh", "max"] }
     public var knownContexts: [String] { ["default", "long_context"] }
     public var versionArguments: [String] { ["--version"] }
     // No non-interactive login check is documented.
@@ -23,13 +22,17 @@ public struct CopilotAdapter: AgentAdapter {
 
     private func options(_ request: LaunchRequest) throws -> [String] {
         try validate([request.model, request.effort, request.context, request.sessionID])
-        var arguments = ["--allow-all-tools"]
+        // The built-in MCP servers include GitHub's, signed in as the user; only PR Patrol talks to GitHub.
+        var arguments = ["--allow-all-tools", "--disable-builtin-mcps"]
         for command in request.deniedCommands {
             // `:*` covers every subcommand of a single command; a two-word rule is written as is.
             arguments += ["--deny-tool", command.contains(" ") ? "shell(\(command))" : "shell(\(command):*)"]
         }
         if let model = request.model { arguments += ["--model", model] }
-        if !["", "default"].contains(request.effort) { arguments += ["--effort", request.effort] }
+        // With no model Copilot picks "auto", which refuses any effort and ends the session before it starts.
+        if let model = request.model, model != "auto", !["", "default"].contains(request.effort) {
+            arguments += ["--reasoning-effort", request.effort]
+        }
         if !["", "default"].contains(request.context) { arguments += ["--context", request.context] }
         return arguments
     }
@@ -51,9 +54,24 @@ public struct CopilotAdapter: AgentAdapter {
     }
 
     /// The event schema isn't documented, so this looks only for what it needs, wherever it sits.
+    /// Seen in 1.0.121: `assistant.message` carries the answer in `data.content`, and a denied tool ends in a
+    /// failed `tool.execution_complete` whose error starts "Permission to run this tool was denied".
     public func consume(_ line: Data, into outcome: inout HeadlessOutcome) -> String? {
         guard let value = try? JSONSerialization.jsonObject(with: line, options: .fragmentsAllowed) else {
             return String(decoding: line, as: UTF8.self)
+        }
+        if let event = value as? [String: Any], let data = event["data"] as? [String: Any] {
+            switch event["type"] as? String {
+            case "assistant.message":
+                if let content = data["content"] as? String, !content.isEmpty { outcome.finalMessage = content }
+            case "tool.execution_complete":
+                let error = (data["error"] as? [String: Any])?["message"] as? String
+                if data["success"] as? Bool == false, error?.hasPrefix("Permission to run this tool was denied") == true {
+                    outcome.deniedCount += 1
+                }
+            default:
+                break
+            }
         }
         var text: [String] = []
         func walk(_ value: Any, key: String) {

@@ -107,13 +107,13 @@ GUI apps don't inherit the shell's PATH, so binaries are found through the user'
 
 **Headless.** For quick runs, with timeout and Cancel (terminate the process group, kill after 10 seconds). The session id is captured so "Continue in Terminal" can resume it.
 
-**Orchestrator settings.** Claude takes model and effort. Copilot takes model, effort and a context choice. Cursor encodes effort and context in the model slug, so a table maps model, effort and context to a slug; a composed slug the CLI doesn't list blocks the run with a clear message, and the model the session reports is recorded. Grok Build has no context setting and takes the model as is. A Cursor team may disable headless mode; that failure is detected and explained.
+**Orchestrator settings.** Claude takes model and effort. Copilot takes model, effort and a context choice; when Copilot picks the model itself, effort is left to it, because it refuses one. Cursor encodes effort and context in the model slug, so a table maps model, effort and context to a slug; a composed slug the CLI doesn't list blocks the run with a clear message, and the model the session reports is recorded. Grok Build has no context setting and takes the model as is. A Cursor team may disable headless mode; that failure is detected and explained.
 
 **Shell access is always on**, in both modes and for every agent, with each denied command passed to the agent as a deny rule. Deny rules are friction, not a boundary.
 
 **Grok Build opt-ins, per repository, off by default.** Without trust, a headless Grok review may ignore the base branch's instruction files. Trust makes it read them, and records a trust grant for the review's folder. Hardening turns off cross-session memory and denies reads of Grok's sign-in file. A sandbox profile can be selected. These follow the documentation and have not been run against a real review.
 
-**Both modes.** One process group per session in the worktree; GitHub tokens scrubbed from the environment; extra arguments appended last; terminal sessions refuse to start if the folder can't be entered and deny clipboard reads requested by escape sequence. One active session per pull request (starting another offers to switch to it or end it). Headless runs are limited by `maxConcurrent`; further ones wait in a queue. Interactive sessions start at once but warn above that limit.
+**Both modes.** One process group per session in the worktree; GitHub tokens scrubbed from the environment, and an agent's own built-in GitHub tools turned off; extra arguments appended last; terminal sessions refuse to start if the folder can't be entered and deny clipboard reads requested by escape sequence. One active session per pull request (starting another offers to switch to it or end it). Headless runs are limited by `maxConcurrent`; further ones wait in a queue. Interactive sessions start at once but warn above that limit.
 
 ### 7.5 My own pull requests
 
