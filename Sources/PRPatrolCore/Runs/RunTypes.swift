@@ -38,6 +38,78 @@ extension RunRequest {
     }
 }
 
+/// What became of one pull request when the one it is stacked on was rebased.
+public struct StackRebaseStep: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable {
+        case pushed(commits: Int)
+        case upToDate
+        /// Nothing was changed. Why, as the end of a sentence.
+        case stopped(String)
+        /// Not tried, because the pull request with this number, below it, stopped.
+        case leftAlone(because: Int)
+    }
+
+    public var number: Int
+    public var outcome: Outcome
+
+    public init(number: Int, outcome: Outcome) {
+        self.number = number
+        self.outcome = outcome
+    }
+
+    /// What a rebase of one stacked pull request came to, and where those stacked on it go next, if anywhere.
+    static func after(
+        _ member: PRStack.Member, result: Result<DirectRebase, any Error>, onto: RebaseOnto
+    ) -> (StackRebaseStep, RebaseOnto?) {
+        switch result {
+        case .success(.pushed(let from, let to, let commits)):
+            return (StackRebaseStep(number: member.number, outcome: .pushed(commits: commits)), RebaseOnto(new: to, old: from))
+        // Already building on it, so does everything stacked on it.
+        case .success(.upToDate):
+            return (StackRebaseStep(number: member.number, outcome: .upToDate), nil)
+        case .success(.needsSession(let why)):
+            return (StackRebaseStep(number: member.number, outcome: .stopped(why)), nil)
+        case .failure(let error as RunError) where error.activeRunID != nil:
+            return (StackRebaseStep(number: member.number, outcome: .stopped("it has a session open")), nil)
+        case .failure(let error):
+            return (StackRebaseStep(number: member.number, outcome: .stopped(error.localizedDescription)), nil)
+        }
+    }
+
+    /// Everything stacked on `member`, which stopped.
+    static func leftAlone(above member: PRStack.Member, in stack: PRStack) -> [StackRebaseStep] {
+        var steps: [StackRebaseStep] = []
+        var frontier = [member.key]
+        while !frontier.isEmpty {
+            let key = frontier.removeFirst()
+            for child in stack.children(of: key) {
+                steps.append(StackRebaseStep(number: child.number, outcome: .leftAlone(because: member.number)))
+                frontier.append(child.key)
+            }
+        }
+        return steps
+    }
+
+    /// "#13 and #14 rebased too. #15 needs you: the rebase stopped partway…", for after the first one's notice.
+    public static func summary(_ steps: [StackRebaseStep]) -> String {
+        var parts: [String] = []
+        let pushed = steps.compactMap { if case .pushed = $0.outcome { $0.number } else { nil } }
+        if !pushed.isEmpty { parts.append("\(CommentRenderer.list(pushed)) rebased onto it and pushed too.") }
+        let current = steps.compactMap { $0.outcome == .upToDate ? $0.number : nil }
+        if !current.isEmpty { parts.append("\(CommentRenderer.list(current)) already built on it.") }
+        for step in steps {
+            guard case .stopped(let why) = step.outcome else { continue }
+            let above = steps.compactMap { other -> Int? in
+                if case .leftAlone(let because) = other.outcome, because == step.number { return other.number }
+                return nil
+            }
+            parts.append("#\(step.number) wasn't rebased: \(why)."
+                + (above.isEmpty ? "" : " \(CommentRenderer.list(above)), stacked on it, \(above.count == 1 ? "was" : "were") left as \(above.count == 1 ? "it was" : "they were")."))
+        }
+        return parts.joined(separator: " ")
+    }
+}
+
 /// An interactive session for the app to host in a terminal.
 public struct TerminalLaunch: Sendable, Identifiable {
     public var runID: String

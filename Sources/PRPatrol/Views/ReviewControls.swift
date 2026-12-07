@@ -102,6 +102,10 @@ struct RebaseButton: View {
                 ? "This one is expected to conflict, so a session opens instead, in which the agent settles it with you. "
                 : "If the rebase can't finish on its own (a conflict, commits you sign, work in the branch worktree that "
                     + "isn't on GitHub), nothing is changed and a session opens, in which the agent does it with you. ")
+            + (model.stacks[pr.key]?.children(of: pr.key).isEmpty == false
+                ? "Once it is pushed, the pull requests stacked on it are rebased onto it and pushed the same way, each onto "
+                    + "the one below; one that can't be is left as it is, with everything above it. "
+                : "")
             + "Option-click to go straight to a session, choosing the tool and model.")
         .disabled(
             problem != nil || working || model.repository(for: pr) == nil || model.preparing.contains(pr.key)

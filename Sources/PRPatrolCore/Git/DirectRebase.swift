@@ -54,30 +54,58 @@ public enum DirectRebase: Equatable, Sendable {
     case pushed(from: String, to: String, commits: Int)
     /// It takes someone's judgement, so nothing was changed. Why, as the end of a sentence.
     case needsSession(String)
+    /// Stacked on a pull request that was just rebased, it already builds on that one's new head.
+    case upToDate
+}
+
+/// For a pull request stacked on one that was just rebased: that one's head after the rebase, and before it.
+public struct RebaseOnto: Equatable, Sendable {
+    public var new: String
+    public var old: String
+
+    public init(new: String, old: String) {
+        self.new = new
+        self.old = old
+    }
 }
 
 extension WorktreeManager {
     /// Rebases the pull request's branch onto its base branch as fetched now, and pushes the result with a lease on the
     /// head as fetched now. The rebase is git's own, run in a checkout made for it and removed after, with the user's
     /// name and email. Nothing is pushed unless the whole rebase went through.
-    /// - Parameter identity: Where the user's name and email come from. Nil reads their global git configuration.
+    /// - Parameters:
+    ///   - identity: Where the user's name and email come from. Nil reads their global git configuration.
+    ///   - onto: For a pull request stacked on one just rebased: its commits since that one's old head go onto the new
+    ///     one, so the commits the rebase replaced don't come along.
     public func rebaseAndPush(
         _ pr: PRRef, host: GitHubHost, baseRef: String, branch: String, pushURL: String,
-        identity: (@Sendable () async -> GitIdentity)? = nil
+        identity: (@Sendable () async -> GitIdentity)? = nil, onto: RebaseOnto? = nil
     ) async throws -> DirectRebase {
-        try await mirrors.exclusively(pr.repo) { [self] in
+        for sha in [onto?.new, onto?.old].compactMap({ $0 }) where sha.wholeMatch(of: /[0-9a-f]{40,64}/) == nil {
+            throw GitFailure(message: "\(sha) isn't a commit id.")
+        }
+        return try await mirrors.exclusively(pr.repo) { [self] in
             let fetched = try await mirrors.fetch(pr, host: host, baseRef: baseRef)
             let mirror = paths.mirror(for: pr.repo)
-            let status = try await BranchStatus.compute(git: git, mirror: mirror, base: fetched.baseSha, head: fetched.headSha)
-            guard status.needsRebase else {
-                throw GitFailure(message: "There's nothing to rebase: the branch already has everything on \(baseRef).")
+            func isAncestor(_ commit: String, of head: String) async -> Bool {
+                (try? await git.run(["--git-dir", mirror.path, "merge-base", "--is-ancestor", commit, head])) != nil
+            }
+            var status: BranchStatus?
+            if let onto {
+                if await isAncestor(onto.new, of: fetched.headSha) { return .upToDate }
+            } else {
+                let computed = try await BranchStatus.compute(git: git, mirror: mirror, base: fetched.baseSha, head: fetched.headSha)
+                guard computed.needsRebase else {
+                    throw GitFailure(message: "There's nothing to rebase: the branch already has everything on \(baseRef).")
+                }
+                status = computed
             }
             // A rebased branch would leave that work on commits GitHub no longer has.
             let fix = paths.fixWorktree(for: pr)
             if isCheckedOut(fix), try await inspectFix(pr, headSha: fetched.headSha)?.isSettled != true {
                 return .needsSession("its branch worktree holds changes or commits that aren't on GitHub")
             }
-            if status.hasConflicts {
+            if let status, status.hasConflicts {
                 return .needsSession("the rebase would conflict (\(status.summary(base: baseRef)))")
             }
             let who: GitIdentity
@@ -100,12 +128,21 @@ extension WorktreeManager {
             try await removeWorktree(at: scratch, mirror: mirror)
             try FileManager.default.createDirectory(at: scratch.deletingLastPathComponent(), withIntermediateDirectories: true)
             _ = try await git.run(["--git-dir", mirror.path, "worktree", "add", "--quiet", "--detach", scratch.path, fetched.headSha])
+            let target = onto?.new ?? fetched.baseSha
+            // Without the old head in its history the branch was already moved some other way, and git's own
+            // skipping of commits already applied is the best guide.
+            let upstream: [String]
+            if let onto, await isAncestor(onto.old, of: fetched.headSha) {
+                upstream = ["--onto", onto.new, onto.old]
+            } else {
+                upstream = [target]
+            }
             let rebased: String
             do {
                 _ = try await git.run([
                     "-c", "user.name=\(committer.name)", "-c", "user.email=\(committer.email)", "-c", "commit.gpgsign=false",
-                    "rebase", "--quiet", fetched.baseSha,
-                ], in: scratch)
+                    "rebase", "--quiet",
+                ] + upstream, in: scratch)
                 rebased = try await git.text(["rev-parse", "HEAD"], in: scratch)
             } catch {
                 try? await removeWorktree(at: scratch, mirror: mirror)
@@ -113,7 +150,7 @@ extension WorktreeManager {
             }
             try await removeWorktree(at: scratch, mirror: mirror)
 
-            let count = try await git.text(["--git-dir", mirror.path, "rev-list", "--count", "\(fetched.baseSha)..\(rebased)"])
+            let count = try await git.text(["--git-dir", mirror.path, "rev-list", "--count", "\(target)..\(rebased)"])
             guard let commits = Int(count), commits > 0 else {
                 return .needsSession("every commit of the pull request is already on \(baseRef), so a rebase would leave it empty")
             }

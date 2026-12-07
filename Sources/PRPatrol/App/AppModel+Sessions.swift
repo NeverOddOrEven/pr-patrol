@@ -168,8 +168,16 @@ extension AppModel {
             do {
                 switch try await runs.rebaseDirectly(prKey: prKey) {
                 case .pushed(let from, let to, let commits):
-                    sessionNotice = "Rebased \(name) onto \(pr.baseRef) and pushed it: "
+                    let notice = "Rebased \(name) onto \(pr.baseRef) and pushed it: "
                         + "\(commits == 1 ? "1 commit" : "\(commits) commits"), @\(shortSHA(from)) → @\(shortSHA(to))."
+                    sessionNotice = notice
+                    if let stack = stacks[prKey], !stack.children(of: prKey).isEmpty {
+                        sessionNotice = notice + " Rebasing the pull requests stacked on it…"
+                        let steps = await runs.rebaseAbove(prKey: prKey, from: from, to: to)
+                        sessionNotice = [notice, StackRebaseStep.summary(steps)].filter { !$0.isEmpty }.joined(separator: " ")
+                    }
+                    refresh()
+                case .upToDate:
                     refresh()
                 case .needsSession(let why):
                     sessionNotice = "\(name) couldn't be rebased automatically: \(why). Nothing was changed; a session is doing it with you."

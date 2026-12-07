@@ -14,11 +14,14 @@ public actor RunCoordinator {
         public var worktrees: WorktreeManager
         public var discovery: AgentDiscovery
         public var now: @Sendable () -> Date
+        /// Who a direct rebase commits as; nil reads the user's global git configuration.
+        public var identity: (@Sendable () async -> GitIdentity)?
 
         public init(
             paths: AppPaths, state: StateStore, config: ConfigStore, clients: any GitHubClientProviding,
             tokens: any TokenProviding, shell: LoginShell, mirrors: MirrorManager, worktrees: WorktreeManager,
-            discovery: AgentDiscovery, now: @escaping @Sendable () -> Date = { Date() }
+            discovery: AgentDiscovery, now: @escaping @Sendable () -> Date = { Date() },
+            identity: (@Sendable () async -> GitIdentity)? = nil
         ) {
             self.paths = paths
             self.state = state
@@ -30,6 +33,7 @@ public actor RunCoordinator {
             self.worktrees = worktrees
             self.discovery = discovery
             self.now = now
+            self.identity = identity
         }
     }
 
@@ -450,7 +454,7 @@ public actor RunCoordinator {
     /// Rebases the pull request's branch onto its base branch and pushes it with a lease, with git alone and no
     /// agent. It holds the pull request's one session while it works. When the rebase takes someone's judgement
     /// nothing is changed, and the answer says why: `startRebase` is then the way to do it.
-    public func rebaseDirectly(prKey: String) async throws -> DirectRebase {
+    public func rebaseDirectly(prKey: String, onto: RebaseOnto? = nil) async throws -> DirectRebase {
         let runID = "\(SessionKind.rebase.idPrefix)\(Self.makeID(dependencies.now()))"
         try reserve(prKey, runID: runID, mode: .interactive)
         sessions[prKey]?.kind = .rebase
@@ -463,7 +467,8 @@ public actor RunCoordinator {
                 throw RunError("A rebase has to be pushed, and this one can't be. \(push.problem ?? "PR Patrol has nowhere to push to.")")
             }
             result = .success(try await dependencies.worktrees.rebaseAndPush(
-                target.pr.ref, host: target.host, baseRef: target.pr.baseRef, branch: destination.branch, pushURL: destination.url
+                target.pr.ref, host: target.host, baseRef: target.pr.baseRef, branch: destination.branch, pushURL: destination.url,
+                identity: dependencies.identity, onto: onto
             ))
         } catch {
             result = .failure(error)
@@ -471,6 +476,36 @@ public actor RunCoordinator {
         sessions[prKey] = nil
         emit(.changed)
         return try result.get()
+    }
+
+    /// Rebases the pull requests stacked above one that was just rebased, each onto the new head of the one below it,
+    /// parent first, pushing each as the rebase of the first was. One that takes someone's judgement, or can't be
+    /// rebased, is left as it is, and so is everything stacked on it.
+    public func rebaseAbove(prKey: String, from old: String, to new: String) async -> [StackRebaseStep] {
+        guard let pr = try? await state.pr(prKey), let prs = try? await state.prs(inRepo: pr.repoKey),
+              let stack = PRStacks.find(in: prs).first(where: { $0.member(prKey) != nil })
+        else { return [] }
+        var steps: [StackRebaseStep] = []
+        var pending = [(prKey, RebaseOnto(new: new, old: old))]
+        while !pending.isEmpty {
+            let (key, onto) = pending.removeFirst()
+            for child in stack.children(of: key) {
+                let result: Result<DirectRebase, any Error>
+                do {
+                    result = .success(try await rebaseDirectly(prKey: child.key, onto: onto))
+                } catch {
+                    result = .failure(error)
+                }
+                let (step, next) = StackRebaseStep.after(child, result: result, onto: onto)
+                steps.append(step)
+                if let next {
+                    pending.append((child.key, next))
+                } else if case .stopped = step.outcome {
+                    steps += StackRebaseStep.leftAlone(above: child, in: stack)
+                }
+            }
+        }
+        return steps
     }
 
     /// What a session on the branch takes from Run Options.
