@@ -188,6 +188,8 @@ struct PRMenu: View {
             Button("End Session…") { model.endingSession = overview.id }
             Divider()
         } else if overview.pr.state == .open, model.repository(for: overview.pr) != nil {
+            Button("Rebase onto \(overview.pr.baseRef)") { model.rebase(overview.id) }
+                .disabled(RebaseButton.problem(for: overview.pr) != nil)
             Button("Open Session") { model.openSession(overview.id) }
             Divider()
         }

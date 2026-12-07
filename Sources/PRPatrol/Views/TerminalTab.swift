@@ -51,6 +51,7 @@ struct TerminalTab: View {
         let status = switch kind {
         case .fix: terminal.isRunning ? "Fixing feedback" : "Fix session ended"
         case .blank: terminal.isRunning ? "Session on the branch" : "Session ended"
+        case .rebase: terminal.isRunning ? "Rebasing the branch" : "Rebase session ended"
         case .review: terminal.isRunning ? "Session running" : "Session ended"
         }
         return HStack {
@@ -122,6 +123,7 @@ struct TerminalTab: View {
         } actions: {
             ReviewButton(pr: overview.pr)
             FixFeedbackButton(pr: overview.pr)
+            RebaseButton(pr: overview.pr)
             OpenSessionButton(pr: overview.pr)
             if let latest, latest.sessionId != nil, latest.endedAt != nil {
                 Button("Continue in Terminal") { model.continueInTerminal(runID: latest.id, prKey: prKey) }
@@ -150,7 +152,7 @@ struct FolderPath: View {
     static func fixWorktree(_ url: URL) -> FolderPath {
         FolderPath(
             title: "Branch worktree", url: url,
-            explanation: "Where Fix Feedback and Open Session work, on the pull request's own branch. It is kept, with any "
+            explanation: "Where Fix Feedback, Rebase and Open Session work, on the pull request's own branch. It is kept, with any "
                 + "changes and commits, until you discard it, or until the pull request has closed and nothing in it is left "
                 + "to commit or push. Agent configuration is kept out of it, even through a rebase. Session transcripts are "
                 + "in its hidden .prpatrol folder."

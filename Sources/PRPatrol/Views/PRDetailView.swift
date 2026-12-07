@@ -72,6 +72,7 @@ private struct OverviewTab: View {
                 HStack {
                     ReviewButton(pr: pr)
                     FixFeedbackButton(pr: pr)
+                    RebaseButton(pr: pr)
                     OpenSessionButton(pr: pr)
                     Button("Open on GitHub", systemImage: "safari") { model.openWeb(pr.url) }
                 }

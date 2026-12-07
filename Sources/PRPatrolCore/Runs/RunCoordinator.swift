@@ -437,6 +437,14 @@ public actor RunCoordinator {
         try await startOnBranch(prKey: prKey, kind: .blank, overrides: overrides)
     }
 
+    /// Opens a terminal session in the pull request's fix worktree that rebases its branch onto the base branch and
+    /// pushes it with a lease, without asking first: starting it is the go-ahead. It stops for the user on a conflict,
+    /// or when the worktree holds work that isn't on GitHub. Refused when there is nowhere to push, or nothing to
+    /// rebase. Otherwise as `startFix`.
+    public func startRebase(prKey: String, overrides: SettingsOverride = SettingsOverride()) async throws -> TerminalLaunch {
+        try await startOnBranch(prKey: prKey, kind: .rebase, overrides: overrides)
+    }
+
     /// What a session on the branch takes from Run Options.
     public static func branchOverrides(_ overrides: SettingsOverride) -> SettingsOverride {
         SettingsOverride(agent: overrides.agent, orchestrator: overrides.orchestrator, mode: .interactive)
@@ -483,6 +491,10 @@ public actor RunCoordinator {
         )
         try checkNotCancelled(prKey)
 
+        let push = PushTarget.make(for: pr)
+        if kind == .rebase, push.target == nil {
+            throw RunError("A rebase has to be pushed, and this one can't be. \(push.problem ?? "PR Patrol has nowhere to push to.")")
+        }
         let client = await dependencies.clients.client(for: target.host)
         let viewer = try await client.viewerLogin()
         let detail = try await client.pullRequestDetails([pr.number], in: pr.ref.repo).first
@@ -498,15 +510,22 @@ public actor RunCoordinator {
             baseSha: pr.baseSha, mergeBase: "", headSha: pr.headSha
         )
         try checkNotCancelled(prKey)
+        let hadWorktree = dependencies.worktrees.hasFixWorktree(pr.ref)
         let prepared = try await dependencies.worktrees.prepareFix(
             pr.ref, host: target.host, branch: pr.headRef,
             inputs: .init(context: context, feedback: feedback, logins: logins, viewer: viewer),
             excluding: .init(globs: repository.instructionExcludes)
         )
         try checkNotCancelled(prKey)
+        if kind == .rebase, prepared.status?.needsRebase == false {
+            // Made only to find this out, so it isn't left behind. One that was already there stays.
+            if !hadWorktree {
+                _ = try? await dependencies.worktrees.removeFix(pr.ref, headSha: prepared.fetched.headSha, onlyIfSettled: true)
+            }
+            throw RunError("There's nothing to rebase: the branch already has everything on \(pr.baseRef).")
+        }
 
         let worktree = SafeDirectory(prepared.url)
-        let push = PushTarget.make(for: pr)
         let prompt = BranchSessionPrompt.render(.init(
             repository: pr.repo, number: pr.number, author: pr.author, isMine: pr.isMine, viewer: viewer,
             worktree: prepared.url.path, branch: prepared.branch, tip: prepared.tip, headSha: prepared.fetched.headSha,

@@ -25,7 +25,7 @@ struct MenuBarList: View {
             Section("Running") {
                 ForEach(running) { session in
                     if let overview = model.overviews.first(where: { $0.id == session.prKey }) {
-                        Button("\(overview.pr.repo)#\(String(overview.pr.number))  \(session.kind == .fix ? "fixing" : session.kind == .blank ? "on its branch" : session.mode.rawValue)") {
+                        Button("\(overview.pr.repo)#\(String(overview.pr.number))  \(session.kind == .fix ? "fixing" : session.kind == .rebase ? "rebasing" : session.kind == .blank ? "on its branch" : session.mode.rawValue)") {
                             model.open(overview.id)
                         }
                     }

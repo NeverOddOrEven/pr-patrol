@@ -150,6 +150,11 @@ extension AppModel {
         startOnBranch(prKey, kind: .blank, overrides: overrides)
     }
 
+    /// Opens a session that rebases the PR's branch onto its base branch and pushes it with a lease, without asking.
+    func rebase(_ prKey: String, overrides: SettingsOverride = SettingsOverride()) {
+        startOnBranch(prKey, kind: .rebase, overrides: overrides)
+    }
+
     func startOnBranch(_ prKey: String, kind: SessionKind, overrides: SettingsOverride = SettingsOverride()) {
         guard let runs = services?.runs else { return }
         selectedPR = prKey
@@ -162,14 +167,18 @@ extension AppModel {
                 runsRevision += 1
             }
             do {
-                await host(kind == .fix
-                    ? try await runs.startFix(prKey: prKey, overrides: overrides)
-                    : try await runs.startBlank(prKey: prKey, overrides: overrides))
+                let launch = switch kind {
+                case .fix: try await runs.startFix(prKey: prKey, overrides: overrides)
+                case .rebase: try await runs.startRebase(prKey: prKey, overrides: overrides)
+                case .blank, .review: try await runs.startBlank(prKey: prKey, overrides: overrides)
+                }
+                await host(launch)
             } catch let error as RunError where error.activeRunID != nil {
                 sessionConflict = SessionConflict(prKey: prKey, start: .onBranch(kind, overrides), activeRunID: error.activeRunID ?? "")
             } catch is CancellationError {
             } catch {
-                await fail("Couldn't start the \(kind == .fix ? "fix " : "")session: \(error.localizedDescription)")
+                let what = kind == .fix ? "fix session" : kind == .rebase ? "rebase" : "session"
+                await fail("Couldn't start the \(what): \(error.localizedDescription)")
             }
         }
     }

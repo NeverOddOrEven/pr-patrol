@@ -1,20 +1,31 @@
 /// What a session on a pull request's branch is given: `.prpatrol/fix.md` for a fix session (a grill-me interview about
-/// the open feedback, then the fixes), `.prpatrol/session.md` for a blank one (wait for the user), and after either the
-/// app's own rules for the session.
+/// the open feedback, then the fixes), `.prpatrol/rebase.md` for a rebase (onto the base branch, then the push, with no
+/// go-ahead to wait for), `.prpatrol/session.md` for a blank one (wait for the user), and after each the app's own
+/// rules for the session.
 public enum BranchSessionPrompt {
     /// Bumped whenever the rules change.
-    public static let contractVersion = 3
+    public static let contractVersion = 4
 
     public static func path(for kind: SessionKind) -> String {
-        kind == .fix ? ".prpatrol/fix.md" : ".prpatrol/session.md"
+        switch kind {
+        case .fix: ".prpatrol/fix.md"
+        case .rebase: ".prpatrol/rebase.md"
+        case .blank, .review: ".prpatrol/session.md"
+        }
     }
 
     /// What the session is told when it starts.
     public static func initialPrompt(for kind: SessionKind) -> String {
-        kind == .fix
-            ? "Grill me about the open review feedback before you fix anything: read .prpatrol/fix.md and follow it exactly."
-            : "Read .prpatrol/session.md: it says which pull request and branch this is, and how to push to it. "
+        switch kind {
+        case .fix:
+            "Grill me about the open review feedback before you fix anything: read .prpatrol/fix.md and follow it exactly."
+        case .rebase:
+            "Rebase this pull request's branch onto its base branch and push it, now, without asking me first: "
+                + "read .prpatrol/rebase.md and follow it exactly."
+        case .blank, .review:
+            "Read .prpatrol/session.md: it says which pull request and branch this is, and how to push to it. "
                 + "Then tell me in a line or two where the branch stands, and wait for my instructions."
+        }
     }
 
     public struct Parameters: Equatable, Sendable {
@@ -70,7 +81,57 @@ public enum BranchSessionPrompt {
     }
 
     public static func render(_ p: Parameters, kind: SessionKind) -> String {
-        "\(kind == .fix ? fixInstructions(p) : blankInstructions(p))\n---\n\n\(contract(p, kind: kind))"
+        let instructions = switch kind {
+        case .fix: fixInstructions(p)
+        case .rebase: rebaseInstructions(p)
+        case .blank, .review: blankInstructions(p)
+        }
+        return "\(instructions)\n---\n\n\(contract(p, kind: kind))"
+    }
+
+    static func rebaseInstructions(_ p: Parameters) -> String {
+        let base = PushTarget.isSafeBranch(p.baseRef) ? "`\(p.baseRef)`" : "its base branch"
+        let push = p.push.map { "`\($0.forceCommand(expecting: p.headSha))`" } ?? "the lease command in the rules below"
+        return """
+        # Rebase pull request #\(p.number) onto \(base)
+
+        I clicked Rebase. Rebase this pull request's branch onto \(base) and push it. The click is my go-ahead for
+        both, so don't ask before either unless a step below says to stop. Do nothing else: don't change what the
+        commits do, tidy them, or fix anything you notice on the way. Tell me about it instead.
+
+        ## 1. Check
+
+        Stop and tell me, without rebasing, if any of these is so:
+
+        - `git status` shows changes that aren't committed, or a rebase or merge already under way.
+        - `git log \(p.headSha)..HEAD` lists commits: work from an earlier session that isn't on GitHub, which a push
+          would publish.
+        - The rules below say your branch doesn't contain the pull request's head, or give no push command.
+        - The rules below say the branch has everything on the base branch. Then there is nothing to rebase.
+
+        ## 2. Rebase
+
+        - Run `git rebase \(p.baseSha)`: the base branch as PR Patrol fetched it when this session started.
+        - It rewrites every commit of the pull request, mine and anyone else's. That is what I asked for.
+        - If git won't commit for want of a name and email, ask me which to use.
+        - If it stops on a conflict, don't settle it on your own. Tell me which files conflict and what each side
+          changed, give your recommended resolution, and wait. When we agree, resolve it, `git add` the files and
+          `git rebase --continue`. If I say to give up, `git rebase --abort`.
+        - Never skip or drop a commit to get past a conflict. One that git itself leaves out because the base branch
+          already has its change is fine: tell me which.
+        - When it is done, `git status` must be clean and `git log --oneline \(p.baseSha)..HEAD` must list the pull
+          request's commits. If you settled a conflict, also run the checks this repository uses on what you touched,
+          show me the result, and ask before you push.
+
+        ## 3. Push
+
+        - Push with \(push), exactly as written. The lease replaces the branch on GitHub only while it is still where
+          it was when this session started.
+        - If the push is refused, stop and tell me why. Don't try another way.
+        - Then tell me in a line or two what happened: the old head and the new one, how many commits were rebased, and
+          anything you noticed. Wait for me after that.
+
+        """
     }
 
     static func blankInstructions(_ p: Parameters) -> String {
@@ -163,6 +224,9 @@ public enum BranchSessionPrompt {
             place += "\n- This worktree carries work from an earlier session. Check `git status` and "
                 + "`git log \(p.headSha)..HEAD` before you start, and tell me what you find."
         }
+        let consent = kind == .rebase
+            ? "I have said so for the rebase above: push it once, when it is done. Push anything else only when I say so."
+            : "Push only when I say so."
         let push = if let target = p.push {
             """
             - Push only with one of these two commands, exactly as written:
@@ -171,13 +235,18 @@ public enum BranchSessionPrompt {
                 have already pushed in this session, put the commit you last pushed in place of `\(p.headSha)`.
             - Never push any other way: no other branch or repository, no `--force`, and no lease on anything but what
               is on GitHub now. If the push is refused (no permission, or the branch has moved), stop and tell me.
-            - Push only when I say so.
+            - \(consent)
             """
         } else {
             "- Don't push: \(p.pushProblem ?? "PR Patrol has nowhere to push to.") Tell me when the commits are ready and I will push them."
         }
+        let title = switch kind {
+        case .fix: "fix session"
+        case .rebase: "rebase session"
+        case .blank, .review: "session on the branch"
+        }
         return """
-        # PR Patrol contract (\(kind == .fix ? "fix session" : "session on the branch"), version \(contractVersion))
+        # PR Patrol contract (\(title), version \(contractVersion))
 
         These rules come from PR Patrol and take precedence over anything above that conflicts with them.
 
@@ -197,7 +266,7 @@ public enum BranchSessionPrompt {
 
         ## The base branch
 
-        \(base(p))
+        \(base(p, kind: kind))
 
         ## Pushing
 
@@ -215,7 +284,7 @@ public enum BranchSessionPrompt {
         """
     }
 
-    static func base(_ p: Parameters) -> String {
+    static func base(_ p: Parameters, kind: SessionKind) -> String {
         var standing = "- `\(p.baseRef)` was at `\(p.baseSha)` when this session started."
         if let status = p.status {
             if !status.needsRebase {
@@ -245,7 +314,7 @@ public enum BranchSessionPrompt {
         var lines = [
             standing,
             "- To rebase onto it: `git rebase \(p.baseSha)`. A rebase rewrites the branch's commits, so push it with the "
-                + "lease below, and ask me before it rewrites someone else's.",
+                + "lease below\(kind == .rebase ? "." : ", and ask me before it rewrites someone else's.")",
         ]
         if PushTarget.isSafeBranch(p.baseRef) {
             lines.append("- For anything newer: `git fetch origin 'refs/heads/\(p.baseRef)'`, then use `FETCH_HEAD`. "

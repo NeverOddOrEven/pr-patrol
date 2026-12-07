@@ -68,6 +68,42 @@ struct FixFeedbackButton: View {
     }
 }
 
+/// One click rebases the PR's branch onto its base branch and pushes it with a lease, in a session that doesn't ask first.
+struct RebaseButton: View {
+    @Environment(AppModel.self) private var model
+    let pr: PRRecord
+
+    /// Why a rebase can't be started from what is known of the pull request. Nil when it can, which includes not
+    /// knowing where the branch stands: the session finds that out.
+    static func problem(for pr: PRRecord) -> String? {
+        if pr.state != .open { return "The pull request isn't open." }
+        if let problem = PushTarget.make(for: pr).problem { return "A rebase has to be pushed, and this one can't be. \(problem)" }
+        if let status = pr.branchStatus, status.describes(pr), !status.needsRebase {
+            return "The branch already has everything on \(pr.baseRef)."
+        }
+        return nil
+    }
+
+    var body: some View {
+        let problem = Self.problem(for: pr)
+        let conflicts = pr.branchStatus.map { $0.describes(pr) && $0.hasConflicts } ?? false
+        Button("Rebase", systemImage: "arrow.trianglehead.branch") {
+            if NSEvent.modifierFlags.contains(.option) {
+                model.showRunOptions(pr.key, kind: .rebase)
+            } else {
+                model.rebase(pr.key)
+            }
+        }
+        .help(problem ?? "Rebase this pull request's branch onto \(pr.baseRef) and push it, with a lease, in one click. "
+            + "It opens a session in which the agent does exactly that, with your own git credentials, without asking first. "
+            + (conflicts
+                ? "The rebase is expected to conflict: the agent stops there and settles it with you. "
+                : "It stops and asks if the rebase conflicts, or if the branch worktree holds work that isn't on GitHub. ")
+            + "Option-click to choose the tool and model first.")
+        .disabled(problem != nil || model.repository(for: pr) == nil || model.preparing.contains(pr.key))
+    }
+}
+
 /// Opens the agent on the PR's branch with no task, for the user to direct.
 struct OpenSessionButton: View {
     @Environment(AppModel.self) private var model
@@ -81,8 +117,8 @@ struct OpenSessionButton: View {
                 model.openSession(pr.key)
             }
         }
-        .help("Open the agent on this pull request's branch with no task, for you to direct: to rebase it onto "
-            + "\(pr.baseRef), for one. It can commit, and pushes to the pull request's branch when you say so. "
+        .help("Open the agent on this pull request's branch with no task, for you to direct. "
+            + "It can commit, and pushes to the pull request's branch when you say so. "
             + "Option-click to choose the tool and model first.")
             .disabled(pr.state != .open || model.repository(for: pr) == nil || model.preparing.contains(pr.key))
     }
@@ -94,7 +130,7 @@ struct BranchStatusBadge: View {
 
     var body: some View {
         if let status = pr.branchStatus, status.describes(pr), status.needsRebase {
-            let help = status.summary(base: pr.baseRef) + ". Open Session to rebase it."
+            let help = status.summary(base: pr.baseRef) + ". Rebase brings it up to date."
             if status.hasConflicts {
                 Label("Conflicts", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
