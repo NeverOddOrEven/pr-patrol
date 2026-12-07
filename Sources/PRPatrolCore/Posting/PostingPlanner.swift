@@ -12,10 +12,13 @@ public struct ExistingThread: Equatable, Sendable {
     public var quoteChanged: Bool
     /// Runs that have already replied that it is fixed.
     public var fixedReplyRuns: Set<String>
+    /// Pull requests stacked above that PR Patrol has already said deal with it.
+    public var laterReplies: Set<Int>
 
     public init(
         threadID: String, commentID: Int?, fingerprint: String, isResolved: Bool = false,
-        resolvedByPRPatrol: Bool = false, quoteChanged: Bool = false, fixedReplyRuns: Set<String> = []
+        resolvedByPRPatrol: Bool = false, quoteChanged: Bool = false, fixedReplyRuns: Set<String> = [],
+        laterReplies: Set<Int> = []
     ) {
         self.threadID = threadID
         self.commentID = commentID
@@ -24,6 +27,7 @@ public struct ExistingThread: Equatable, Sendable {
         self.resolvedByPRPatrol = resolvedByPRPatrol
         self.quoteChanged = quoteChanged
         self.fixedReplyRuns = fixedReplyRuns
+        self.laterReplies = laterReplies
     }
 }
 
@@ -67,6 +71,8 @@ public struct Triage: Codable, Equatable, Sendable {
 
 public enum BodyReason: Equatable, Sendable, CaseIterable {
     case unanchored, outsideDiff, excludedPath, belowSeverity, overLimit
+    /// Low or nit, and dealt with by a pull request stacked above.
+    case laterInStack
 }
 
 public enum SkipReason: Equatable, Sendable {
@@ -89,6 +95,10 @@ public struct PlannedFinding: Equatable, Sendable, Identifiable {
     public var placement: Placement
     /// Where it anchors, which is nil if the quote wasn't found.
     public var anchor: Anchor?
+    /// Set when a pull request stacked above deals with it, and the run's stack bears that out.
+    public var later: StackNote?
+    /// Why a `laterInStack` the agent gave was set aside.
+    public var laterIgnored: String?
 
     public var id: String { finding.id }
     public var line: Int { anchor?.end ?? finding.line }
@@ -99,6 +109,8 @@ public struct PlannedReply: Equatable, Sendable, Identifiable {
     public var commentID: Int
     /// Nil when the reply is already there and only resolving remains.
     public var body: String?
+    /// False for a reply that a pull request stacked above deals with it, which leaves the thread open.
+    public var resolve = true
 
     public var id: String { threadID }
 }
@@ -145,13 +157,15 @@ public struct PostingInput: Sendable {
     public var triage: Triage
     /// Fingerprints the user dismissed on this pull request.
     public var dismissals: Set<String>
+    /// What the run was told about the stack, if it was.
+    public var stack: StackContext?
 
     public init(
         runID: String, headSha: String, agent: AgentKind = .claude, model: String? = nil, document: FindingsDocument,
         diff: UnifiedDiff, files: [DiffSide: [String: [String]]] = [:], threads: [ExistingThread] = [],
         contextThreads: Set<String> = [], sent: Set<String> = [], hasPosted: Bool = false,
         review: ReviewConfig = ReviewConfig(), pathExcludes: [String] = [], event: String? = "COMMENT",
-        triage: Triage = Triage(), dismissals: Set<String> = []
+        triage: Triage = Triage(), dismissals: Set<String> = [], stack: StackContext? = nil
     ) {
         self.runID = runID
         self.headSha = headSha
@@ -169,6 +183,7 @@ public struct PostingInput: Sendable {
         self.event = event
         self.triage = triage
         self.dismissals = dismissals
+        self.stack = stack
     }
 }
 
@@ -188,6 +203,7 @@ public enum PostingPlanner {
             let anchor = lines.flatMap {
                 AnchorCorrector.locate(finding, in: $0, preferred: file?.commentable(finding.side) ?? [])
             }
+            let (later, laterIgnored) = stackNote(finding, input)
             let placement: Placement
             if let skip = skip(finding.id, fingerprint: fingerprint, input) {
                 placement = .skipped(skip)
@@ -195,6 +211,8 @@ public enum PostingPlanner {
                 placement = .body(.excludedPath)
             } else if rank(finding.severity) > rank(input.review.minSeverity) {
                 placement = .body(.belowSeverity)
+            } else if later != nil, rank(finding.severity) > rank(.medium) {
+                placement = .body(.laterInStack)
             } else if file == nil {
                 placement = .body(.outsideDiff)
             } else if let anchor {
@@ -202,7 +220,10 @@ public enum PostingPlanner {
             } else {
                 placement = .body(.unanchored)
             }
-            return PlannedFinding(finding: finding, fingerprint: fingerprint, placement: placement, anchor: anchor)
+            return PlannedFinding(
+                finding: finding, fingerprint: fingerprint, placement: placement, anchor: anchor,
+                later: later, laterIgnored: laterIgnored
+            )
         }
 
         // The limit keeps the most severe findings inline.
@@ -251,6 +272,18 @@ public enum PostingPlanner {
         }, from: fallback)
     }
 
+    /// The note for a finding a pull request stacked above deals with, or why the agent's word on that was set aside.
+    static func stackNote(_ finding: ReviewFinding, _ input: PostingInput) -> (StackNote?, String?) {
+        guard let later = finding.laterInStack else { return (nil, nil) }
+        guard let stack = input.stack else {
+            return (nil, "The review wasn't told about a stack, so #\(later.number) isn't taken to fix it.")
+        }
+        guard stack.isAbove(later.number) else {
+            return (nil, "#\(later.number) isn't stacked on this pull request, so it is posted as an ordinary finding.")
+        }
+        return (StackNote(number: later.number, evidence: later.evidence, without: stack.branches(without: later.number)), nil)
+    }
+
     private static func rank(_ severity: Severity) -> Int {
         Severity.allCases.firstIndex(of: severity) ?? 0
     }
@@ -275,7 +308,27 @@ public enum PostingPlanner {
                 ignore("not a PR Patrol thread from this run's context")
                 continue
             }
-            if resolution.status != .fixed {
+            if resolution.status == .fixedLater {
+                guard let number = resolution.number, input.stack?.isAbove(number) == true else {
+                    ignore("#\(resolution.number ?? 0) isn't stacked on this pull request")
+                    continue
+                }
+                if thread.isResolved {
+                    ignore("already resolved")
+                } else if thread.laterReplies.contains(number) {
+                    ignore("already said to be addressed in #\(number)")
+                } else if input.triage.excludedResolutions.contains(thread.threadID) {
+                    ignore("unchecked")
+                } else if let comment = thread.commentID {
+                    let body = CommentRenderer.laterReply(
+                        number: number, evidence: resolution.evidence, footer: footer(input),
+                        marker: Marker(runID: input.runID, findingID: laterMarkerID(number), fingerprint: thread.fingerprint)
+                    )
+                    replies.append(PlannedReply(threadID: thread.threadID, commentID: comment, body: body, resolve: false))
+                } else {
+                    ignore("the thread has no comment to reply to")
+                }
+            } else if resolution.status != .fixed {
                 ignore(resolution.status == .stillPresent ? "still present" : "unclear")
             } else if !input.review.resolveFixed {
                 ignore("resolveFixed is off")
@@ -297,6 +350,9 @@ public enum PostingPlanner {
     }
 
     static let fixedMarkerID = "fixed"
+    static let laterMarkerPrefix = "later-"
+
+    static func laterMarkerID(_ number: Int) -> String { "\(laterMarkerPrefix)\(number)" }
     static let summaryMarkerID = "summary"
 
     private static func footer(_ input: PostingInput) -> String? {
@@ -310,6 +366,7 @@ public enum PostingPlanner {
         case .excludedPath: "Findings in excluded paths"
         case .belowSeverity: "Findings below \(input.review.minSeverity.rawValue) severity"
         case .overLimit: "Findings beyond the limit of \(input.review.maxInlineComments) inline comments"
+        case .laterInStack: "Addressed later in the stack"
         }
     }
 
@@ -318,7 +375,7 @@ public enum PostingPlanner {
             Marker(runID: input.runID, findingID: item.finding.id, fingerprint: item.fingerprint)
         }
         func listed(_ items: [PlannedFinding]) -> [String] {
-            items.map { CommentRenderer.listed($0.finding, line: $0.line, marker: marker($0)) }
+            items.map { CommentRenderer.listed($0.finding, line: $0.line, marker: marker($0), later: $0.later) }
         }
         var comments: [ReviewCommentDraft] = []
         var sections: [(title: String, entries: [String])] = []
@@ -338,7 +395,9 @@ public enum PostingPlanner {
                 return ReviewCommentDraft(
                     path: item.finding.path, line: end, side: side.rawValue,
                     startLine: start, startSide: start == nil ? nil : side.rawValue,
-                    body: CommentRenderer.inline(item.finding, applicable: applicable, footer: footer(input), marker: marker(item))
+                    body: CommentRenderer.inline(
+                        item.finding, applicable: applicable, footer: footer(input), marker: marker(item), later: item.later
+                    )
                 )
             }
         } else {
@@ -349,7 +408,8 @@ public enum PostingPlanner {
         }
         let body = CommentRenderer.body(
             summary: input.document.summary, sections: sections, footer: footer(input),
-            marker: Marker(runID: input.runID, findingID: summaryMarkerID, fingerprint: "")
+            marker: Marker(runID: input.runID, findingID: summaryMarkerID, fingerprint: ""),
+            folded: [heading(.laterInStack, input)]
         )
         return ReviewRequest(commitID: input.headSha, body: body, event: input.event, comments: comments)
     }

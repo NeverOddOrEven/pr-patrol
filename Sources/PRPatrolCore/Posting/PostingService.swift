@@ -56,7 +56,9 @@ public struct PostingPreview: Sendable {
         }
         let payload = Payload(
             review: plan.review,
-            fixedThreadReplies: plan.replies.map { Reply(thread: $0.threadID, inReplyTo: $0.commentID, body: $0.body) }
+            fixedThreadReplies: plan.replies.map {
+                Reply(thread: $0.threadID, inReplyTo: $0.commentID, body: $0.body, thenResolve: $0.resolve)
+            }
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -192,6 +194,7 @@ public actor PostingService {
         let diff = UnifiedDiff.parse(patch)
         let threadData = try saved.read("context/threads.json", limit: 50_000_000) ?? Data("[]".utf8)
         let context = try JSONDecoder().decode([ThreadContext].self, from: threadData)
+        let stack = try saved.read("context/stack.json", limit: 10_000_000).flatMap { try? JSONDecoder().decode(StackContext.self, from: $0) }
 
         let client = await clients.client(for: host)
         let viewer = try await client.viewerLogin()
@@ -245,7 +248,7 @@ public actor PostingService {
             contextThreads: Set(context.filter { $0.origin == .prpatrol && $0.findingId != nil }.map(\.threadId)),
             sent: sent, hasPosted: hasPosted, review: config.review, pathExcludes: repository.pathExcludes,
             event: event, triage: triage,
-            dismissals: Set(try await state.activeDismissals(prKey: pr.key).map(\.fingerprint))
+            dismissals: Set(try await state.activeDismissals(prKey: pr.key).map(\.fingerprint)), stack: stack
         )
         return Gathered(
             run: run, pr: pr, client: client, viewer: viewer, artifacts: artifacts, input: input,
@@ -265,8 +268,12 @@ public actor PostingService {
             guard let first = thread.comments.first, isViewer(first.author),
                   let marker = Marker.parse(first.body), !marker.fingerprint.isEmpty
             else { continue }
-            let confirmations = thread.comments.dropFirst().filter { isViewer($0.author) }
-                .compactMap { Marker.parse($0.body) }.filter { $0.findingID == PostingPlanner.fixedMarkerID }
+            let replies = thread.comments.dropFirst().filter { isViewer($0.author) }.compactMap { Marker.parse($0.body) }
+            let confirmations = replies.filter { $0.findingID == PostingPlanner.fixedMarkerID }
+            let later = replies.compactMap { marker -> Int? in
+                guard marker.findingID.hasPrefix(PostingPlanner.laterMarkerPrefix) else { return nil }
+                return Int(marker.findingID.dropFirst(PostingPlanner.laterMarkerPrefix.count))
+            }
             let record = tracked[thread.id]
             var existing = ExistingThread(
                 threadID: thread.id, commentID: first.databaseId, fingerprint: marker.fingerprint,
@@ -275,7 +282,7 @@ public actor PostingService {
                 resolvedByPRPatrol: record?.resolvedByPRPatrol == true
                     || (!confirmations.isEmpty && thread.resolvedBy.map(isViewer) == true),
                 quoteChanged: record?.quoteChanged == true,
-                fixedReplyRuns: Set(confirmations.map(\.runID))
+                fixedReplyRuns: Set(confirmations.map(\.runID)), laterReplies: Set(later)
             )
             if existing.isResolved, !existing.resolvedByPRPatrol, !existing.quoteChanged, let head,
                let finding = records.first(where: { $0.fingerprint == marker.fingerprint }) {
@@ -596,6 +603,7 @@ public actor PostingService {
                 result.warnings.append("Couldn't reply to a fixed thread: \(error.localizedDescription)")
                 continue
             }
+            guard reply.resolve else { continue }
             do {
                 try await gathered.client.resolveThread(id: reply.threadID)
                 result.resolved += 1

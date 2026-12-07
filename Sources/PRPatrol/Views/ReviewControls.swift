@@ -215,8 +215,11 @@ struct FindingsBanner: View {
     private func title(_ document: FindingsDocument) -> String {
         guard let plan = model.posts[snapshot.runID]?.preview?.plan else {
             let fixed = document.resolutions.count { $0.status == .fixed }
-            return "Findings ready: \(document.findings.count) found · \(fixed) fixed"
+            let later = document.resolutions.count { $0.status == .fixedLater }
+            return "Findings ready: \(document.findings.count) found · \(fixed) fixed" + (later > 0 ? " · \(later) fixed later in the stack" : "")
         }
-        return "Findings ready: \(plan.inlineCount) inline · \(plan.bodyCount) in body · \(plan.replies.count) fixed"
+        let later = plan.replies.count { !$0.resolve }
+        return "Findings ready: \(plan.inlineCount) inline · \(plan.bodyCount) in body · \(plan.replies.count - later) fixed"
+            + (later > 0 ? " · \(later) fixed later in the stack" : "")
     }
 }

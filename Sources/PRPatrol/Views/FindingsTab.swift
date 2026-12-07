@@ -283,7 +283,7 @@ struct FindingsTab: View {
         let excluded = model.posts[run.id]?.triage.excludedResolutions.contains(resolution.threadId) == true
         return HStack(alignment: .top) {
             if run.status == .findingsReady, reply != nil || excluded {
-                Toggle("Reply and resolve", isOn: Binding(
+                Toggle(resolution.status == .fixedLater ? "Reply" : "Reply and resolve", isOn: Binding(
                     get: { !excluded },
                     set: { included in
                         model.triage(run.id) {
@@ -296,14 +296,17 @@ struct FindingsTab: View {
                     }
                 ))
                 .labelsHidden()
-                .help("Reply to this thread and resolve it when posting. Untick to leave it as it is.")
+                .help(resolution.status == .fixedLater
+                    ? "Reply that a pull request stacked on this one deals with it, leaving the thread open. Untick to leave it as it is."
+                    : "Reply to this thread and resolve it when posting. Untick to leave it as it is.")
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Tag(resolution.status.rawValue.replacingOccurrences(of: "_", with: " "))
+                    Tag(resolution.status.rawValue.replacingOccurrences(of: "_", with: " ") + (resolution.number.map { " in #\($0)" } ?? ""))
                     if let thread { Text("\(thread.path)\(thread.line.map { ":\($0)" } ?? "")").font(.caption.monospaced()) }
                     Spacer()
-                    Text(reply != nil ? "will reply and resolve" : ignored?.reason ?? "").font(.caption).foregroundStyle(.secondary)
+                    Text(reply.map { $0.resolve ? "will reply and resolve" : "will reply, leaving it open" } ?? ignored?.reason ?? "")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Text(resolution.evidence).textSelection(.enabled)
             }
@@ -335,6 +338,9 @@ private struct FindingRow: View {
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let excerpt { ExcerptView(excerpt: excerpt) }
+                    if let later = finding.laterInStack {
+                        section("Fixed later in the stack, in #\(later.number)", planned?.laterIgnored ?? later.evidence)
+                    }
                     section("Problem", finding.problem)
                     section("Consequence", finding.consequence)
                     section("Recommendation", finding.recommendation)
@@ -371,6 +377,14 @@ private struct FindingRow: View {
                                 .help(finding.confidence.map { String(format: "%.2f", $0) } ?? "")
                         }
                         Tag(status)
+                        if let later = finding.laterInStack {
+                            if let ignored = planned?.laterIgnored {
+                                Tag("not taken as later in stack").help(ignored)
+                            } else {
+                                Tag("later in stack (#\(later.number))")
+                                    .help("A pull request stacked on this one deals with it. \(later.evidence)")
+                            }
+                        }
                         if let undo { Button("Undo", action: undo).buttonStyle(.link).font(.caption) }
                     }
                     .foregroundStyle(.secondary)
@@ -411,6 +425,7 @@ private struct FindingRow: View {
             case .excludedPath: return "body: excluded path"
             case .belowSeverity: return "body: below minimum severity"
             case .overLimit: return "body: over the inline limit"
+            case .laterInStack: return "body: addressed later in the stack"
             }
         case .skipped(let reason):
             switch reason {

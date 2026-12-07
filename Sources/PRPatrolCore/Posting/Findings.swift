@@ -5,6 +5,36 @@ public enum DiffSide: String, Codable, Sendable {
     case right = "RIGHT"
 }
 
+/// What a stack-aware review says about a finding that a pull request stacked above deals with.
+public struct LaterInStack: Codable, Equatable, Sendable {
+    public var number: Int
+    public var evidence: String
+
+    public init(number: Int, evidence: String) {
+        self.number = number
+        self.evidence = evidence
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case number, evidence
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        // Agents write pull requests as "#14" as often as 14.
+        if let number = try? values.decode(Int.self, forKey: .number) {
+            self.number = number
+        } else {
+            let text = try values.decode(String.self, forKey: .number).trimmingCharacters(in: .whitespaces)
+            guard let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) else {
+                throw DecodingError.dataCorruptedError(forKey: .number, in: values, debugDescription: "\"\(text)\" isn't a pull request number")
+            }
+            self.number = number
+        }
+        evidence = try values.decodeIfPresent(String.self, forKey: .evidence) ?? ""
+    }
+}
+
 public struct ReviewFinding: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var path: String
@@ -20,11 +50,14 @@ public struct ReviewFinding: Codable, Equatable, Sendable, Identifiable {
     public var suggestion: String?
     public var category: String
     public var confidence: Double?
+    /// Set when a pull request stacked above this one deals with it.
+    public var laterInStack: LaterInStack?
 
     public init(
         id: String, path: String, line: Int, startLine: Int? = nil, side: DiffSide = .right, quote: String,
         severity: Severity = .medium, finding: String, problem: String = "", consequence: String = "",
-        recommendation: String = "", suggestion: String? = nil, category: String = "correctness", confidence: Double? = nil
+        recommendation: String = "", suggestion: String? = nil, category: String = "correctness", confidence: Double? = nil,
+        laterInStack: LaterInStack? = nil
     ) {
         self.id = id
         self.path = path
@@ -40,6 +73,7 @@ public struct ReviewFinding: Codable, Equatable, Sendable, Identifiable {
         self.suggestion = suggestion
         self.category = category
         self.confidence = confidence
+        self.laterInStack = laterInStack
     }
 
     public init(from decoder: any Decoder) throws {
@@ -66,6 +100,7 @@ public struct ReviewFinding: Codable, Equatable, Sendable, Identifiable {
         suggestion = try values.decodeIfPresent(String.self, forKey: .suggestion).flatMap { $0.isEmpty ? nil : $0 }
         category = try values.decode(String.self, forKey: .category).trimmingCharacters(in: .whitespaces).lowercased()
         confidence = try values.decodeIfPresent(Double.self, forKey: .confidence)
+        laterInStack = try values.decodeIfPresent(LaterInStack.self, forKey: .laterInStack)
     }
 }
 
@@ -74,16 +109,21 @@ public struct ThreadResolution: Codable, Equatable, Sendable {
         case fixed
         case stillPresent = "still_present"
         case unclear
+        /// Dealt with by a pull request stacked above, named by `number`.
+        case fixedLater = "fixed_later"
     }
 
     public var threadId: String
     public var status: Status
     public var evidence: String
+    /// For `fixedLater`, the pull request that deals with it.
+    public var number: Int?
 
-    public init(threadId: String, status: Status, evidence: String) {
+    public init(threadId: String, status: Status, evidence: String, number: Int? = nil) {
         self.threadId = threadId
         self.status = status
         self.evidence = evidence
+        self.number = number
     }
 }
 
@@ -163,10 +203,18 @@ public enum FindingsParser {
             if let confidence = finding.confidence, !(0...1).contains(confidence) {
                 problems.append("\(label): confidence must be between 0 and 1.")
             }
+            if let later = finding.laterInStack, later.number < 1 {
+                problems.append("\(label): laterInStack.number must be a pull request number.")
+            }
         }
         var threads: Set<String> = []
-        for (index, resolution) in document.resolutions.enumerated() where !threads.insert(resolution.threadId).inserted {
-            problems.append("resolutions[\(index)]: thread \(resolution.threadId) is listed twice.")
+        for (index, resolution) in document.resolutions.enumerated() {
+            if !threads.insert(resolution.threadId).inserted {
+                problems.append("resolutions[\(index)]: thread \(resolution.threadId) is listed twice.")
+            }
+            if resolution.status == .fixedLater, (resolution.number ?? 0) < 1 {
+                problems.append("resolutions[\(index)]: fixed_later needs the number of the pull request that deals with it.")
+            }
         }
         return problems
     }

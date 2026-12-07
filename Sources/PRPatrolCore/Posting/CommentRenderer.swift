@@ -1,5 +1,19 @@
 import Foundation
 
+/// How a finding that a pull request stacked above deals with is described.
+public struct StackNote: Equatable, Sendable {
+    public var number: Int
+    public var evidence: String
+    /// Pull requests stacked on this one, in other branches of the stack, that don't have the fix.
+    public var without: [Int]
+
+    public init(number: Int, evidence: String, without: [Int] = []) {
+        self.number = number
+        self.evidence = evidence
+        self.without = without
+    }
+}
+
 /// The text PR Patrol posts (SPEC §8.1–8.3).
 public enum CommentRenderer {
     /// GitHub refuses longer bodies.
@@ -41,6 +55,23 @@ public enum CommentRenderer {
         return "\(fence)\(info)\n\(code.hasSuffix("\n") ? String(code.dropLast()) : code)\n\(fence)"
     }
 
+    static func list(_ numbers: [Int]) -> String {
+        let names = numbers.map { "#\($0)" }
+        guard let last = names.last else { return "" }
+        return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    static func note(_ later: StackNote) -> String {
+        let evidence = clean(later.evidence).split(whereSeparator: \.isNewline).joined(separator: " ")
+        var lines = ["> ↗ **Fixed later in the stack, in #\(later.number).**" + (evidence.isEmpty ? "" : " \(evidence)")]
+        var matters = "This matters only if this pull request merges without #\(later.number)."
+        if !later.without.isEmpty {
+            matters += " \(list(later.without)) \(later.without.count == 1 ? "is" : "are") stacked on this too, without the fix."
+        }
+        lines.append("> \(matters)")
+        return lines.joined(separator: "\n")
+    }
+
     private static func sections(_ finding: ReviewFinding) -> [String] {
         [("Problem", finding.problem), ("Consequence", finding.consequence), ("Recommendation", finding.recommendation)]
             .filter { !$0.1.isEmpty }
@@ -48,8 +79,10 @@ public enum CommentRenderer {
     }
 
     /// - Parameter applicable: Whether GitHub could apply the suggestion to the commented lines.
-    public static func inline(_ finding: ReviewFinding, applicable: Bool, footer: String?, marker: Marker) -> String {
-        var parts = [headline(finding)] + sections(finding)
+    public static func inline(
+        _ finding: ReviewFinding, applicable: Bool, footer: String?, marker: Marker, later: StackNote? = nil
+    ) -> String {
+        var parts = [headline(finding)] + (later.map { [note($0)] } ?? []) + sections(finding)
         if let suggestion = finding.suggestion {
             let block = fenced(suggestion.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), info: applicable ? "suggestion" : "")
             parts.append(applicable ? block : "**Suggested change:**\n\n\(block)")
@@ -59,8 +92,9 @@ public enum CommentRenderer {
     }
 
     /// A finding listed in the review body.
-    public static func listed(_ finding: ReviewFinding, line: Int, marker: Marker) -> String {
+    public static func listed(_ finding: ReviewFinding, line: Int, marker: Marker, later: StackNote? = nil) -> String {
         var parts = [headline(finding), "`\(finding.path.replacingOccurrences(of: "`", with: "'")):\(line)`"]
+        if let later { parts.append(note(later)) }
         parts += sections(finding)
         if let suggestion = finding.suggestion {
             parts.append("**Suggested change:**\n\n" + fenced(suggestion.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), info: ""))
@@ -72,6 +106,16 @@ public enum CommentRenderer {
     public static func fixedReply(sha: String, evidence: String, footer: String?, marker: Marker) -> String {
         capped(
             "✅ Fixed in \(shortSHA(sha)): \(clean(evidence))",
+            tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
+        )
+    }
+
+    /// For a PR Patrol thread a pull request stacked above deals with. The thread stays open.
+    public static func laterReply(number: Int, evidence: String, footer: String?, marker: Marker) -> String {
+        let evidence = clean(evidence)
+        return capped(
+            "↗ Addressed in #\(number), which is stacked on this\(evidence.isEmpty ? "." : ": \(evidence)")\n\n"
+                + "Left open: the fix isn't on this branch, and matters only if this pull request merges without #\(number).",
             tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
         )
     }
@@ -88,7 +132,11 @@ public enum CommentRenderer {
 
     /// The summary, the findings that couldn't be inline under their headings, and the footer.
     /// Entries that don't fit are named in a count rather than dropped without a word.
-    public static func body(summary: String, sections: [(title: String, entries: [String])], footer: String?, marker: Marker) -> String {
+    /// - Parameter folded: Titles of sections to show collapsed.
+    public static func body(
+        summary: String, sections: [(title: String, entries: [String])], footer: String?, marker: Marker,
+        folded: Set<String> = []
+    ) -> String {
         // The findings need room too.
         let summary = capped(clean(summary), tail: "", limit: bodyLimit / 2)
         var text = summary.isEmpty ? "PR Patrol review." : summary
@@ -96,16 +144,23 @@ public enum CommentRenderer {
         var omitted = 0
         let room = bodyLimit - tail.utf8.count - 200
         for section in sections where !section.entries.isEmpty {
-            var heading = "\n\n### \(section.title)"
+            let fold = folded.contains(section.title)
+            let closing = fold ? "\n\n</details>" : ""
+            var heading = fold
+                ? "\n\n<details>\n<summary><b>\(section.title)</b> (\(section.entries.count))</summary>"
+                : "\n\n### \(section.title)"
+            var opened = false
             for entry in section.entries {
                 let addition = "\(heading)\n\n\(entry)"
-                if text.utf8.count + addition.utf8.count > room {
+                if text.utf8.count + addition.utf8.count + closing.utf8.count > room {
                     omitted += 1
                 } else {
                     text += addition
                     heading = ""
+                    opened = true
                 }
             }
+            if opened { text += closing }
         }
         if omitted > 0 {
             text += "\n\n**\(omitted) more findings didn't fit here.** They are listed in PR Patrol."
