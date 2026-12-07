@@ -1,7 +1,7 @@
 import Foundation
 
 public enum PRFilter: Hashable, Sendable {
-    case needsAttention, myPRs, allEligible, sessions, history
+    case needsAttention, myPRs, allEligible, readyToApprove, sessions, history
     case yourMove, waitingOnOthers, done
     case repository(key: String)
     /// A set of PRs picked out by a notification.
@@ -16,11 +16,58 @@ public enum PRFilter: Hashable, Sendable {
         case .needsAttention: return !overview.unseen.isEmpty
         case .myPRs: return pr.isMine && pr.state == .open && pr.eligible
         case .allEligible: return pr.state == .open && pr.eligible
+        case .readyToApprove: return Approval.isReady(overview)
         case .sessions: return hasSession
         case .history: return pr.state != .open || overview.latestRun != nil
         case .repository(let key): return pr.repoKey == key && pr.state == .open && pr.eligible
         case .keys(let keys): return keys.contains(pr.key) && pr.state == .open
         }
+    }
+}
+
+/// Where I stand on approving someone else's pull request.
+public enum Approval {
+    /// My latest verdict on the pull request, "APPROVED" or "CHANGES_REQUESTED", and whether I have submitted any
+    /// review of it on GitHub. Unknown without the discussion or my login.
+    static func mine(_ overview: PROverview) -> (verdict: String?, reviewed: Bool) {
+        guard let viewer = overview.viewer, let detail = overview.pr.detail else { return (nil, false) }
+        let mine = detail.reviews
+            .filter { $0.author.caseInsensitiveCompare(viewer) == .orderedSame && $0.state != "PENDING" }
+            .sorted { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+        var verdict: String?
+        for review in mine {
+            switch review.state {
+            case "APPROVED", "CHANGES_REQUESTED": verdict = review.state
+            case "DISMISSED": verdict = nil
+            default: break
+            }
+        }
+        return (verdict, !mine.isEmpty)
+    }
+
+    public static func isApprovedByMe(_ overview: PROverview) -> Bool { mine(overview).verdict == "APPROVED" }
+
+    /// Whether I could approve it at all: open, someone else's, and not approved by me already.
+    public static func isPossible(_ overview: PROverview) -> Bool {
+        overview.pr.state == .open && !overview.pr.isMine && !isApprovedByMe(overview)
+    }
+
+    /// What is still open on a pull request I could approve, for saying so before I do. Empty when nothing is.
+    public static func reservations(_ overview: PROverview) -> [String] {
+        var reservations: [String] = []
+        let open = overview.pr.detail?.threads.count { !$0.isResolved } ?? 0
+        if open > 0 { reservations.append(open == 1 ? "1 review thread is unresolved" : "\(open) review threads are unresolved") }
+        if overview.pendingRun != nil { reservations.append("findings of yours wait to be posted or closed") }
+        if overview.latestRun?.status.isActive == true { reservations.append("a review is still running") }
+        if overview.pr.lastReviewedSha == nil, !mine(overview).reviewed { reservations.append("you haven't reviewed it") }
+        return reservations
+    }
+
+    /// Someone else's pull request that I have reviewed and that has no finding left open, mine or anyone's: what is
+    /// left is to approve it.
+    public static func isReady(_ overview: PROverview) -> Bool {
+        // Without the discussion there is no telling what is open.
+        overview.pr.eligible && overview.pr.detail != nil && isPossible(overview) && reservations(overview).isEmpty
     }
 }
 

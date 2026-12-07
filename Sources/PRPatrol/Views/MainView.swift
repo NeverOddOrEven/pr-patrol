@@ -2,7 +2,7 @@ import PRPatrolCore
 import SwiftUI
 
 enum SidebarItem: Hashable {
-    case needsAttention, myPRs, allEligible, sessions, history
+    case needsAttention, myPRs, allEligible, readyToApprove, sessions, history
     case yourMove, waitingOnOthers, done
     case harnesses
     case repository(key: String, name: String)
@@ -16,6 +16,7 @@ enum SidebarItem: Hashable {
         case .done: "Done"
         case .myPRs: "My PRs"
         case .allEligible: "All Eligible"
+        case .readyToApprove: "Ready to Approve"
         case .sessions: "Sessions"
         case .history: "History"
         case .harnesses: "Review Harnesses"
@@ -32,6 +33,7 @@ enum SidebarItem: Hashable {
         case .done: "checkmark.circle"
         case .myPRs: "person"
         case .allEligible: "tray.full"
+        case .readyToApprove: "checkmark.seal"
         case .sessions: "terminal"
         case .history: "clock"
         case .harnesses: "doc.text"
@@ -84,6 +86,21 @@ enum SidebarItem: Hashable {
                     Self.sorting,
                 ]
             )
+        case .readyToApprove:
+            ListExplanation(
+                summary: "Someone else's open pull requests that you've reviewed and that have nothing left open. What remains is to approve them.",
+                reasons: [
+                    ("Reviewed by you", "A PR Patrol review's findings were posted, closed or came back empty, or you've submitted a review on GitHub."),
+                    ("Every thread resolved", "No review thread on the pull request is unresolved, whoever started it."),
+                    ("Nothing waiting", "No findings of yours wait to be posted or closed, and no review is running."),
+                    ("Not approved yet", "Your latest verdict on it isn't an approval."),
+                ],
+                notes: [
+                    "A pull request that changed since your review is listed too, once its threads are resolved: its row says \"Updated since review\".",
+                    "Feedback written in the body of a review can't be resolved on GitHub, so it isn't counted. Neither is someone else's request for changes.",
+                    "Only pull requests that are eligible for review are here, as only their discussion is read.",
+                ]
+            )
         case .needsAttention:
             ListExplanation(
                 summary: "Pull requests with activity you haven't seen, whichever other list they're in. Closed and merged ones are included.",
@@ -116,6 +133,7 @@ enum SidebarItem: Hashable {
         case .done: .done
         case .myPRs: .myPRs
         case .allEligible: .allEligible
+        case .readyToApprove: .readyToApprove
         case .sessions: .sessions
         case .history: .history
         // Not a list of pull requests.
@@ -271,6 +289,7 @@ private struct Sidebar: View {
             Section {
                 row(.myPRs)
                 row(.allEligible)
+                row(.readyToApprove)
             }
             ForEach(model.config.github.hosts, id: \.host) { host in
                 let repositories = model.config.repositories.filter {
