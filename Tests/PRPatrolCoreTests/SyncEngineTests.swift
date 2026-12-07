@@ -68,15 +68,15 @@ private func pr(_ number: Int, author: String = "other", head: String = "h1", la
         #expect(await harness.github.detailRequests == [[1, 3]])
     }
 
-    @Test func everyOpenBranchIsCheckedAgainstItsBaseOnceForEachHeadAndBase() async throws {
+    @Test func anEligibleBranchIsCheckedAgainstItsBaseOnceForEachHeadAndBase() async throws {
         let harness = try Harness()
         await harness.github.set(pullRequests: [pr(1), pr(2, labels: [])])
         await harness.poll()
         #expect(try await harness.store.pr("github.com/org/repo#1")?.branchStatus?.behind == 2)
-        // Not eligible for review, but its branch can still need a rebase.
-        #expect(try await harness.store.pr("github.com/org/repo#2")?.branchStatus?.behind == 2)
+        // Checking could mean a fetch, which a pull request that isn't eligible never otherwise costs.
+        #expect(try await harness.store.pr("github.com/org/repo#2")?.branchStatus == nil)
         await harness.poll()
-        #expect(await harness.branches.asked.count == 2)
+        #expect(await harness.branches.asked.count == 1)
 
         // The base moving on is enough, though nothing about the pull request changed.
         var moved = pr(1)

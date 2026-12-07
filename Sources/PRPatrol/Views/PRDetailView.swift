@@ -301,7 +301,7 @@ private struct ThreadsTab: View {
 }
 
 
-/// How the branch stands against its base, which every poll keeps current.
+/// How the branch stands against its base, which every poll keeps current for an eligible pull request.
 private struct BaseLine: View {
     let pr: PRRecord
 
@@ -316,7 +316,8 @@ private struct BaseLine: View {
                 text
             }
         } else {
-            Text("Not checked yet").foregroundStyle(.secondary)
+            Text(pr.eligible ? "Not checked yet" : "Not checked, as it isn't eligible for review. Open Session to see.")
+                .foregroundStyle(.secondary)
         }
     }
 }

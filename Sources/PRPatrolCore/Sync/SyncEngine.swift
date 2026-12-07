@@ -69,39 +69,37 @@ public actor SyncEngine {
     public func poll(config: Config, listed: (@Sendable () async -> Void)? = nil) async -> [RepoPollResult] {
         var results: [RepoPollResult] = []
         var pending: [[Unfingerprinted]] = []
-        var open: [[Unfingerprinted]] = []
         for repository in config.repositories where repository.enabled {
             if Task.isCancelled { break }
-            let (result, unfingerprinted, everyOpen) = await list(repository, config: config)
+            let (result, unfingerprinted) = await list(repository, config: config)
             results.append(result)
             pending.append(unfingerprinted)
-            open.append(everyOpen)
         }
         await listed?()
         for index in results.indices {
             for item in pending[index] where !Task.isCancelled {
                 await fingerprint(item, into: &results[index])
             }
-            // After fingerprinting, which fetches eligible pull requests and so the base, most of these need no fetch.
-            for item in open[index] where !Task.isCancelled {
+            // After fingerprinting, which fetches these pull requests and so the base, most need no fetch. The rest
+            // of the open ones are left alone: each could cost a fetch, and a repository can have hundreds.
+            for item in pending[index] where !Task.isCancelled {
                 await checkBranch(item)
             }
         }
         return results
     }
 
-    /// - Returns: The result, the eligible pull requests to fingerprint, and every open one, whose branch is checked.
-    private func list(_ repository: RepositoryConfig, config: Config) async -> (RepoPollResult, [Unfingerprinted], [Unfingerprinted]) {
+    /// - Returns: The result, and the eligible pull requests, to fingerprint and to check the branch of.
+    private func list(_ repository: RepositoryConfig, config: Config) async -> (RepoPollResult, [Unfingerprinted]) {
         let repo = RepoRef(repository)
         var result = RepoPollResult(repo: repo)
         var record = (try? await store.repo(repo.key))
             ?? RepoRecord(key: repo.key, host: repo.host, name: repo.fullName)
         guard let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(repo.host) == .orderedSame }) else {
             result.error = "\(repo.host) isn't in github.hosts."
-            return (result, [], [])
+            return (result, [])
         }
         var unfingerprinted: [Unfingerprinted] = []
-        var everyOpen: [Unfingerprinted] = []
         let client = await clients.client(for: host)
         result.isFirstSync = record.lastPollAt == nil
         let previousPoll = record.lastPollAt
@@ -141,11 +139,11 @@ public actor SyncEngine {
                     previousPoll: previousPoll
                 )
                 result.events += events.map { PolledEvent(pr: ref, title: summary.title, event: $0) }
-                let item = Unfingerprinted(
-                    ref: ref, summary: summary, host: host, isNewlyEligible: events.contains { $0.type == .newEligible }
-                )
-                everyOpen.append(item)
-                if eligibility.isEligible { unfingerprinted.append(item) }
+                if eligibility.isEligible {
+                    unfingerprinted.append(Unfingerprinted(
+                        ref: ref, summary: summary, host: host, isNewlyEligible: events.contains { $0.type == .newEligible }
+                    ))
+                }
             }
 
             for previous in dropped {
@@ -185,7 +183,7 @@ public actor SyncEngine {
         } catch {
             result.error = error.localizedDescription
         }
-        return (result, unfingerprinted, everyOpen)
+        return (result, unfingerprinted)
     }
 
     private func fingerprint(_ item: Unfingerprinted, into result: inout RepoPollResult) async {
