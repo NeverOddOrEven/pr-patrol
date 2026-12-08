@@ -80,6 +80,28 @@ func stackWorld(keepingReplaced: Bool = false) async throws -> (world: RunWorld,
         #expect(await world.coordinator.openSessions().isEmpty)
     }
 
+    @Test func aPullRequestRefBehindTheBranchIsFetchedAgainRatherThanTrusted() async throws {
+        let (world, _) = try await world(mainChanges: ["other.txt": "newer\n"])
+        let remote = world.remote
+        let ref = PRRef(repo: remote.repo, number: 1)
+        // Pushed to the branch, and GitHub hasn't moved the pull request's ref yet.
+        try await remote.run("checkout", "--quiet", "pr-1")
+        try await remote.write(["b.txt": "pushed\n"])
+        let pushed = try await remote.commit("pushed just now")
+        try await remote.run("checkout", "--quiet", "main")
+        await #expect(throws: GitFailure.self) {
+            try await remote.worktrees.checkRebase(ref, host: remote.host, baseRef: "main", head: pushed, patience: [])
+        }
+        try await remote.run("update-ref", "refs/pull/1/head", pushed)
+        guard case .ready(let fetched) = try await remote.worktrees.checkRebase(
+            ref, host: remote.host, baseRef: "main", head: pushed, patience: []
+        ) else {
+            Issue.record("A pull request ref that caught up wasn't ready.")
+            return
+        }
+        #expect(fetched.headSha == pushed)
+    }
+
     @Test func aRebaseGitHubRefusesChangesNothingAndIsForASession() async throws {
         let (world, head) = try await world(mainChanges: ["a.txt": "conflicting\n"])
         let result = try await world.coordinator.rebase(prKey: world.key(1))

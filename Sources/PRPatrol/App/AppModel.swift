@@ -13,7 +13,7 @@ final class AppModel {
     private(set) var pollStatus = PollStatus()
     /// Pull requests changed on GitHub from here and not read back since, with their repository's key, the change, and
     /// whether a read has failed since, in which case another is on its way.
-    private(set) var awaitingSync: [String: (repository: String, change: UUID, failed: Bool)] = [:]
+    private(set) var awaitingSync: [String: (repository: String, change: UUID, failures: Int)] = [:]
     /// Review threads on their way to being resolved on GitHub.
     var resolvingThreads: Set<String> = []
     let library: HarnessLibrary
@@ -288,7 +288,7 @@ final class AppModel {
         var repositories: Set<String> = []
         for key in prKeys {
             let repository = PRRef.repoKey(ofKey: key)
-            awaitingSync[key] = (repository, UUID(), false)
+            awaitingSync[key] = (repository, UUID(), 0)
             repositories.insert(repository)
         }
         Task { await scheduler?.pollNow(repositories: repositories) }
@@ -301,8 +301,12 @@ final class AppModel {
 
     /// Whether reading the pull request back has failed, and is being tried again.
     func isRetryingSync(_ prKey: String) -> Bool {
-        awaitingSync[prKey]?.failed == true
+        (awaitingSync[prKey]?.failures ?? 0) > 0
     }
+
+    /// Failed reads of a changed pull request's repository before it stops waiting: with `PollSchedule.retryDelay`,
+    /// about three and a half minutes of retries.
+    static let syncReadAttempts = 5
 
     private func performPoll(_ scope: PollScope) async -> PollOutcome {
         guard let services else { return PollOutcome(failed: false) }
@@ -321,14 +325,18 @@ final class AppModel {
             }
         }
         await reload()
-        // A change in a repository that couldn't be read stays waiting, and the repository is read again shortly.
+        // A change in a repository that couldn't be read stays waiting, and the repository is read again shortly,
+        // until it has failed `syncReadAttempts` times; the regular polls read it after that.
         let unread = Set(results.filter { $0.error != nil }.map(\.repo.key))
         var retry: Set<String> = []
         for (key, waiting) in covered where awaitingSync[key]?.change == waiting.change {
-            if unread.contains(waiting.repository) {
-                awaitingSync[key]?.failed = true
+            if unread.contains(waiting.repository), waiting.failures + 1 < Self.syncReadAttempts {
+                awaitingSync[key]?.failures = waiting.failures + 1
                 retry.insert(waiting.repository)
             } else {
+                if unread.contains(waiting.repository) {
+                    await services.logger.log(.warning, "Gave up reading \(key) back after \(Self.syncReadAttempts) failed polls.")
+                }
                 awaitingSync[key] = nil
             }
         }

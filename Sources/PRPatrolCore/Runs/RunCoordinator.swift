@@ -485,13 +485,15 @@ public actor RunCoordinator {
     private func rebaseOnGitHub(prKey: String, onto: RebaseOnto?) async throws -> GitHubRebase {
         let target = try await target(prKey)
         let (pr, host) = (target.pr, target.host)
+        let client = await dependencies.clients.client(for: host)
         let before: FetchedPR
-        switch try await dependencies.worktrees.checkRebase(pr.ref, host: host, baseRef: pr.baseRef, onto: onto) {
+        switch try await dependencies.worktrees.checkRebase(
+            pr.ref, host: host, baseRef: pr.baseRef, onto: onto, head: try? await client.headSha(of: pr.ref)
+        ) {
         case .upToDate: return .upToDate
         case .needsSession(let why): return .needsSession(why)
         case .ready(let fetched): before = fetched
         }
-        let client = await dependencies.clients.client(for: host)
         var head: String
         do {
             head = try await client.rebaseBranch(of: pr.ref, expectedHead: before.headSha)

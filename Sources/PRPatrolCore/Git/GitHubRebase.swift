@@ -57,14 +57,34 @@ public enum GitHubRebase: Equatable, Sendable {
 
 extension WorktreeManager {
     /// Fetches the pull request and says whether GitHub can be asked to rebase it.
-    /// - Parameter onto: For a pull request stacked on one whose branch moved. Without it, a branch that already has
-    ///   everything on its base is refused.
-    public func checkRebase(_ pr: PRRef, host: GitHubHost, baseRef: String, onto: RebaseOnto? = nil) async throws -> RebaseCheck {
+    /// - Parameters:
+    ///   - onto: For a pull request stacked on one whose branch moved. Without it, a branch that already has
+    ///     everything on its base is refused.
+    ///   - head: The head GitHub reports for the branch. GitHub moves the pull request's own ref, which the fetch
+    ///     reads, a moment after the branch, so a branch pushed just now is fetched again until the two agree.
+    public func checkRebase(
+        _ pr: PRRef, host: GitHubHost, baseRef: String, onto: RebaseOnto? = nil, head: String? = nil,
+        patience: [Duration] = [.seconds(1), .seconds(2), .seconds(3)]
+    ) async throws -> RebaseCheck {
         for sha in [onto?.new, onto?.old].compactMap({ $0 }) where sha.wholeMatch(of: /[0-9a-f]{40,64}/) == nil {
             throw GitFailure(message: "\(sha) isn't a commit id.")
         }
-        return try await mirrors.exclusively(pr.repo) { [self] in
+        for pause in [Duration.zero] + patience {
+            if pause > .zero { try? await Task.sleep(for: pause) }
+            if let check = try await checkFetchedRebase(pr, host: host, baseRef: baseRef, onto: onto, head: head) {
+                return check
+            }
+        }
+        throw GitFailure(message: "GitHub hasn't caught up with the branch's latest push yet. Try again in a moment.")
+    }
+
+    /// Nil when the fetched head isn't `head`.
+    private func checkFetchedRebase(
+        _ pr: PRRef, host: GitHubHost, baseRef: String, onto: RebaseOnto?, head: String?
+    ) async throws -> RebaseCheck? {
+        try await mirrors.exclusively(pr.repo) { [self] () async throws -> RebaseCheck? in
             let fetched = try await mirrors.fetch(pr, host: host, baseRef: baseRef)
+            if let head, fetched.headSha != head { return nil }
             let mirror = paths.mirror(for: pr.repo)
             if let onto {
                 if await isAncestor(onto.new, of: fetched.headSha, mirror: mirror) { return .upToDate }
