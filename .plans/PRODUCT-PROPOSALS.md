@@ -85,9 +85,55 @@
   - Whether a "reviewed at this head" status goes on GitHub, and whether it is required, informational, or not posted at all.
 - **Constraint on #1–#4 meanwhile:** keep their new state (autopilot rules, Ready to Post queue, house standards, reply drafts) in self-contained, serialisable records, so it can move to the service later without reshaping.
 
+### Owner request: PR Patrol supplies a harness's opening and closing (S)
+*Added by the owner on 2026-12-08, prompted by `docs/example-prompts/copilot-reviewer.md`. Every custom harness repeats the same opening section and the same last line. Both are PR Patrol's business, not the harness author's.*
+
+**Today.** The prompt is the harness body, then `---`, then the contract (`PromptRenderer.render`). Every shipped template hard-codes its own opening and closing in its body (`HarnessTemplate.swift`), so a harness copied from "Deep review" carries both.
+
+**The change.** A harness body is only the custom middle. PR Patrol supplies three parts around it:
+- **Header**, before the body:
+  ```
+  # Review this pull request
+
+  You are the orchestrator of a code review. Read `.prpatrol/context/pr.json`, `files.txt`,
+  `diff.patch` and `threads.json` before anything else.
+  ```
+- **Footer**, after the body: `In a session without me, or once I'm satisfied, write the findings file described below.`
+- **Contract**, after the footer as now, behind `---`.
+
+So the prompt becomes header + body + footer + `---` + contract.
+
+**Implementation:**
+- **Rendering.** `PromptRenderer` exposes `header`, `footer` and `contract(_:)` as separate pieces, and `render` joins them. The header and footer are app-owned text, so `contractVersion` goes from 3 to 4. That way a run's record shows which wording it got. Every caller (runs, Run Options briefing, Preview) already goes through `render`, so all of them stay consistent.
+- **Shipped templates lose their own opening and closing:**
+  - **Reconcile then adjudicate:** the H1 and orchestrator line go, and so does the last sentence of §5. "Show me the adjudicated list and wait if I want to discuss it." stays.
+  - **Single reviewer:** keeps only the review and self-check instructions.
+  - **Re-check:** its H1 becomes a section heading under the header ("## Re-check earlier findings only").
+- **Editor** (`HarnessEditor` in `HarnessesView.swift`). One column, top to bottom, all in the same monospaced editor style:
+  1. A read-only **header** editor, sized to its text.
+  2. The editable body editor, taking the remaining space.
+  3. A read-only editor holding the **footer** and the **contract**. The contract is rendered with the sample pull request, as Preview does. Its height is capped and it scrolls.
+
+  Both read-only editors are greyed: muted text on a secondary background. Each is labelled "Supplied by PR Patrol · not editable". Text stays selectable for copying. Find/Replace acts on the body only.
+  - `CodeEditor` gains an `isEditable` flag.
+- **Existing harnesses on disk** may already repeat the header or footer, such as your custom one and a seeded "Deep review". The rule is a whitespace-normalised match: a body that starts with the header or ends with the footer gets a banner in the editor, "This harness repeats text PR Patrol now supplies", with **Remove**. Remove strips the match into the draft for you to save. Nothing is rewritten on disk without that click. Until then, the repeated text is merely duplicated in the prompt. The same check runs on pasted and imported harnesses.
+- **The example** `docs/example-prompts/copilot-reviewer.md` drops its opening section and last line, showing the new shape.
+- **SPEC.md §7.1–7.2:** a harness is the middle of the prompt, and PR Patrol supplies the opening, the closing line and the contract. The editor shows all three, read-only around the body.
+- **Tests** (`HarnessTests.swift`, `StackReviewTests.swift`):
+  - Prompt order.
+  - Contract v4.
+  - Templates no longer contain the header or footer.
+  - Detection and removal of a repeated header or footer, including whitespace variants and a body that only mentions the phrase mid-text.
+
+**Verify** by running the app:
+- Open Review Harnesses and check the three-part layout and that the greyed parts reject typing.
+- Open a pre-existing "Deep review" and use **Remove**.
+- Preview shows the header and footer once.
+- A headless review of the sandbox PR records contract v4 in its run.
+
 ## Sequencing
 
-1 → 2 → 4 → 3, with 5 deferred.
+Owner request first, because it is small, independent and already decided. Then 1 → 2 → 4 → 3, with 5 deferred.
 - #1 targets the stated pain and is mostly composed of existing parts.
 - #2 makes every review, automatic or manual, more useful.
 - #4 rides on #1's settle clock.
