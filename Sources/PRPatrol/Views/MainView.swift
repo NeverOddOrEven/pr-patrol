@@ -4,6 +4,7 @@ import SwiftUI
 enum SidebarItem: Hashable {
     case needsAttention, myPRs, allEligible, readyToApprove, sessions, history
     case yourMove, waitingOnOthers, done
+    case readyToPost
     case harnesses
     case repository(key: String, name: String)
     case fromNotification(keys: [String])
@@ -12,6 +13,7 @@ enum SidebarItem: Hashable {
         switch self {
         case .needsAttention: "Needs Attention"
         case .yourMove: "Your Move"
+        case .readyToPost: "Ready to Post"
         case .waitingOnOthers: "Waiting on Others"
         case .done: "Done"
         case .myPRs: "My PRs"
@@ -29,6 +31,7 @@ enum SidebarItem: Hashable {
         switch self {
         case .needsAttention: "bell.badge"
         case .yourMove: "arrowshape.turn.up.right"
+        case .readyToPost: "tray.and.arrow.up"
         case .waitingOnOthers: "hourglass"
         case .done: "checkmark.circle"
         case .myPRs: "person"
@@ -138,7 +141,7 @@ enum SidebarItem: Hashable {
         case .sessions: .sessions
         case .history: .history
         // Not a list of pull requests.
-        case .harnesses: .keys([])
+        case .harnesses, .readyToPost: .keys([])
         case .repository(let key, _): .repository(key: key)
         case .fromNotification(let keys): .keys(Set(keys))
         }
@@ -166,6 +169,9 @@ struct MainView: View {
             if model.sidebar == .harnesses {
                 HarnessList()
                     .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+            } else if model.sidebar == .readyToPost {
+                ReadyToPostList()
+                    .navigationSplitViewColumnWidth(min: 300, ideal: 380)
             } else {
                 PRListView()
                     .navigationSplitViewColumnWidth(min: 300, ideal: 380)
@@ -261,6 +267,7 @@ struct MainView: View {
         .sheet(item: $model.batchRequest) { BatchSheet(request: $0) }
         .sheet(item: $model.stackFixRequest) { StackFixSheet(request: $0) }
         .sheet(item: $model.fixItRequest) { FixItSheet(request: $0) }
+        .sheet(item: $model.heldPreview) { HeldPreviewSheet(request: $0) }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}
         } message: {
@@ -284,6 +291,7 @@ private struct Sidebar: View {
             }
             Section {
                 row(.yourMove)
+                row(.readyToPost)
                 row(.needsAttention)
                 row(.waitingOnOthers)
                 row(.done)

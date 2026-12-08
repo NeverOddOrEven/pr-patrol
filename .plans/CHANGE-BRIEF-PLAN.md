@@ -380,7 +380,7 @@ code. So, for this build:
 - **The dependency** (`heldPosts`, the kinds protocol, Ready to Post): still not on `main` at Phase 1. If that holds
   at Phase 4, it is built as "Posting and the gate" of `QUEUE-AUTOPILOT-PLAN.md` specifies, with only the
   `splitProposal` kind, as its own commit, in its own migration (the next free number after v14, since Queue
-  Autopilot holds v13). The gate is left out: it needs Queue Autopilot's `autopilot` configuration, and brief sections
+  Autopilot holds v13; at Phase 4 that was v16, see Numbers). The gate is left out: it needs Queue Autopilot's `autopilot` configuration, and brief sections
   follow the post mode alone until it exists. `RunRecord.trigger` is in Queue Autopilot's "Runs" section, and nothing
   in this plan reads it, so it is left to Queue Autopilot.
 
@@ -389,6 +389,13 @@ Confirmed against `main` (`941f2ff`), `QUEUE-AUTOPILOT-PLAN.md` and every `*-pla
 commits and no plan file yet): review contract **v6**, branch-session contract **v5**, migration **v14**, kind
 **`splitProposal`** with reason **`askFirst`**. Checked again before Phase 2 and Phase 6, since proposal 4's plan is
 being written and may claim the branch-session contract.
+
+Checked again at Phase 4: `main` still at `941f2ff`. `closed-loop-plan` now has its plan (`a50ee2e`), which holds
+review contract v7, branch-session contract v6 and migration v15, and Ready to Post kinds `reply` and `resolution`.
+`house-standards-plan` has no commits and no plan file. So the Ready to Post foundation takes **migration v16**, the
+next number no plan holds. (The closed-loop plan expected the foundation might take v15 and offered to move to v16;
+taking v16 instead leaves its numbers as they are. Its v15 alters `heldPosts`, so in code it has to be registered
+after v16. GRDB applies migrations in the order they are registered, not by name.)
 
 ### GitHub writes, on the sandbox (details in `docs/agent-cli-notes.md`, "GitHub writes and git forms for Change Brief")
 - With the token PR Patrol uses (gh's OAuth token, scopes `gist, read:org, repo, workflow`): creating a pull request as

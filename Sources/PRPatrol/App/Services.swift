@@ -16,6 +16,7 @@ struct Services {
     let discovery: AgentDiscovery
     let runs: RunCoordinator
     let posting: PostingService
+    let heldPosts: HeldPosts
     let afterPush: AfterPush
     let approver: PullRequestApprover
 
@@ -39,6 +40,7 @@ struct Services {
         ))
         self.runs = runs
         posting = PostingService(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
+        heldPosts = HeldPosts(state: state)
         afterPush = AfterPush(state: state, mirrors: mirrors)
         approver = PullRequestApprover(shell: shell, tokens: tokens)
         janitor = Janitor(

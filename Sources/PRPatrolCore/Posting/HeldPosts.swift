@@ -1,0 +1,177 @@
+import Foundation
+import GRDB
+
+/// What can wait in Ready to Post. Queue Autopilot adds `review`; closed-loop rounds add `reply` and `resolution`.
+public enum HeldPostKind: String, Codable, Sendable, CaseIterable {
+    /// A proposal to split someone else's pull request into a stack (SPEC §8.5).
+    case splitProposal
+}
+
+/// Why an item waits.
+public enum HeldPostReason: String, Codable, Sendable {
+    /// It always waits for the user's click, whatever the gate.
+    case askFirst
+
+    public var label: String {
+        switch self {
+        case .askFirst: "always asks first"
+        }
+    }
+}
+
+public enum HeldPostStatus: String, Codable, Sendable {
+    case waiting, posted, closed, superseded
+}
+
+/// One thing waiting for the user's click before it goes to GitHub (SPEC §11, Ready to Post). The run keeps its own
+/// status: this only says that something waits, and why.
+public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, MutablePersistableRecord, Identifiable {
+    public static let databaseTableName = "heldPosts"
+    public var id: Int64?
+    public var prKey: String
+    public var kind: HeldPostKind
+    /// The run it came from, if any.
+    public var runId: String?
+    public var reason: HeldPostReason
+    /// The head it was made against.
+    public var headSha: String
+    public var status: HeldPostStatus
+    public var createdAt: Date
+    public var settledAt: Date?
+
+    public init(
+        prKey: String, kind: HeldPostKind, runId: String?, reason: HeldPostReason, headSha: String, createdAt: Date
+    ) {
+        self.prKey = prKey
+        self.kind = kind
+        self.runId = runId
+        self.reason = reason
+        self.headSha = headSha
+        status = .waiting
+        self.createdAt = createdAt
+    }
+
+    public mutating func didInsert(_ inserted: InsertionSuccess) {
+        id = inserted.rowID
+    }
+}
+
+/// Whether a held item still fits the pull request.
+public enum HeadCheck: Equatable, Sendable {
+    case current
+    /// It was made for an earlier version of the pull request. Why, as a sentence.
+    case moved(String)
+}
+
+/// What posting a held item would send, exactly.
+public struct HeldPostPreview: Equatable, Sendable {
+    public var text: String
+    public var headCheck: HeadCheck
+
+    public init(text: String, headCheck: HeadCheck) {
+        self.text = text
+        self.headCheck = headCheck
+    }
+}
+
+public struct HeldPostError: LocalizedError, Equatable {
+    public let message: String
+    /// Set when it wasn't posted because the pull request moved; posting it anyway is the user's choice.
+    public var moved = false
+
+    public init(_ message: String, moved: Bool = false) {
+        self.message = message
+        self.moved = moved
+    }
+
+    public var errorDescription: String? { message }
+}
+
+/// What one kind of held item supplies to Ready to Post. A new kind adds a conformance, not a new queue or view.
+public protocol HeldPostKindHandler: Sendable {
+    var kind: HeldPostKind { get }
+    /// The row's text, such as "Split into 3 proposed".
+    func rowText(_ item: HeldPostRecord) async -> String
+    func preview(_ item: HeldPostRecord) async throws -> HeldPostPreview
+    /// Posts it. Unless `allowMovedHead`, throws a `moved` error when its head check fails, and posts nothing.
+    func post(_ item: HeldPostRecord, allowMovedHead: Bool) async throws
+}
+
+/// Ready to Post: what waits for the user's click, posted each through its kind.
+public actor HeldPosts {
+    public struct Item: Equatable, Sendable, Identifiable {
+        public var record: HeldPostRecord
+        public var text: String
+        public var id: Int64 { record.id ?? 0 }
+    }
+
+    public struct PostAllResult: Equatable, Sendable {
+        public var posted = 0
+        /// Left for the user because the pull request moved, each with why.
+        public var left: [String] = []
+        public var failed: [String] = []
+
+        /// "Posted 2. Left 1: …", for a notice.
+        public var summary: String {
+            var parts = ["Posted \(posted)."]
+            if !left.isEmpty { parts.append("Left \(left.count) for you: \(left.joined(separator: " "))") }
+            if !failed.isEmpty { parts.append("\(failed.count) failed: \(failed.joined(separator: " "))") }
+            return parts.joined(separator: " ")
+        }
+    }
+
+    private let state: StateStore
+    private var handlers: [HeldPostKind: any HeldPostKindHandler] = [:]
+    private let now: @Sendable () -> Date
+
+    public init(state: StateStore, handlers: [any HeldPostKindHandler] = [], now: @escaping @Sendable () -> Date = Date.init) {
+        self.state = state
+        self.now = now
+        for handler in handlers { self.handlers[handler.kind] = handler }
+    }
+
+    /// Every waiting item whose kind is known here, oldest first.
+    public func waiting() async throws -> [Item] {
+        var items: [Item] = []
+        for record in try await state.heldPosts(status: .waiting) {
+            guard let handler = handlers[record.kind] else { continue }
+            items.append(Item(record: record, text: await handler.rowText(record)))
+        }
+        return items
+    }
+
+    public func preview(id: Int64) async throws -> HeldPostPreview {
+        let (record, handler) = try await find(id)
+        return try await handler.preview(record)
+    }
+
+    public func post(id: Int64, allowMovedHead: Bool = false) async throws {
+        let (record, handler) = try await find(id)
+        try await handler.post(record, allowMovedHead: allowMovedHead)
+        try await state.settleHeldPost(id: id, as: .posted, at: now())
+    }
+
+    /// Posts each waiting item whose head check passes, and leaves the others for the user.
+    public func postAll() async -> PostAllResult {
+        var result = PostAllResult()
+        for item in (try? await waiting()) ?? [] {
+            do {
+                try await post(id: item.id)
+                result.posted += 1
+            } catch let error as HeldPostError where error.moved {
+                result.left.append("\(item.text) (\(error.message))")
+            } catch {
+                result.failed.append("\(item.text): \(error.localizedDescription)")
+            }
+        }
+        return result
+    }
+
+    private func find(_ id: Int64) async throws -> (HeldPostRecord, any HeldPostKindHandler) {
+        guard let record = try await state.heldPost(id: id), record.status == .waiting else {
+            throw HeldPostError("That item no longer waits to be posted.")
+        }
+        guard let handler = handlers[record.kind] else { throw HeldPostError("PR Patrol can't post a \(record.kind.rawValue) item.") }
+        return (record, handler)
+    }
+}

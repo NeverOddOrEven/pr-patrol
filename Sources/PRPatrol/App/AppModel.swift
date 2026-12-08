@@ -49,6 +49,12 @@ final class AppModel {
     var briefs: [String: BriefSnapshot] = [:]
     /// The verify-yourself items opened in each run's brief.
     var briefSeen: [String: Set<String>] = [:]
+    /// What waits in Ready to Post.
+    var heldItems: [HeldPosts.Item] = []
+    var selectedHeldPost: Int64?
+    var heldPreview: HeldPreviewRequest?
+    var heldNotice: String?
+    var postingAllHeld = false
     /// Findings banners someone dismissed, by run, with the findings shown then; new findings bring the banner back.
     var dismissedFindingsBanners: [String: FindingsDocument] = [:]
     var headlessOutput: [String: RunOutput] = [:]
@@ -387,6 +393,7 @@ final class AppModel {
             if repos != repoRecords { repoRecords = repos }
             let models = try await services.state.modelsRequested(by: .copilot)
             if models != usedCopilotModels { usedCopilotModels = models }
+            await loadHeldPosts()
         } catch {
             await fail("Couldn't read the state database: \(error.localizedDescription)")
         }
@@ -410,6 +417,7 @@ final class AppModel {
     /// How many pull requests a sidebar item lists, whatever the search. Unsorted and unsearched, so the sidebar
     /// doesn't redraw as someone types.
     func count(in item: SidebarItem) -> Int {
+        if item == .readyToPost { return heldItems.count }
         let now = Date()
         let sessions = Set(activeSessions.map(\.prKey))
         return overviews.count { item.filter.includes($0, hasSession: sessions.contains($0.id), now: now) }

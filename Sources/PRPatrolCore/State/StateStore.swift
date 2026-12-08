@@ -247,6 +247,20 @@ public actor StateStore {
                 table.primaryKey(["runId", "itemId"])
             }
         }
+        // Ready to Post, built ahead of Queue Autopilot with only Change Brief's kind. v15 is the closed-loop plan's.
+        migrator.registerMigration("v16") { db in
+            try db.create(table: "heldPosts") { table in
+                table.autoIncrementedPrimaryKey("id")
+                table.column("prKey", .text).notNull().indexed()
+                table.column("kind", .text).notNull()
+                table.column("runId", .text)
+                table.column("reason", .text).notNull()
+                table.column("headSha", .text).notNull()
+                table.column("status", .text).notNull()
+                table.column("createdAt", .datetime).notNull()
+                table.column("settledAt", .datetime)
+            }
+        }
         return migrator
     }
 
@@ -577,6 +591,62 @@ public actor StateStore {
             try db.execute(sql: "DELETE FROM findings WHERE runId = ? AND status != 'posted'", arguments: [id])
             try db.execute(sql: "DELETE FROM triage WHERE runId = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM briefViews WHERE runId = ?", arguments: [id])
+            // What it held can't be posted without it. What was posted stays known.
+            try db.execute(
+                sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE runId = ? AND status = ?",
+                arguments: [HeldPostStatus.closed.rawValue, Date(), id, HeldPostStatus.waiting.rawValue]
+            )
+        }
+    }
+
+    // MARK: Ready to Post
+
+    public func insert(_ heldPost: HeldPostRecord) throws -> HeldPostRecord {
+        try database.write { db in
+            var record = heldPost
+            try record.insert(db)
+            return record
+        }
+    }
+
+    public func heldPost(id: Int64) throws -> HeldPostRecord? {
+        try database.read { try HeldPostRecord.fetchOne($0, key: id) }
+    }
+
+    /// Oldest first.
+    public func heldPosts(status: HeldPostStatus) throws -> [HeldPostRecord] {
+        try database.read { db in
+            try HeldPostRecord.filter(Column("status") == status.rawValue).order(Column("createdAt"), Column("id")).fetchAll(db)
+        }
+    }
+
+    /// A pull request's items of one kind, oldest first.
+    public func heldPosts(prKey: String, kind: HeldPostKind) throws -> [HeldPostRecord] {
+        try database.read { db in
+            try HeldPostRecord.filter(Column("prKey") == prKey && Column("kind") == kind.rawValue)
+                .order(Column("createdAt"), Column("id")).fetchAll(db)
+        }
+    }
+
+    /// Settles one item, if it still waits. Returns whether it did.
+    @discardableResult
+    public func settleHeldPost(id: Int64, as status: HeldPostStatus, at date: Date) throws -> Bool {
+        try database.write { db in
+            try db.execute(
+                sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE id = ? AND status = ?",
+                arguments: [status.rawValue, date, id, HeldPostStatus.waiting.rawValue]
+            )
+            return db.changesCount > 0
+        }
+    }
+
+    /// Settles every waiting item of a kind on a pull request, as when a later one replaces them.
+    public func settleHeldPosts(prKey: String, kind: HeldPostKind, as status: HeldPostStatus, at date: Date) throws {
+        try database.write { db in
+            try db.execute(
+                sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE prKey = ? AND kind = ? AND status = ?",
+                arguments: [status.rawValue, date, prKey, kind.rawValue, HeldPostStatus.waiting.rawValue]
+            )
         }
     }
 
