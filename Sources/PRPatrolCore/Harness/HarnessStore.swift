@@ -190,7 +190,13 @@ public struct HarnessStore: Sendable {
         try harness.validate()
         if newID.lowercased() != id.lowercased() {
             try create(harness)
-            try delete(id)
+            do {
+                try delete(id)
+            } catch {
+                // Otherwise both files stay, and the caller, told the rename failed, moves nothing to the new id.
+                try? delete(newID)
+                throw error
+            }
         } else {
             if newID != id { try FileManager.default.moveItem(at: try url(for: id), to: try url(for: newID)) }
             try save(harness)
