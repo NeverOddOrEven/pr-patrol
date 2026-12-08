@@ -28,9 +28,22 @@ public enum SuppliedText {
         if let start = bounds.footerStart {
             kept = kept[..<start]
             while kept.last?.isWhitespace == true { kept = kept.dropLast() }
+            // A footer that was a list item or a quote of its own leaves only its marker on the last line.
+            let lineStart = kept.lastIndex(where: \.isNewline).map(kept.index(after:)) ?? kept.startIndex
+            if isListOrQuoteMarker(kept[lineStart...].drop(while: \.isWhitespace)) {
+                kept = kept[..<lineStart]
+                while kept.last?.isWhitespace == true { kept = kept.dropLast() }
+            }
             if !kept.isEmpty { kept += "\n" }
         }
         return String(kept)
+    }
+
+    private static func isListOrQuoteMarker(_ text: Substring) -> Bool {
+        if ["-", "*", "+", ">"].contains(text) { return true }
+        guard let last = text.last, last == "." || last == ")" else { return false }
+        let number = text.dropLast()
+        return !number.isEmpty && number.allSatisfy { $0.isASCII && $0.isNumber }
     }
 
     private static func bounds(in body: String) -> (headerEnd: String.Index?, footerStart: String.Index?) {

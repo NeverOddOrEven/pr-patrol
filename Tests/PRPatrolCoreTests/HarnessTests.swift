@@ -176,6 +176,16 @@ More body.
         #expect(SuppliedText.removing(from: body) == "## Output\n\n```\nexample\n```\n")
     }
 
+    @Test func takesTheMarkerOfAFooterThatWasAListItemOrAQuote() {
+        for marker in ["-", "*", "+", ">", "3.", "3)", "  -"] {
+            let body = "## Steps\n\n1. Review.\n\(marker) \(PromptRenderer.footer)\n"
+            #expect(SuppliedText.removing(from: body) == "## Steps\n\n1. Review.\n", "\(marker)")
+        }
+        let shared = "- Show me the list. \(PromptRenderer.footer)\n"
+        #expect(SuppliedText.removing(from: shared) == "- Show me the list.\n")
+        #expect(SuppliedText.removing(from: "- \(PromptRenderer.footer)\n") == "")
+    }
+
     @Test func leavesTheTextAloneWhereItIsOnlyMentionedMidBody() {
         let body = """
             ## Steps

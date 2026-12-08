@@ -303,7 +303,9 @@ private struct HarnessEditor: View {
             }
             Spacer()
             Button("Remove") {
-                binding(\.body).wrappedValue = SuppliedText.removing(from: (model.library.drafts[harness.id] ?? harness).body)
+                let body = SuppliedText.removing(from: (model.library.drafts[harness.id] ?? harness).body)
+                // Setting the binding alone would drop the editor's undo history, with no way back but Revert.
+                if !proxy.replaceText(with: body) { binding(\.body).wrappedValue = body }
             }
             .help("Take the repeated text out of the body. Save to keep the change.")
         }

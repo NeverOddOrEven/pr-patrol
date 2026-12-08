@@ -10,6 +10,16 @@ final class CodeEditorProxy {
         textView?.window?.makeFirstResponder(textView)
         textView?.performTextFinderAction(item)
     }
+
+    /// Replaces the whole text as one edit of the user's, so undo brings the old text back. False when it couldn't.
+    func replaceText(with text: String) -> Bool {
+        guard let textView, textView.isEditable else { return false }
+        let whole = NSRange(location: 0, length: (textView.string as NSString).length)
+        guard textView.shouldChangeText(in: whole, replacementString: text) else { return false }
+        textView.replaceCharacters(in: whole, with: text)
+        textView.didChangeText()
+        return true
+    }
 }
 
 /// A monospaced plain-text editor with the system find bar and undo.
@@ -40,8 +50,10 @@ struct CodeEditor: NSViewRepresentable {
         }
         scroll.hasVerticalScroller = !sizedToText
         view.allowsUndo = isEditable
-        view.usesFindBar = true
-        view.isIncrementalSearchingEnabled = true
+        // Read-only text sits beside the text being edited, and Edit > Find would otherwise search whichever has the focus.
+        view.usesFindBar = isEditable
+        view.usesFindPanel = isEditable
+        view.isIncrementalSearchingEnabled = isEditable
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
