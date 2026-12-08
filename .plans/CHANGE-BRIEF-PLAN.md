@@ -1,8 +1,8 @@
 # PR Patrol — Change Brief
 
-Status: **Phases 1–5 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
-contract v6, the Brief in Overview; the Ready to Post foundation and posting the brief; split proposals); Phase 6
-next.**
+Status: **Phases 1–6 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
+contract v6, the Brief in Overview; the Ready to Post foundation and posting the brief; split proposals; the Split into
+Stack session and its checks); Phase 7 next.**
 Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. Written against `8e6d639` on `main`, on branch
 `change-brief-plan`; rebased onto `941f2ff` for the build. Queue Autopilot (proposal 1) had landed only its Phase 1 by
 then (`deb5785`, `941f2ff`: SPEC, baseline and verified agent flags, no code), so its contract v5, migration v13,
@@ -506,6 +506,22 @@ can't be tried live from this account.
   says the second.
 - After posting, the app polls the item's repository, as after Approve.
 
+## Phase 6 results (2026-12-08)
+- Numbers checked again first. House Standards now has a plan (`8f52af3`): review contract v8 and migration v17, and no
+  change to the branch-session contract. Closed-loop holds branch-session v6, so v5 is still this plan's, and taken.
+- `split.json` lists the parts from the bottom up, each with branch, head, title and description. The first is the
+  original pull request, so its entry carries the original's new title and description; there is no separate field.
+  At most 10 parts. Titles are made one line, and titles and descriptions lose known token patterns.
+- The proposal reaches the agent as `.prpatrol/context/split-proposal.json`, untrusted data like the rest of the
+  context, with each part's branch name and the code its groups hold. `split.md` holds only PR Patrol's instructions.
+- Whether the part names are free is asked with `git ls-remote` (recorded in `docs/agent-cli-notes.md`): when the Brief
+  shows the button, so the disabled button can say why, and again at the start.
+- The start head is pinned at `refs/prpatrol/split/<N>/start`, and the parts are fetched to
+  `refs/prpatrol/split/<N>/part-<k>`. They go with the pull request's other refs.
+- At the end, a part that isn't on GitHub stops Create until it is pushed and checked again. A head that differs from
+  the file, a part not built on the one below, and a top part whose code differs from the original's are warnings.
+- Until Phase 7's sheet, a split ready to create was only a notice.
+
 ## Phases
 1. **Plan, spec and verification.** Done 2026-12-08.
    - Confirm the numbers (How to start the build).
@@ -535,7 +551,7 @@ can't be tried live from this account.
    - Own pull requests excluded.
    - "From the brief" in the Findings tab, and Preview.
 5. **Split proposals.** Done 2026-12-08. The `splitProposal` kind, the comment, `createIssueComment`, and its life cycle.
-6. **Split into Stack session.** The session kind and its preconditions, branch names, the prompt and branch-session
+6. **Split into Stack session.** Done 2026-12-08. The session kind and its preconditions, branch names, the prompt and branch-session
    contract v5, `split.json`, and the checks at the end.
 7. **Create Stack.** `createPullRequest` and `updatePullRequest`, the sheet, creation bottom up, failure and Retry,
    and the poll.

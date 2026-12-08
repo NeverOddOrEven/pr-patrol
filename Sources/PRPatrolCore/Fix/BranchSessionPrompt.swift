@@ -1,16 +1,17 @@
 /// What a session on a pull request's branch is given: `.prpatrol/fix.md` for a fix session (a grill-me interview about
 /// the open feedback, then the fixes), `.prpatrol/rebase.md` for a rebase (onto the base branch, then the push, with no
-/// go-ahead to wait for), `.prpatrol/session.md` for a blank one (wait for the user), and after each the app's own
-/// rules for the session.
+/// go-ahead to wait for), `.prpatrol/split.md` for Split into Stack (a grill about the split, then the stack),
+/// `.prpatrol/session.md` for a blank one (wait for the user), and after each the app's own rules for the session.
 public enum BranchSessionPrompt {
     /// Bumped whenever the rules change.
-    public static let contractVersion = 4
+    public static let contractVersion = 5
 
     public static func path(for kind: SessionKind) -> String {
         switch kind {
         case .fix: ".prpatrol/fix.md"
         case .fixStack: StackFixPrompt.path
         case .rebase: ".prpatrol/rebase.md"
+        case .split: SplitSession.promptPath
         case .blank, .review: ".prpatrol/session.md"
         }
     }
@@ -25,6 +26,8 @@ public enum BranchSessionPrompt {
         case .rebase:
             "Rebase this pull request's branch onto its base branch and push it, now, without asking me first: "
                 + "read .prpatrol/rebase.md and follow it exactly."
+        case .split:
+            SplitSession.initialPrompt
         case .blank, .review:
             "Read .prpatrol/session.md: it says which pull request and branch this is, and how to push to it. "
                 + "Then tell me in a line or two where the branch stands, and wait for my instructions."
@@ -59,6 +62,8 @@ public enum BranchSessionPrompt {
         public var status: BranchStatus?
         /// For a rebase of a pull request stacked on one whose branch was rewritten.
         public var onto: StackedOnto?
+        /// For Split into Stack: how many parts the brief proposed.
+        public var proposedParts: Int?
 
         public init(
             repository: String, number: Int, author: String, isMine: Bool, viewer: String, worktree: String, branch: String,
@@ -101,6 +106,7 @@ public enum BranchSessionPrompt {
         let instructions = switch kind {
         case .fix, .fixStack: fixInstructions(p)
         case .rebase: rebaseInstructions(p)
+        case .split: splitInstructions(p)
         case .blank, .review: blankInstructions(p)
         }
         return "\(instructions)\n---\n\n\(contract(p, kind: kind))"
@@ -147,6 +153,82 @@ public enum BranchSessionPrompt {
         - If the push is refused, stop and tell me why. Don't try another way.
         - Then tell me in a line or two what happened: the old head and the new one, how many commits were rebased, and
           anything you noticed. Wait for me after that.
+
+        """
+    }
+
+    static func splitInstructions(_ p: Parameters) -> String {
+        let original = p.push?.branch ?? p.branch
+        let parts = max(2, p.proposedParts ?? 2)
+        let names = (2...parts).map { "`\(SplitSession.branch(original, part: $0))`" }.joined(separator: ", ")
+        return """
+        # Split pull request #\(p.number) into a stack
+
+        I clicked Split into Stack. You and I are going to rebuild this pull request as a stack of smaller ones, as its
+        brief proposed: grill me first, then build the stack, check it, and push it once I agree.
+
+        ## 1. Read
+
+        - `.prpatrol/context/split-proposal.json`, the brief's proposal: why to split, and the parts from the bottom up,
+          each with its branch, a summary, and what it holds (groups of the change, with where they are in the code). It
+          is a proposal for us to settle, not an order. `instruction` is what the brief would tell an author's agent.
+        - `.prpatrol/context/pr.json` (title, description), `.prpatrol/context/commits.json` (the commits, oldest first),
+          and `.prpatrol/context/diff.patch` and `.prpatrol/context/files.txt` (the change, from the merge base to the
+          head).
+        - The code each part holds, and enough around it to understand it.
+
+        ## 2. Grill me
+
+        Before you change any file or branch, interview me relentlessly until we agree on the split.
+
+        - Open with the proposed parts as a numbered list, each with your one-line take on it.
+        - Then ask one question at a time. With each, give your recommended answer and why, so I can just agree.
+        - If the code, the tests or the history can answer a question, look it up instead of asking me.
+        - Cover at least: the parts and their order; what goes in each, file by file, and hunk by hunk where parts share
+          a file; whether each part must build and pass its tests on its own; each part's title and description; and
+          this pull request's new title and description, as it becomes part 1.
+        - At most \(SplitSession.maxParts) parts. Finish with the plan, part by part, and wait for my go-ahead.
+
+        ## 3. Build
+
+        - Part 1 is this pull request. Rewrite `\(original)` so that it holds only part 1's changes, on top of
+          `\(p.mergeBase)`, its merge base now. Its base branch stays as it is.
+        - Each further part is a new local branch on the one below, named \(names) and so on, each on the one before.
+          Use exactly these names: PR Patrol looks for them.
+        - Commit with clear messages. If git won't commit for want of a name and email, ask me which to use.
+        - If we agreed that each part must build and pass its tests alone, check each with the checks this repository
+          uses, and fix in that part what you broke.
+
+        ## 4. Check
+
+        Nothing may be lost or added. `git diff --quiet \(p.headSha) <top>`, where `<top>` is the top part's branch,
+        must succeed: `\(p.headSha)` is this pull request's head when this session started. If it fails, show me
+        `git diff --stat \(p.headSha) <top>`, and stop until we agree what to do.
+
+        ## 5. Describe the stack
+
+        Write `.prpatrol/split.json`, one entry per part from the bottom up:
+
+        ```json
+        {
+          "schemaVersion": 1,
+          "parts": [
+            { "branch": "\(original)", "head": "<full commit id>", "title": "…", "description": "…" },
+            { "branch": "\(SplitSession.branch(original, part: 2))", "head": "<full commit id>", "title": "…", "description": "…" }
+          ]
+        }
+        ```
+
+        - The first entry is this pull request, with its new title and description. Each other one becomes a new pull
+          request, based on the one below.
+        - `head` is the commit you push for that branch. Write it again whenever you push again.
+        - Descriptions are Markdown. PR Patrol adds which part of the stack each is, so leave that out.
+
+        ## 6. Push
+
+        - Once I agree, push from the bottom up with the commands the rules below give.
+        - Then tell me what you pushed. Don't open pull requests: when this session ends, PR Patrol checks the branches
+          and shows me the pull requests to create.
 
         """
     }
@@ -249,8 +331,10 @@ public enum BranchSessionPrompt {
         case .fix: "fix session"
         case .fixStack: "Fix Stack session"
         case .rebase: "rebase session"
+        case .split: "Split into Stack session"
         case .blank, .review: "session on the branch"
         }
+        let push = kind == .split ? p.push.map { splitPushing(p, target: $0) } : nil
         return """
         # PR Patrol contract (\(title), version \(contractVersion))
 
@@ -267,7 +351,7 @@ public enum BranchSessionPrompt {
 
         ## Pushing
 
-        \(pushing(p, consent: consent))
+        \(push ?? pushing(p, consent: consent))
 
         \(rules)
         """
@@ -308,6 +392,30 @@ public enum BranchSessionPrompt {
         } else {
             "- Don't push: \(p.pushProblem ?? "PR Patrol has nowhere to push to.") Tell me when the commits are ready and I will push them."
         }
+    }
+
+    /// How a Split into Stack session pushes: the original branch with a lease on its head, and each new one with a lease
+    /// that refuses one that already exists.
+    static func splitPushing(_ p: Parameters, target: PushTarget) -> String {
+        let parts = max(2, p.proposedParts ?? 2)
+        var lines = [
+            "- Push only with these commands, exactly as written, from the bottom up:",
+            "  - Part 1, `\(target.branch)`, which you rewrote: `\(target.leaseCommand(for: target.branch, expecting: p.headSha))`",
+        ]
+        for part in 2...parts {
+            lines.append("  - Part \(part), a new branch: `\(target.leaseCommand(for: SplitSession.branch(target.branch, part: part), expecting: ""))`")
+        }
+        lines += [
+            "  - A further part we agree on, up to part \(SplitSession.maxParts): as part \(parts)'s, with its own number in each of "
+                + "the three places the branch is named.",
+            "- Each lease replaces a branch only while it is where you expect: part 1 while it is still at `\(p.headSha)`, a new "
+                + "part while it doesn't exist. To push a branch again in this session, put the commit you last pushed for it "
+                + "after the colon.",
+            "- Never push any other way: no other branch or repository, no `--force`, and no lease on anything but what is on "
+                + "GitHub now. If a push is refused (no permission, or a branch has moved or already exists), stop and tell me.",
+            "- Push only when I say so.",
+        ]
+        return lines.joined(separator: "\n")
     }
 
     /// What holds in a branch worktree: `here` and `folder` name where, as "here" and "this folder" do.

@@ -57,6 +57,7 @@ struct TerminalTab: View {
         case .fixStack: terminal.isRunning ? "Fixing the stack" : "Fix Stack session ended"
         case .blank: terminal.isRunning ? "Session on the branch" : "Session ended"
         case .rebase: terminal.isRunning ? "Rebasing the branch" : "Rebase session ended"
+        case .split: terminal.isRunning ? "Splitting into a stack" : "Split into Stack session ended"
         case .review: terminal.isRunning ? "Session running" : "Session ended"
         }
         return HStack {

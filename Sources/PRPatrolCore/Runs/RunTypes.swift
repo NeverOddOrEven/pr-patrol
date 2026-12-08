@@ -202,18 +202,22 @@ public enum SessionKind: Sendable {
     case blank
     /// Rebases the pull request's branch onto its base branch and pushes it, without asking first.
     case rebase
+    /// Rebuilds the user's own pull request as a stack, as its brief proposed (SPEC §7.5).
+    case split
 
     static let fixPrefix = "fix-"
     static let fixStackPrefix = "fixstack-"
     static let blankPrefix = "session-"
     static let rebasePrefix = "rebase-"
+    static let splitPrefix = "split-"
 
     /// Told from the session's id, so that it can be after the session has ended.
     public static func of(runID: String) -> SessionKind {
         runID.hasPrefix(fixPrefix) ? .fix
             : runID.hasPrefix(fixStackPrefix) ? .fixStack
             : runID.hasPrefix(blankPrefix) ? .blank
-            : runID.hasPrefix(rebasePrefix) ? .rebase : .review
+            : runID.hasPrefix(rebasePrefix) ? .rebase
+            : runID.hasPrefix(splitPrefix) ? .split : .review
     }
 
     /// Works in the pull request's fix worktree, on its branch, and keeps no run record.
@@ -229,6 +233,7 @@ public enum SessionKind: Sendable {
         case .fixStack: Self.fixStackPrefix
         case .blank: Self.blankPrefix
         case .rebase: Self.rebasePrefix
+        case .split: Self.splitPrefix
         }
     }
 }

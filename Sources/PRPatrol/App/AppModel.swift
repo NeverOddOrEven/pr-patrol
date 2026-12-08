@@ -91,6 +91,8 @@ final class AppModel {
     var multiSelection: Set<String> = []
     var batchRequest: BatchRequest?
     var stackFixRequest: StackFixRequest?
+    /// A split whose session has ended, with its pull requests to create.
+    var splitReady: SplitResult?
     var queuedRuns: [QueuedRun] = []
     /// Pull requests found to have a pending review of mine when a review started.
     var pendingReviewWarnings: Set<String> = []

@@ -483,6 +483,26 @@ public actor RunCoordinator {
         try await startOnBranch(prKey: prKey, kind: .rebase, overrides: overrides, onto: onto)
     }
 
+    /// Opens a session that rebuilds the user's own pull request as a stack, as the brief of its current content
+    /// proposed (SPEC §7.5). Refused, with the reason, when the split can't be made.
+    public func startSplit(prKey: String, overrides: SettingsOverride = SettingsOverride()) async throws -> TerminalLaunch {
+        try await startOnBranch(prKey: prKey, kind: .split, overrides: overrides)
+    }
+
+    /// The brief's proposal for a split, once the split is known to be possible, branch names included.
+    private func splitProposal(_ pr: PRRecord, host: GitHubHost) async throws -> (brief: BriefDocument, split: BriefSplit) {
+        let brief = try await SplitSession.currentBrief(pr, state: state, paths: dependencies.paths)
+        let prs = try await state.prs(inRepo: pr.repoKey)
+        // Its own session is already reserved.
+        if let reason = SplitSession.unavailable(pr: pr, proposal: brief?.split, prs: prs, hasSession: false) { throw RunError(reason) }
+        let existing = try await dependencies.mirrors.splitBranches(pr.ref, host: host, original: pr.headRef)
+        if let reason = SplitSession.unavailable(pr: pr, proposal: brief?.split, prs: prs, hasSession: false, existing: Array(existing.keys)) {
+            throw RunError(reason)
+        }
+        guard let brief, let split = brief.split else { throw RunError("The brief of its current content proposes no split.") }
+        return (brief, split)
+    }
+
     /// Has GitHub rebase the pull request's branch onto its base branch, as its "Update with rebase" does, so that the
     /// approvals a push would dismiss stay. It holds the pull request's one session while it works. When it takes a
     /// session (GitHub refuses, as it does on a conflict, or the branch worktree holds work that isn't on GitHub),
@@ -672,6 +692,7 @@ public actor RunCoordinator {
         try checkNotCancelled(prKey)
 
         let push = PushTarget.make(for: pr)
+        let split = kind == .split ? try await splitProposal(pr, host: target.host) : nil
         if kind == .rebase, push.target == nil {
             throw RunError("A rebase has to be pushed, and this one can't be. \(push.problem ?? "PR Patrol has nowhere to push to.")")
         }
@@ -707,6 +728,17 @@ public actor RunCoordinator {
         }
         var parameters = Self.parameters(pr, prepared: prepared, viewer: viewer, push: push)
         parameters.onto = onto.map { .init(onto: $0, below: stackedOn) }
+        if let split {
+            let worktree = SafeDirectory(prepared.url)
+            let context = SplitSession.context(split.split, brief: split.brief, branch: pr.headRef, head: prepared.fetched.headSha)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            try worktree.write(try encoder.encode(context), to: SplitSession.proposalPath)
+            // An earlier session's file describes another split.
+            try? worktree.remove(SplitSession.resultPath)
+            try await dependencies.mirrors.pinSplitStart(pr.ref, sha: prepared.fetched.headSha)
+            parameters.proposedParts = split.split.parts.count
+        }
         let prompt = BranchSessionPrompt.render(parameters, kind: kind)
         try SafeDirectory(prepared.url).write(Data(prompt.utf8), to: BranchSessionPrompt.path(for: kind))
         return try await launchOnBranch(

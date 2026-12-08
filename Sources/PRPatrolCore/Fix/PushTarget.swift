@@ -15,6 +15,12 @@ public struct PushTarget: Equatable, Sendable {
         "git push --force-with-lease='refs/heads/\(branch):\(expected)' '\(url)' 'HEAD:refs/heads/\(branch)'"
     }
 
+    /// Pushes the local branch `branch` to the branch of that name in this repository, only while that is at
+    /// `expected`, or with an empty `expected` only while it doesn't exist (`git push --help`).
+    public func leaseCommand(for branch: String, expecting expected: String) -> String {
+        "git push --force-with-lease='refs/heads/\(branch):\(expected)' '\(url)' 'refs/heads/\(branch):refs/heads/\(branch)'"
+    }
+
     /// Nil, with the reason, when the agent mustn't be given a push command for this pull request.
     public static func make(for pr: PRRecord) -> (target: PushTarget?, problem: String?) {
         guard let repository = pr.headRepository else {

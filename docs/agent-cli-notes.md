@@ -213,6 +213,14 @@ it names the permission needed instead.
   of a split are pushed with it. It is the only lease form `git help push` doesn't call experimental.
 - `git log` placeholders `%H`, `%an`, `%aI`, `%B` and `%x00`, and the `-z` option, all exist as `commits.json` uses
   them.
+- `git ls-remote --refs -- <url> 'refs/heads/<branch>-part-*'` (`git help ls-remote`): each pattern is a glob matched
+  against the tail of a ref, so a full name matches from its start, and `*` doesn't cross a `/`. Output is
+  `<oid> TAB <ref>` per line; with no match it prints nothing and exits 0 (`--exit-code` would make that 2). `--refs`
+  leaves out peeled tags and `HEAD`. `--branches` (and `--heads` before it, now deprecated) would also limit it to
+  branches, but full `refs/heads/` patterns do that without needing a recent git. Tried on git 2.54 against a local
+  repository, with `--` before it: two patterns matched two branches; an unmatched one printed nothing.
+- `git for-each-ref refs/prpatrol/split/5/` (`git help for-each-ref`: a literal pattern matches "completely or from the
+  beginning up to a slash"): tried with and without the trailing slash, it lists `split/5/…` and not `split/50/…`.
 
 ## Claude Code (verified)
 

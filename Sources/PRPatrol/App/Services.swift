@@ -17,6 +17,7 @@ struct Services {
     let runs: RunCoordinator
     let posting: PostingService
     let heldPosts: HeldPosts
+    let splitter: StackSplitter
     let afterPush: AfterPush
     let approver: PullRequestApprover
 
@@ -40,6 +41,7 @@ struct Services {
         ))
         self.runs = runs
         posting = PostingService(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
+        splitter = StackSplitter(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
         heldPosts = HeldPosts(state: state, handlers: [
             SplitProposals(paths: paths, state: state, config: configStore, clients: clients),
         ])

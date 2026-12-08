@@ -150,6 +150,10 @@ public actor MirrorManager {
         for ref in ["refs/prpatrol/pr/\(pr.number)", "refs/prpatrol/base/\(pr.number)", Self.reviewedRef(pr.number)] {
             _ = try await git.run(["--git-dir", mirror.path, "update-ref", "-d", ref])
         }
+        let split = try await git.text(["--git-dir", mirror.path, "for-each-ref", "--format=%(refname)", Self.splitRef(pr.number, "")])
+        for ref in split.split(separator: "\n") {
+            _ = try await git.run(["--git-dir", mirror.path, "update-ref", "-d", String(ref)])
+        }
     }
 
     static func reviewedRef(_ number: Int) -> String { "refs/prpatrol/reviewed/\(number)" }
@@ -235,6 +239,102 @@ public actor MirrorManager {
         try restoreConfiguration(of: repo)
         let output = try await git.text(["--git-dir", mirror.path, "for-each-ref", "--format=%(refname)", "refs/prpatrol"])
         return Set(output.split(separator: "\n").compactMap { $0.split(separator: "/").last.flatMap { Int($0) } })
+    }
+}
+
+// MARK: Split into Stack
+
+extension MirrorManager {
+    /// Under the pull request's number, so the last part of the name is never taken for another's.
+    static func splitRef(_ number: Int, _ name: String) -> String { "refs/prpatrol/split/\(number)/\(name)" }
+
+    /// `git ls-remote` output as heads by branch, for the branches asked about only.
+    private static func heads(_ output: Data, among branches: Set<String>) -> [String: String] {
+        var heads: [String: String] = [:]
+        for line in String(decoding: output, as: UTF8.self).split(separator: "\n") {
+            let fields = line.split(separator: "\t", maxSplits: 1).map(String.init)
+            guard fields.count == 2, fields[0].wholeMatch(of: /[0-9a-f]{40,64}/) != nil, fields[1].hasPrefix("refs/heads/") else { continue }
+            let name = String(fields[1].dropFirst("refs/heads/".count))
+            if branches.contains(name) { heads[name] = fields[0] }
+        }
+        return heads
+    }
+
+    /// The new branches a split of `original` would make that are on GitHub now, with their heads.
+    public func splitBranches(_ pr: PRRef, host: GitHubHost, original: String) async throws -> [String: String] {
+        try await exclusively(pr.repo) { [self] in
+            let mirror = try await ensure(pr.repo, host: host)
+            let output = try await git.run(
+                ["--git-dir", mirror.path, "ls-remote", "--refs", "--", cloneURL(pr.repo), SplitSession.pattern(original)],
+                credential: try await credential(for: host)
+            )
+            return SplitSession.parts(original, in: String(decoding: output, as: UTF8.self))
+                .filter { $0.value.wholeMatch(of: /[0-9a-f]{40,64}/) != nil }
+        }
+    }
+
+    /// Keeps the head a split starts from, for checking what the split made against it.
+    func pinSplitStart(_ pr: PRRef, sha: String) async throws {
+        guard sha.wholeMatch(of: /[0-9a-f]{40,64}/) != nil else { throw GitFailure(message: "\(sha) isn't a commit id.") }
+        try await exclusively(pr.repo) { [self] in
+            try await restoreConfiguration(of: pr.repo)
+            _ = try await git.run(["--git-dir", paths.mirror(for: pr.repo).path, "update-ref", Self.splitRef(pr.number, "start"), sha])
+        }
+    }
+
+    /// Where the pull request's last split started.
+    func splitStart(_ pr: PRRef) async throws -> String {
+        try await exclusively(pr.repo) { [self] in
+            try await restoreConfiguration(of: pr.repo)
+            return try await git.text([
+                "--git-dir", paths.mirror(for: pr.repo).path, "rev-parse", "--verify", "\(Self.splitRef(pr.number, "start"))^{commit}",
+            ])
+        }
+    }
+
+    /// Fetches a split's branches as GitHub has them, and checks that each part is built on the one below and that the
+    /// top part's tree is `start`'s.
+    /// - Parameter branches: From the bottom up.
+    func checkSplit(_ pr: PRRef, host: GitHubHost, branches: [String], start: String) async throws -> SplitGitCheck {
+        try await exclusively(pr.repo) { [self] in
+            let mirror = try await ensure(pr.repo, host: host)
+            let credential = try await credential(for: host)
+            let listed = try await git.run(
+                ["--git-dir", mirror.path, "ls-remote", "--refs", "--", cloneURL(pr.repo)] + branches.map { "refs/heads/\($0)" },
+                credential: credential
+            )
+            var check = SplitGitCheck(heads: Self.heads(listed, among: Set(branches)))
+            let present = branches.enumerated().filter { check.heads[$0.element] != nil }
+            guard !present.isEmpty else { return check }
+            _ = try await git.run(
+                ["--git-dir", mirror.path, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", cloneURL(pr.repo)]
+                    + present.map { "+refs/heads/\($0.element):\(Self.splitRef(pr.number, "part-\($0.offset + 1)"))" },
+                credential: credential
+            )
+            for (index, branch) in branches.enumerated().dropFirst() {
+                guard let below = check.heads[branches[index - 1]], let head = check.heads[branch] else { continue }
+                let (status, _) = try await git.answer(
+                    ["--git-dir", mirror.path, "merge-base", "--is-ancestor", below, head], answers: [0, 1]
+                )
+                if status == 1 { check.notOnBelow.append(branch) }
+            }
+            guard let top = branches.last.flatMap({ check.heads[$0] }) else { return check }
+            guard let startTree = try? await git.text(["--git-dir", mirror.path, "rev-parse", "--verify", "\(start)^{tree}"]) else {
+                check.uncompared = "the original head, \(shortSHA(start)), is no longer in PR Patrol's copy of the repository."
+                return check
+            }
+            let topTree = try await git.text(["--git-dir", mirror.path, "rev-parse", "--verify", "\(top)^{tree}"])
+            if startTree != topTree {
+                let stat = try await git.text([
+                    "--git-dir", mirror.path, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--stat=100", start, top, "--",
+                ])
+                let lines = stat.split(separator: "\n", omittingEmptySubsequences: false)
+                check.treeDifference = lines.count > 25
+                    ? (lines.prefix(24) + ["… and \(lines.count - 24) more lines"]).joined(separator: "\n")
+                    : stat
+            }
+            return check
+        }
     }
 }
 

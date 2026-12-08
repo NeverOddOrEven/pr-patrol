@@ -68,6 +68,38 @@ struct FixFeedbackButton: View {
     }
 }
 
+/// Opens the session that carries out the brief's proposed split of the user's own pull request (SPEC §7.5).
+struct SplitIntoStackButton: View {
+    @Environment(AppModel.self) private var model
+    let pr: PRRecord
+    let briefRun: String
+    @State private var unavailable: String?
+    @State private var checked = false
+
+    var body: some View {
+        let hasSession = model.activeSession(pr.key) != nil
+        VStack(alignment: .leading, spacing: 4) {
+            Button("Split into Stack…", systemImage: "square.stack.3d.up") {
+                if NSEvent.modifierFlags.contains(.option) {
+                    model.showRunOptions(pr.key, kind: .split)
+                } else {
+                    model.startOnBranch(pr.key, kind: .split)
+                }
+            }
+            .help(unavailable ?? "Open a session that asks you about the split until it is agreed, then builds the stack and "
+                + "pushes its branches once you agree. You create the pull requests afterwards, from a sheet that shows them first. "
+                + "Option-click to choose the tool and model first.")
+            .disabled(!checked || unavailable != nil || model.preparing.contains(pr.key))
+            if let unavailable { Text(unavailable).font(.caption).foregroundStyle(.secondary) }
+        }
+        // Asks GitHub whether the branch names are free, so only when something that decides it changes.
+        .task(id: "\(pr.headSha) \(briefRun) \(hasSession) \(pr.state)") {
+            unavailable = await model.splitUnavailable(pr.key)
+            checked = true
+        }
+    }
+}
+
 /// One click has GitHub rebase the PR's branch onto its base branch, and a session do it when GitHub refuses.
 struct RebaseButton: View {
     @Environment(AppModel.self) private var model

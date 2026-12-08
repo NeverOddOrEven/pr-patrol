@@ -173,6 +173,7 @@ private struct BriefContent: View {
                         Text(split.prompt).font(.callout.monospaced()).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if pr.isMine { SplitIntoStackButton(pr: pr, briefRun: run.id) }
                 }
             }
         }

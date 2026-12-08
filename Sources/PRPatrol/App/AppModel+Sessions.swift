@@ -58,6 +58,7 @@ extension AppModel {
                     }
                     if !ended.isEmpty { syncAfterChange(ended.map(\.prKey)) }
                     for session in ended where session.kind.carriesTheStack { followUpTheStack(after: session) }
+                    for session in ended where session.kind == .split { splitEnded(session) }
                     queuedRuns = await runs.queue()
                     applySleepPolicy()
                     runsRevision += 1
@@ -291,6 +292,7 @@ extension AppModel {
                 case .fix: try await runs.startFix(prKey: prKey, overrides: overrides)
                 case .fixStack: try await runs.startFixStack(prKeys: [prKey], overrides: overrides)
                 case .rebase: try await runs.startRebase(prKey: prKey, overrides: overrides, onto: onto)
+                case .split: try await runs.startSplit(prKey: prKey, overrides: overrides)
                 case .blank, .review: try await runs.startBlank(prKey: prKey, overrides: overrides)
                 }
                 await host(launch)
@@ -298,7 +300,12 @@ extension AppModel {
                 sessionConflict = SessionConflict(prKey: prKey, start: .onBranch(kind, overrides, onto), activeRunID: error.activeRunID ?? "")
             } catch is CancellationError {
             } catch {
-                let what = kind == .fix || kind == .fixStack ? "fix session" : kind == .rebase ? "rebase session" : "session"
+                let what = switch kind {
+                case .fix, .fixStack: "fix session"
+                case .rebase: "rebase session"
+                case .split: "Split into Stack session"
+                case .blank, .review: "session"
+                }
                 await fail("Couldn't start the \(what): \(error.localizedDescription)")
             }
         }
