@@ -5,9 +5,8 @@ import UniformTypeIdentifiers
 /// The harness list: the main window's middle column when Review Harnesses is chosen in the sidebar.
 struct HarnessList: View {
     @Environment(AppModel.self) private var model
-    @State private var pasting = false
     @State private var importing = false
-    @State private var renaming: String?
+    @State private var sheet: HarnessSheet?
     @State private var deleting: String?
 
     var body: some View {
@@ -35,15 +34,18 @@ struct HarnessList: View {
         } message: {
             Text(library.failure ?? "")
         }
-        .sheet(isPresented: $pasting) { PasteHarnessSheet() }
-        .sheet(item: Binding(get: { renaming.map(Identified.init) }, set: { renaming = $0?.id })) {
-            RenameHarnessSheet(id: $0.id)
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .add(let harness): HarnessIdentitySheet(purpose: .add(harness))
+            case .paste: PasteHarnessSheet()
+            case .rename(let id): HarnessIdentitySheet(purpose: .rename(id))
+            }
         }
         .fileImporter(
             isPresented: $importing,
             allowedContentTypes: [UTType(filenameExtension: "md") ?? .plainText, .plainText]
         ) { result in
-            if case .success(let url) = result { library.add { try library.store.importFile(url) } }
+            if case .success(let url) = result { askToName(library.perform { try library.store.prototype(importing: url) }) }
         }
         .confirmationDialog(
             "Delete the harness \(deleting ?? "")?",
@@ -69,13 +71,21 @@ struct HarnessList: View {
         return warnings.isEmpty ? "The file is removed." : warnings.joined(separator: " ")
     }
 
+    /// Asks for the name and id of a harness about to be added.
+    private func askToName(_ harness: Harness?) {
+        if let harness { sheet = .add(harness) }
+    }
+
     @ViewBuilder private func actions(for id: String) -> some View {
         let library = model.library
+        let broken = library.entries.first { $0.id == id }?.harness == nil
         Button("Make Default") { model.makeDefaultHarness(id) }
-            .disabled(id == model.config.review.defaultHarness || library.entries.first { $0.id == id }?.harness == nil)
+            .disabled(id == model.config.review.defaultHarness || broken)
         Divider()
-        Button("Duplicate") { library.add { try library.store.duplicate(id) } }
-        Button("Rename…") { renaming = id }
+        Button("Duplicate…") { askToName(library.perform { try library.store.copy(of: id) }) }
+            .disabled(broken)
+        Button("Rename…") { sheet = .rename(id) }
+            .disabled(broken)
         Button("Reveal in Finder") {
             if let url = try? library.store.url(for: id) { model.reveal(url) }
         }
@@ -87,13 +97,13 @@ struct HarnessList: View {
         let library = model.library
         return HStack {
             Menu {
-                Button("Blank") { library.create(from: nil) }
+                Button("Blank…") { askToName(library.prototype(from: nil)) }
                 Menu("From Template") {
                     ForEach(HarnessTemplate.allCases) { template in
-                        Button(template.title) { library.create(from: template) }
+                        Button("\(template.title)…") { askToName(library.prototype(from: template)) }
                     }
                 }
-                Button("Paste Text…") { pasting = true }
+                Button("Paste Text…") { sheet = .paste }
                 Button("Import File…") { importing = true }
             } label: {
                 Image(systemName: "plus")
@@ -126,26 +136,40 @@ struct HarnessList: View {
     }
 }
 
+private enum HarnessSheet: Identifiable {
+    case add(Harness)
+    case paste
+    case rename(String)
+
+    var id: String {
+        switch self {
+        case .add(let harness): "add \(harness.id)"
+        case .paste: "paste"
+        case .rename(let id): "rename \(id)"
+        }
+    }
+}
+
 private struct HarnessRow: View {
     @Environment(AppModel.self) private var model
     let entry: HarnessEntry
 
     var body: some View {
         let library = model.library
+        let harness = library.drafts[entry.id] ?? entry.harness
         let repositories = model.config.repositories.filter { $0.defaultHarness == entry.id }.map(\.name)
+        let details = [entry.id] + (library.drafts[entry.id] == nil ? [] : ["unsaved"])
+            + (repositories.isEmpty ? [] : ["default for \(repositories.joined(separator: ", "))"])
         HStack {
             if let error = entry.error {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
                     .help("This harness can't be used: \(error)")
             }
-            VStack(alignment: .leading) {
-                Text(library.drafts[entry.id]?.name ?? entry.name)
-                Text(entry.id + (library.drafts[entry.id] == nil ? "" : " · unsaved"))
-                    .font(.caption).foregroundStyle(.secondary)
-                if !repositories.isEmpty {
-                    Text("Default for \(repositories.joined(separator: ", "))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(harness?.name ?? entry.name)
+                if let harness { HarnessSettingsSummary(defaults: harness.defaults) }
+                Text(details.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.tertiary)
             }
             Spacer()
             if entry.id == model.config.review.defaultHarness {
@@ -154,6 +178,31 @@ private struct HarnessRow: View {
                     .accessibilityLabel("Default harness")
             }
         }
+    }
+}
+
+/// The tool, model, effort and context the orchestrator runs with, and the mode when the harness chooses one.
+private struct HarnessSettingsSummary: View {
+    @Environment(AppModel.self) private var model
+    let defaults: HarnessDefaults
+
+    var body: some View {
+        let settings = SettingsResolver.resolve(config: model.config, harness: defaults.override)
+        let kind = settings.agent.value
+        var parts = [
+            (kind.rawValue, settings.agent.source),
+            ("\(settings.model.value ?? model.unpinnedModel(for: kind)) model", settings.model.source),
+            ("\(settings.effort.value) effort", settings.effort.source),
+            ("\(settings.context.value) context", settings.context.source),
+        ]
+        if let mode = defaults.mode { parts.append((mode.rawValue, .harness)) }
+        let text = parts.enumerated().reduce(Text(verbatim: "")) { text, part in
+            let separator = Text(verbatim: part.offset == 0 ? "" : " · ").foregroundStyle(.tertiary)
+            let value = Text(verbatim: part.element.0).foregroundStyle(part.element.1 == .harness ? .primary : .secondary)
+            return Text("\(text)\(separator)\(value)")
+        }
+        return text.font(.caption)
+            .help("What the orchestrator runs with. Values in grey aren't set by this harness: they come from Settings → Tools, and a repository can change them.")
     }
 }
 
@@ -173,10 +222,6 @@ struct HarnessDetail: View {
             ContentUnavailableView("No harness selected", systemImage: "doc.text")
         }
     }
-}
-
-private struct Identified: Identifiable {
-    let id: String
 }
 
 private struct HarnessEditor: View {
@@ -399,79 +444,153 @@ private struct PromptPreview: View {
     }
 }
 
+/// Pasted markdown, then the name and id it is added under.
 private struct PasteHarnessSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
     @State private var text = ""
+    @State private var prototype: Harness?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField("Name (used if the text has no front matter)", text: $name)
-            CodeEditor(text: $text).border(.separator)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Add") {
-                    let library = model.library
-                    library.add { try library.store.add(markdown: text, suggestedName: name.isEmpty ? "Pasted harness" : name) }
-                    if library.failure == nil { dismiss() }
+        if let prototype {
+            HarnessIdentitySheet(purpose: .add(prototype), cancelTitle: "Back") { self.prototype = nil }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Paste a harness. Front matter is optional; you choose its name and id next.")
+                    .foregroundStyle(.secondary)
+                CodeEditor(text: $text).border(.separator)
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Continue") {
+                        let library = model.library
+                        prototype = library.perform { try library.store.prototype(markdown: text, suggestedName: "Pasted harness") }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }
-        .padding()
-        .frame(width: 560, height: 440)
-        .alert("Harness", isPresented: .init(get: { model.library.failure != nil }, set: { if !$0 { model.library.failure = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(model.library.failure ?? "")
+            .padding()
+            .frame(width: 560, height: 440)
+            .alert("Harness", isPresented: .init(get: { model.library.failure != nil }, set: { if !$0 { model.library.failure = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(model.library.failure ?? "")
+            }
         }
     }
 }
 
-private struct RenameHarnessSheet: View {
+/// The name and id of a harness being added or renamed. The id is the file name, harnesses/<id>.md.
+private struct HarnessIdentitySheet: View {
+    enum Purpose {
+        case add(Harness)
+        case rename(String)
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let id: String
-    @State private var newID = ""
+    let purpose: Purpose
+    var cancelTitle = "Cancel"
+    /// Instead of closing the sheet, for a step before this one.
+    var cancel: (() -> Void)?
+    @State private var name = ""
+    @State private var id = ""
+    /// A new harness's id follows its name until the id is typed in.
+    @State private var idTyped = false
+
+    private var renaming: String? {
+        if case .rename(let id) = purpose { id } else { nil }
+    }
+
+    private var current: (name: String, id: String) {
+        switch purpose {
+        case .add(let harness):
+            return (harness.name, harness.id)
+        case .rename(let id):
+            let library = model.library
+            return (library.drafts[id]?.name ?? library.entries.first { $0.id == id }?.name ?? id, id)
+        }
+    }
+
+    private var idLocked: Bool { renaming == HarnessTemplate.recheckID }
+
+    private var problem: String? {
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return "The harness needs a name." }
+        guard ConfigValidator.isHarnessID(id), id.count <= 100 else {
+            return "An id is letters, digits, dots, hyphens and underscores, starting with a letter or digit."
+        }
+        if id.lowercased() != renaming?.lowercased(), (try? model.library.store.exists(id)) == true {
+            return "Another harness has the id \(id)."
+        }
+        return nil
+    }
+
+    private var note: String {
+        if idLocked {
+            return "Re-check finds this harness by its id, so the id stays \(id). Duplicate it to have a copy under another id."
+        }
+        if let renaming, renaming != id {
+            return "\(renaming).md becomes \(id).md. The default harness, repository settings and run history that name \(renaming) move to \(id)."
+        }
+        return "The file name: harnesses/\(id.isEmpty ? "…" : id).md."
+    }
 
     var body: some View {
+        let unchanged = renaming != nil && name.trimmingCharacters(in: .whitespaces) == current.name && id == current.id
         VStack(alignment: .leading, spacing: 10) {
-            Text("The id is the file name. Repositories that use it are updated.")
-            TextField("New id", text: $newID)
-            if let failure = model.library.failure {
-                Text(failure).foregroundStyle(.red)
+            Text(renaming == nil ? "New Harness" : "Rename Harness").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow {
+                    Text("Name").gridColumnAlignment(.trailing)
+                    TextField("Name", text: Binding(get: { name }, set: typeName)).labelsHidden()
+                }
+                GridRow {
+                    Text("ID")
+                    TextField("ID", text: Binding(get: { id }, set: { model.library.failure = nil; id = $0; idTyped = true }))
+                        .labelsHidden()
+                        .disabled(idLocked)
+                }
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let failure = model.library.failure ?? (unchanged ? nil : problem) {
+                Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Rename") { rename() }
+                Button(cancelTitle, role: .cancel) { cancel.map { $0() } ?? dismiss() }.keyboardShortcut(.cancelAction)
+                Button(renaming == nil ? "Add" : "Rename") { commit() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(newID.isEmpty || newID == id)
+                    .disabled(problem != nil || unchanged)
             }
         }
         .padding()
-        .frame(width: 360)
-        .onAppear { newID = id }
+        .frame(width: 420)
+        .onAppear { (name, id) = current }
         .onDisappear { model.library.failure = nil }
     }
 
-    private func rename() {
+    private func typeName(_ value: String) {
         model.library.failure = nil
-        let target = newID
-        guard model.library.rename(id, to: target) else { return }
-        let old = id
-        let config = model.config
-        if config.review.defaultHarness == old
-            || config.repositories.contains(where: { $0.defaultHarness == old || $0.harnesses.contains(old) }) {
-            model.update { config in
-                if config.review.defaultHarness == old { config.review.defaultHarness = target }
-                for index in config.repositories.indices {
-                    if config.repositories[index].defaultHarness == old { config.repositories[index].defaultHarness = target }
-                    config.repositories[index].harnesses = config.repositories[index].harnesses.map { $0 == old ? target : $0 }
-                }
-            }
+        name = value
+        if renaming == nil, !idTyped { id = (try? model.library.store.unusedID(for: value)) ?? id }
+    }
+
+    private func commit() {
+        let library = model.library
+        library.failure = nil
+        let name = name.trimmingCharacters(in: .whitespaces)
+        switch purpose {
+        case .add(var harness):
+            harness.name = name
+            harness.id = id
+            library.create(harness)
+            guard library.failure == nil else { return }
+        case .rename(let old):
+            guard model.renameHarness(old, to: id, name: name) else { return }
         }
         dismiss()
     }

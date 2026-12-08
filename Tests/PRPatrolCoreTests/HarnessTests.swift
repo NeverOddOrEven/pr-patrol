@@ -84,6 +84,59 @@ More body.
         #expect(try store.list().map(\.id).contains("Better"))
     }
 
+    @Test func prototypesAreNotSavedUntilCreated() throws {
+        let (temporary, store, _) = try store()
+        defer { withExtendedLifetime(temporary) {} }
+        try store.add(markdown: sample, suggestedName: "ignored")
+        let pasted = try store.prototype(markdown: sample, suggestedName: "ignored")
+        let copy = try store.copy(of: "deep-review")
+        #expect(pasted.id == "deep-review-2")
+        #expect((copy.id, copy.name) == ("deep-review-copy", "Deep review copy"))
+        #expect(try store.list().map(\.id) == ["deep-review"])
+        try store.create(copy)
+        #expect(try store.exists("Deep-Review-Copy"))
+    }
+
+    @Test func renamesTheNameAndTheIdTogether() throws {
+        let (temporary, store, _) = try store()
+        defer { withExtendedLifetime(temporary) {} }
+        try store.add(markdown: sample, suggestedName: "ignored")
+        let renamed = try store.rename("deep-review", to: "careful", name: "Careful review")
+        #expect(try store.load("careful") == renamed)
+        let original = try Harness(parsing: sample)
+        #expect(renamed.name == "Careful review" && renamed.body == original.body)
+        #expect(try !store.exists("deep-review"))
+        // The name alone, under the same id.
+        try store.rename("careful", to: "careful", name: "Careful")
+        #expect(try store.load("careful").name == "Careful")
+    }
+
+    @Test func theRecheckIdCannotChangeButItsNameCan() throws {
+        let (temporary, store, _) = try store()
+        defer { withExtendedLifetime(temporary) {} }
+        try store.ensureRecheck()
+        #expect(throws: HarnessError.self) { try store.rename("recheck", to: "my-recheck") }
+        #expect(throws: HarnessError.self) { try store.rename("recheck", to: "Recheck") }
+        try store.rename("recheck", to: "recheck", name: "Did my fixes land?")
+        #expect(try store.ensureRecheck().name == "Did my fixes land?")
+        #expect(try store.list().count == 1)
+    }
+
+    @Test func runHistoryFollowsARenameWithoutCountingItAsAnEdit() async throws {
+        let state = try StateStore()
+        func run(_ id: String, harness: String, sha: String) -> RunRecord {
+            RunRecord(id: id, prKey: "pr", harnessId: harness, harnessSha: sha, agent: .claude, mode: .headless, startedAt: Date(), headSha: "h")
+        }
+        try await state.save(run("same-file", harness: "deep", sha: "before"))
+        try await state.save(run("older-file", harness: "deep", sha: "older"))
+        try await state.save(run("other", harness: "other", sha: "before"))
+        try await state.renameHarness("deep", to: "careful", shaBefore: "before", shaAfter: "after")
+        let runs = try await state.allRuns().reduce(into: [:]) { $0[$1.id] = ($1.harnessId, $1.harnessSha) }
+        #expect(runs["same-file"]! == ("careful", "after"))
+        #expect(runs["older-file"]! == ("careful", "older"))
+        #expect(runs["other"]! == ("other", "before"))
+    }
+
     @Test func listsBrokenFilesWithTheReason() throws {
         let (temporary, store, _) = try store()
         defer { withExtendedLifetime(temporary) {} }

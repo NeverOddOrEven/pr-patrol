@@ -51,12 +51,17 @@ final class HarnessLibrary {
         if let harness = perform(change) { selection = harness.id }
     }
 
-    func create(from template: HarnessTemplate?) {
-        add {
+    /// A new harness, blank or from a template, for the user to name before it is saved.
+    func prototype(from template: HarnessTemplate?) -> Harness? {
+        perform {
             let name = template?.title ?? "New harness"
             let id = try store.unusedID(for: name)
-            let harness = template?.harness(id: id, name: name)
-                ?? Harness(id: id, name: name, body: "## How to review\n\n")
+            return template?.harness(id: id, name: name) ?? Harness(id: id, name: name, body: "## How to review\n\n")
+        }
+    }
+
+    func create(_ harness: Harness) {
+        add {
             try store.create(harness)
             return harness
         }
@@ -73,11 +78,12 @@ final class HarnessLibrary {
         perform { try store.delete(id) }
     }
 
-    func rename(_ id: String, to newID: String) -> Bool {
-        guard perform({ try store.rename(id, to: newID) }) != nil else { return false }
+    func rename(_ id: String, to newID: String, name: String) -> Bool {
+        guard let renamed = perform({ try store.rename(id, to: newID, name: name) }) else { return false }
         if var draft = drafts.removeValue(forKey: id) {
             draft.id = newID
-            drafts[newID] = draft
+            draft.name = name
+            drafts[newID] = draft == renamed ? nil : draft
         }
         selection = newID
         return true

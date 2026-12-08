@@ -682,6 +682,34 @@ extension AppModel {
         update { $0.review.defaultHarness = id }
     }
 
+    /// Renames a harness, and moves the settings and run history that name it to the new id.
+    func renameHarness(_ id: String, to newID: String, name: String) -> Bool {
+        let shaBefore = try? library.store.sha256(of: id)
+        guard library.rename(id, to: newID, name: name) else { return false }
+        let shaAfter = try? library.store.sha256(of: newID)
+        let config = config
+        if newID != id, config.review.defaultHarness == id
+            || config.repositories.contains(where: { $0.defaultHarness == id || $0.harnesses.contains(id) }) {
+            update { config in
+                if config.review.defaultHarness == id { config.review.defaultHarness = newID }
+                for index in config.repositories.indices {
+                    if config.repositories[index].defaultHarness == id { config.repositories[index].defaultHarness = newID }
+                    config.repositories[index].harnesses = config.repositories[index].harnesses.map { $0 == id ? newID : $0 }
+                }
+            }
+        }
+        Task {
+            do {
+                try await services?.state.renameHarness(id, to: newID, shaBefore: shaBefore, shaAfter: shaAfter)
+            } catch {
+                await fail("The harness was renamed, but its run history still names \(id): \(error.localizedDescription)")
+            }
+            runsRevision += 1
+            await reload()
+        }
+        return true
+    }
+
     /// What an empty Model field sends.
     func unpinnedModel(for agent: AgentKind) -> String {
         AgentAdapters.adapter(for: agent).unpinnedModel

@@ -531,6 +531,19 @@ public actor StateStore {
         try database.read { try RunRecord.order(Column("startedAt").desc).fetchAll($0) }
     }
 
+    /// Points the runs made with a harness at its new id, so that they can be run again. A run that recorded the file as
+    /// it was just before the rename, `shaBefore`, gets the hash of the file after it, `shaAfter`: renaming isn't editing.
+    public func renameHarness(_ id: String, to newID: String, shaBefore: String?, shaAfter: String?) throws {
+        try database.write { db in
+            if let shaBefore, let shaAfter {
+                try db.execute(
+                    sql: "UPDATE runs SET harnessSha = ? WHERE harnessId = ? AND harnessSha = ?", arguments: [shaAfter, id, shaBefore]
+                )
+            }
+            try db.execute(sql: "UPDATE runs SET harnessId = ? WHERE harnessId = ?", arguments: [newID, id])
+        }
+    }
+
     /// Keeps the run's posted findings, whose threads are still followed, and its dismissals, which belong to the PR.
     public func deleteRun(_ id: String) throws {
         try database.write { db in

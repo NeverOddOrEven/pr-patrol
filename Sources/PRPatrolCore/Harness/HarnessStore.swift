@@ -100,7 +100,8 @@ public struct HarnessStore: Sendable {
         return harness
     }
 
-    private func exists(_ id: String) throws -> Bool {
+    /// Whether a harness file has this id. The file system ignores case, so this does too.
+    public func exists(_ id: String) throws -> Bool {
         FileManager.default.fileExists(atPath: try url(for: id).path)
     }
 
@@ -130,10 +131,9 @@ public struct HarnessStore: Sendable {
         return candidate
     }
 
-    /// Creates a harness from pasted or imported markdown. Front matter is optional: without it
-    /// the whole text becomes the body.
-    @discardableResult
-    public func add(markdown text: String, suggestedName: String) throws -> Harness {
+    /// A harness from pasted or imported markdown, under an id no other harness has, not yet saved.
+    /// Front matter is optional: without it the whole text becomes the body.
+    public func prototype(markdown text: String, suggestedName: String) throws -> Harness {
         var harness: Harness
         if Harness.split(text).frontMatter != nil {
             harness = try Harness(parsing: text)
@@ -142,35 +142,60 @@ public struct HarnessStore: Sendable {
             harness.id = try unusedID(for: suggestedName)
         }
         if try exists(harness.id) { harness.id = try unusedID(for: harness.id) }
+        return harness
+    }
+
+    public func prototype(importing file: URL) throws -> Harness {
+        try prototype(markdown: try Self.read(file), suggestedName: file.deletingPathExtension().lastPathComponent)
+    }
+
+    @discardableResult
+    public func add(markdown text: String, suggestedName: String) throws -> Harness {
+        let harness = try prototype(markdown: text, suggestedName: suggestedName)
         try create(harness)
         return harness
     }
 
     @discardableResult
     public func importFile(_ file: URL) throws -> Harness {
-        try add(markdown: try Self.read(file), suggestedName: file.deletingPathExtension().lastPathComponent)
+        let harness = try prototype(importing: file)
+        try create(harness)
+        return harness
+    }
+
+    /// A copy of a harness under an unused id, not yet saved.
+    public func copy(of id: String) throws -> Harness {
+        var copy = try load(id)
+        copy.name += " copy"
+        copy.id = try unusedID(for: "\(id)-copy")
+        return copy
     }
 
     @discardableResult
     public func duplicate(_ id: String) throws -> Harness {
-        var copy = try load(id)
-        copy.name += " copy"
-        copy.id = try unusedID(for: "\(id)-copy")
+        let copy = try copy(of: id)
         try create(copy)
         return copy
     }
 
-    public func rename(_ id: String, to newID: String) throws {
+    /// Gives a harness a new id, which is its file name, and a new name if one is given.
+    @discardableResult
+    public func rename(_ id: String, to newID: String, name: String? = nil) throws -> Harness {
+        guard newID == id || id != HarnessTemplate.recheckID else {
+            throw HarnessError("Re-check finds its harness by the id \(id), so that id can't change. Duplicate it to have a copy under another id.")
+        }
         var harness = try load(id)
         harness.id = newID
+        if let name { harness.name = name }
         try harness.validate()
         if newID.lowercased() != id.lowercased() {
             try create(harness)
             try delete(id)
         } else {
-            try FileManager.default.moveItem(at: try url(for: id), to: try url(for: newID))
+            if newID != id { try FileManager.default.moveItem(at: try url(for: id), to: try url(for: newID)) }
             try save(harness)
         }
+        return harness
     }
 
     public func delete(_ id: String) throws {
