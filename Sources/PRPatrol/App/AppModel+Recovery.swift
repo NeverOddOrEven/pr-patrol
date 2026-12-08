@@ -20,6 +20,12 @@ struct BatchRequest: Identifiable {
     var id: String { prKeys.joined(separator: ",") }
 }
 
+/// The members of a stack offered to Fix Stack.
+struct StackFixRequest: Identifiable {
+    var plan: StackPlan
+    var id: String { plan.choices.map(\.key).joined(separator: ",") }
+}
+
 extension AppModel {
     /// The end of what a run wrote to its error output and its transcript, with secrets removed.
     func runLogs(_ run: RunRecord) -> (errors: String?, transcript: String?) {

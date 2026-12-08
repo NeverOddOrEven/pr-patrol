@@ -117,7 +117,12 @@ private struct OverviewTab: View {
                         Text("Stack")
                         Spacer()
                         Button("Review Stack…", systemImage: "square.stack.3d.up") { model.showStackReview(stack) }
-                            .help("Review each eligible pull request in the stack, each shown the ones stacked above it.")
+                            .help("Review each eligible pull request in the stack, each shown the ones stacked above it. "
+                                + "Approved ones aren't chosen to start with.")
+                        Button("Fix Stack…", systemImage: "wrench.and.screwdriver") { model.showStackFix(stack) }
+                            .help("Open one session that fixes the open feedback on the pull requests you choose in the "
+                                + "stack, from the bottom up, checking what the ones above each already deal with.")
+                            .disabled(model.repository(for: pr) == nil)
                     }
                 }
             }

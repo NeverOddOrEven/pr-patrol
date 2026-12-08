@@ -259,6 +259,7 @@ struct MainView: View {
         }
         .sheet(item: $model.runOptions) { RunOptionsSheet(request: $0) }
         .sheet(item: $model.batchRequest) { BatchSheet(request: $0) }
+        .sheet(item: $model.stackFixRequest) { StackFixSheet(request: $0) }
         .sheet(item: $model.fixItRequest) { FixItSheet(request: $0) }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}

@@ -185,6 +185,7 @@ struct RunOptionsSheet: View {
     private var startLabel: String {
         switch request.kind {
         case .fix: "Fix Feedback"
+        case .fixStack: "Fix Stack"
         case .blank: "Open Session"
         case .rebase: "Rebase"
         case .review: request.seed == nil ? "Review" : "Retry"

@@ -40,6 +40,9 @@ extension AppModel {
         activeSessions.first { $0.prKey == prKey }
     }
 
+    /// Sessions running, counting a Fix Stack session once however many pull requests it holds.
+    var sessionCount: Int { Set(activeSessions.map(\.runID)).count }
+
     func follow(_ runs: RunCoordinator) async {
         let updates = await runs.updates()
         subscribe(Task { [weak self] in
@@ -225,6 +228,38 @@ extension AppModel {
         }
     }
 
+    /// Offers to fix a stack in one session, each member with open feedback chosen to start with.
+    func showStackFix(_ stack: PRStack) {
+        let plan = stack.fixPlan(among: overviews)
+        guard !plan.choices.isEmpty else {
+            Task { await fail("No pull request in this stack is open.") }
+            return
+        }
+        showMainWindow?()
+        stackFixRequest = StackFixRequest(plan: plan)
+    }
+
+    /// Opens one session that fixes the open feedback on the chosen members of a stack, shown on the lowest.
+    func fixStack(_ prKeys: [String], overrides: SettingsOverride = SettingsOverride()) {
+        guard let runs = services?.runs, let anchor = prKeys.first else { return }
+        selectedPR = anchor
+        showPullRequests()
+        detailTab = .terminal
+        preparing.formUnion(prKeys)
+        Task {
+            defer {
+                preparing.subtract(prKeys)
+                runsRevision += 1
+            }
+            do {
+                await host(try await runs.startFixStack(prKeys: prKeys, overrides: overrides))
+            } catch is CancellationError {
+            } catch {
+                await fail("Couldn't start the Fix Stack session: \(error.localizedDescription)")
+            }
+        }
+    }
+
     func startOnBranch(
         _ prKey: String, kind: SessionKind, overrides: SettingsOverride = SettingsOverride(), onto: RebaseOnto? = nil
     ) {
@@ -241,6 +276,7 @@ extension AppModel {
             do {
                 let launch = switch kind {
                 case .fix: try await runs.startFix(prKey: prKey, overrides: overrides)
+                case .fixStack: try await runs.startFixStack(prKeys: [prKey], overrides: overrides)
                 case .rebase: try await runs.startRebase(prKey: prKey, overrides: overrides, onto: onto)
                 case .blank, .review: try await runs.startBlank(prKey: prKey, overrides: overrides)
                 }
@@ -249,7 +285,7 @@ extension AppModel {
                 sessionConflict = SessionConflict(prKey: prKey, start: .onBranch(kind, overrides), activeRunID: error.activeRunID ?? "")
             } catch is CancellationError {
             } catch {
-                let what = kind == .fix ? "fix session" : kind == .rebase ? "rebase session" : "session"
+                let what = kind == .fix || kind == .fixStack ? "fix session" : kind == .rebase ? "rebase session" : "session"
                 await fail("Couldn't start the \(what): \(error.localizedDescription)")
             }
         }
@@ -307,7 +343,7 @@ extension AppModel {
         guard let session = activeSession(prKey) else { return }
         Task {
             await services?.runs.cancel(runID: session.runID)
-            terminals.byPR[prKey]?.end()
+            terminals.byPR[session.shownOn]?.end()
         }
     }
 
@@ -334,7 +370,8 @@ extension AppModel {
     /// The next session to ask about, its PR having been closed or merged under it (SPEC §6).
     /// The window asks: a modal alert from here would hold up the poll that found it.
     var closedSession: ClosedSession? {
-        for session in activeSessions where !answeredAboutClosed.contains(session.runID) {
+        // A pull request a Fix Stack session holds, closing, doesn't end the session fixing the others.
+        for session in activeSessions where session.heldBy == nil && !answeredAboutClosed.contains(session.runID) {
             guard let pr = overviews.first(where: { $0.id == session.prKey })?.pr, pr.state != .open else { continue }
             return ClosedSession(
                 runID: session.runID, prKey: session.prKey,

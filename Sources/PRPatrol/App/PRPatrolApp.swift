@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let count = model.activeSessions.count
+        let count = model.sessionCount
         guard count > 0 else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = count == 1 ? "A review session is still running." : "\(count) review sessions are still running."

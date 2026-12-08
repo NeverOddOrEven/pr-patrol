@@ -105,7 +105,7 @@ public struct WorktreeManager: Sendable {
 
     /// Fetches the members above and writes `context/stack.json` with their patches. A member that can't be fetched is
     /// described without one rather than holding up the review. The caller holds the repository's lock.
-    private func writeStack(
+    func writeStack(
         _ stack: StackRequest, headSha: String, host: GitHubHost, into worktree: URL, mirror: URL
     ) async throws -> StackContext {
         let directory = SafeDirectory(worktree)

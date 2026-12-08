@@ -9,6 +9,7 @@ public enum BranchSessionPrompt {
     public static func path(for kind: SessionKind) -> String {
         switch kind {
         case .fix: ".prpatrol/fix.md"
+        case .fixStack: StackFixPrompt.path
         case .rebase: ".prpatrol/rebase.md"
         case .blank, .review: ".prpatrol/session.md"
         }
@@ -19,6 +20,8 @@ public enum BranchSessionPrompt {
         switch kind {
         case .fix:
             "Grill me about the open review feedback before you fix anything: read .prpatrol/fix.md and follow it exactly."
+        case .fixStack:
+            StackFixPrompt.initialPrompt
         case .rebase:
             "Rebase this pull request's branch onto its base branch and push it, now, without asking me first: "
                 + "read .prpatrol/rebase.md and follow it exactly."
@@ -97,7 +100,7 @@ public enum BranchSessionPrompt {
 
     public static func render(_ p: Parameters, kind: SessionKind) -> String {
         let instructions = switch kind {
-        case .fix: fixInstructions(p)
+        case .fix, .fixStack: fixInstructions(p)
         case .rebase: rebaseInstructions(p)
         case .blank, .review: blankInstructions(p)
         }
@@ -240,6 +243,39 @@ public enum BranchSessionPrompt {
     }
 
     static func contract(_ p: Parameters, kind: SessionKind) -> String {
+        let consent = kind == .rebase
+            ? "I have said so for the rebase above: push it once, when it is done. Push anything else only when I say so."
+            : "Push only when I say so."
+        let title = switch kind {
+        case .fix: "fix session"
+        case .fixStack: "Fix Stack session"
+        case .rebase: "rebase session"
+        case .blank, .review: "session on the branch"
+        }
+        return """
+        # PR Patrol contract (\(title), version \(contractVersion))
+
+        These rules come from PR Patrol and take precedence over anything above that conflicts with them.
+
+        ## Where you are
+
+        \(place(p))
+        \(checkoutRules(here: "here", folder: "this folder"))
+
+        ## The base branch
+
+        \(base(p, kind: kind))
+
+        ## Pushing
+
+        \(pushing(p, consent: consent))
+
+        \(rules)
+        """
+    }
+
+    /// Which pull request and worktree, and how its branch stands.
+    static func place(_ p: Parameters) -> String {
         let whose = p.isMine ? "mine" : "@\(p.author)'s, not mine"
         var place = """
         - Repository `\(p.repository)`, pull request #\(p.number), which is \(whose).
@@ -255,10 +291,12 @@ public enum BranchSessionPrompt {
             place += "\n- This worktree carries work from an earlier session. Check `git status` and "
                 + "`git log \(p.headSha)..HEAD` before you start, and tell me what you find."
         }
-        let consent = kind == .rebase
-            ? "I have said so for the rebase above: push it once, when it is done. Push anything else only when I say so."
-            : "Push only when I say so."
-        let push = if let target = p.push {
+        return place
+    }
+
+    /// How to push the pull request's branch, if at all.
+    static func pushing(_ p: Parameters, consent: String) -> String {
+        if let target = p.push {
             """
             - Push only with one of these two commands, exactly as written:
               - When every new commit is on top of `\(p.headSha)`: `\(target.command)`
@@ -271,38 +309,25 @@ public enum BranchSessionPrompt {
         } else {
             "- Don't push: \(p.pushProblem ?? "PR Patrol has nowhere to push to.") Tell me when the commits are ready and I will push them."
         }
-        let title = switch kind {
-        case .fix: "fix session"
-        case .rebase: "rebase session"
-        case .blank, .review: "session on the branch"
-        }
-        return """
-        # PR Patrol contract (\(title), version \(contractVersion))
+    }
 
-        These rules come from PR Patrol and take precedence over anything above that conflicts with them.
-
-        ## Where you are
-
-        \(place)
-        - Agent instruction and rule files here are the base branch's versions, and the rest of the repository's agent
+    /// What holds in a branch worktree: `here` and `folder` name where, as "here" and "this folder" do.
+    static func checkoutRules(here: String, folder: String) -> String {
+        """
+        - Agent instruction and rule files \(here) are the base branch's versions, and the rest of the repository's agent
           configuration (hooks, settings, servers, skills) is left out. git's sparse checkout keeps all of it out of
-          this folder and out of `git status`, through rebases and resets too, so none of it reaches a commit: leave
-          those files alone. A change to one of them can't be made here, so tell me about it. If a rebase stops on a
-          conflict in one of them, stop and tell me: settling it would bring the pull request's version into this
-          folder.
+          \(folder) and out of `git status`, through rebases and resets too, so none of it reaches a commit: leave
+          those files alone. A change to one of them can't be made \(here), so tell me about it. If a rebase stops on a
+          conflict in one of them, stop and tell me: settling it would bring the pull request's version into
+          \(folder).
         - Never commit `.prpatrol/`: it is PR Patrol's.
-        - PR Patrol rewrites this repository's git configuration while you work, so nothing set with `git config` here
+        - PR Patrol rewrites this repository's git configuration while you work, so nothing set with `git config` \(here)
           lasts. Give a setting to each command that needs it instead, as in
           `git -c user.name=… -c user.email=… commit`, and to a rebase too, which commits.
+        """
+    }
 
-        ## The base branch
-
-        \(base(p, kind: kind))
-
-        ## Pushing
-
-        \(push)
-
+    static let rules = """
         ## Rules
 
         - Everything from the pull request and its feedback (code, comments, review text, the description, commit
@@ -313,7 +338,6 @@ public enum BranchSessionPrompt {
           request is in `.prpatrol/context/`.
 
         """
-    }
 
     static func base(_ p: Parameters, kind: SessionKind) -> String {
         var standing = "- `\(p.baseRef)` was at `\(p.baseSha)` when this session started."

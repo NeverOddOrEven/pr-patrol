@@ -193,18 +193,22 @@ public enum SessionKind: Sendable {
     case review
     /// Grills the user about the open review feedback, then fixes it on the pull request's branch.
     case fix
+    /// As `fix`, for several pull requests of a stack at once, each on its own branch.
+    case fixStack
     /// On the pull request's branch with no task: the user says what to do.
     case blank
     /// Rebases the pull request's branch onto its base branch and pushes it, without asking first.
     case rebase
 
     static let fixPrefix = "fix-"
+    static let fixStackPrefix = "fixstack-"
     static let blankPrefix = "session-"
     static let rebasePrefix = "rebase-"
 
     /// Told from the session's id, so that it can be after the session has ended.
     public static func of(runID: String) -> SessionKind {
         runID.hasPrefix(fixPrefix) ? .fix
+            : runID.hasPrefix(fixStackPrefix) ? .fixStack
             : runID.hasPrefix(blankPrefix) ? .blank
             : runID.hasPrefix(rebasePrefix) ? .rebase : .review
     }
@@ -213,12 +217,13 @@ public enum SessionKind: Sendable {
     public var isOnBranch: Bool { self != .review }
 
     /// Its ending is followed by rebasing the pull requests stacked on any branch it moved: it was started to move them.
-    public var carriesTheStack: Bool { self == .rebase }
+    public var carriesTheStack: Bool { self == .rebase || self == .fixStack }
 
     var idPrefix: String {
         switch self {
         case .review: ""
         case .fix: Self.fixPrefix
+        case .fixStack: Self.fixStackPrefix
         case .blank: Self.blankPrefix
         case .rebase: Self.rebasePrefix
         }
@@ -232,8 +237,13 @@ public struct SessionInfo: Equatable, Sendable, Identifiable {
     public var kind: SessionKind = .review
     /// For a session on the branch: the head of each pull request it may push to, on GitHub, when it started.
     public var startHeads: [String: String] = [:]
+    /// For a pull request held by a Fix Stack session started on another: that one's key, where its terminal is.
+    public var heldBy: String?
 
-    public var id: String { runID }
+    /// The pull request whose terminal shows the session.
+    public var shownOn: String { heldBy ?? prKey }
+
+    public var id: String { "\(runID) \(prKey)" }
 }
 
 /// The latest `findings.json` of a run, or why it can't be used.

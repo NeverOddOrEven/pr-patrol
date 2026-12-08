@@ -51,6 +51,8 @@ public actor RunCoordinator {
         var restoredStatus: RunStatus?
         /// For a session on the branch: the head of each pull request it may push to, on GitHub, when it started.
         var startHeads: [String: String] = [:]
+        /// For a pull request held by a Fix Stack session started on another: that one's key.
+        var heldBy: String?
     }
 
     /// Everything a headless run needs once it has a slot.
@@ -101,7 +103,9 @@ public actor RunCoordinator {
     }
 
     public func openSessions() -> [SessionInfo] {
-        sessions.values.map { SessionInfo(runID: $0.runID, prKey: $0.prKey, mode: $0.mode, kind: $0.kind, startHeads: $0.startHeads) }
+        sessions.values.map {
+            SessionInfo(runID: $0.runID, prKey: $0.prKey, mode: $0.mode, kind: $0.kind, startHeads: $0.startHeads, heldBy: $0.heldBy)
+        }
             .sorted { $0.runID < $1.runID }
     }
 
@@ -597,25 +601,40 @@ public actor RunCoordinator {
         command.split(whereSeparator: \.isWhitespace).joined(separator: " ") == "git push"
     }
 
+    /// The agent a session on the branch runs: no harness, the repository's agent settings and Run Options' tool and
+    /// model, always attended.
+    private struct BranchAgent {
+        var settings: ResolvedSettings
+        var kind: AgentKind
+        var config: AgentConfig
+        var location: AgentLocation
+        var adapter: any AgentAdapter
+        var model: String?
+    }
+
+    private func branchAgent(config: Config, repository: RepositoryConfig, overrides: SettingsOverride) async throws -> BranchAgent {
+        let settings = SettingsResolver.resolve(
+            config: config, harness: SettingsOverride(), repository: repository.agentOverrides, run: Self.branchOverrides(overrides)
+        )
+        let kind = settings.agent.value
+        let agentConfig = config.agents[kind]
+        let location = try await dependencies.discovery.preflight(kind, config: agentConfig)
+        let adapter = AgentAdapters.adapter(for: kind)
+        let requestedModel = settings.model.value
+        let available = requestedModel == nil || !adapter.requiresListedModel
+            ? [] : await dependencies.discovery.models(kind, location: location)
+        let model = try adapter.composeModel(
+            requestedModel, effort: settings.effort.value, context: settings.context.value, config: agentConfig, available: available
+        )
+        return BranchAgent(settings: settings, kind: kind, config: agentConfig, location: location, adapter: adapter, model: model)
+    }
+
     private func prepareOnBranch(
         prKey: String, runID: String, kind: SessionKind, overrides: SettingsOverride, onto: RebaseOnto?
     ) async throws -> TerminalLaunch {
         let target = try await target(prKey)
         let (config, pr, repository) = (target.config, target.pr, target.repository)
-        // No harness: a session on the branch takes the repository's agent settings, and is always attended.
-        let settings = SettingsResolver.resolve(
-            config: config, harness: SettingsOverride(), repository: repository.agentOverrides, run: Self.branchOverrides(overrides)
-        )
-        let agent = settings.agent.value
-        let agentConfig = config.agents[agent]
-        let location = try await dependencies.discovery.preflight(agent, config: agentConfig)
-        let adapter = AgentAdapters.adapter(for: agent)
-        let requestedModel = settings.model.value
-        let available = requestedModel == nil || !adapter.requiresListedModel
-            ? [] : await dependencies.discovery.models(agent, location: location)
-        let model = try adapter.composeModel(
-            requestedModel, effort: settings.effort.value, context: settings.context.value, config: agentConfig, available: available
-        )
+        let agent = try await branchAgent(config: config, repository: repository, overrides: overrides)
         try checkNotCancelled(prKey)
 
         let push = PushTarget.make(for: pr)
@@ -631,16 +650,11 @@ public actor RunCoordinator {
         }
         // Whose commits are whose decides how fixes are committed. Without it the agent asks.
         let logins = (try? await client.commitAuthors(of: pr.ref)) ?? [:]
-        let context = PRContext(
-            repository: pr.repo, number: pr.number, title: pr.title, author: pr.author, url: pr.url,
-            isDraft: pr.isDraft, labels: pr.labels, description: detail?.body ?? "", baseRef: pr.baseRef,
-            baseSha: pr.baseSha, mergeBase: "", headSha: pr.headSha
-        )
         try checkNotCancelled(prKey)
         let hadWorktree = dependencies.worktrees.hasFixWorktree(pr.ref)
         let prepared = try await dependencies.worktrees.prepareFix(
             pr.ref, host: target.host, branch: pr.headRef,
-            inputs: .init(context: context, feedback: feedback, logins: logins, viewer: viewer),
+            inputs: .init(context: Self.context(pr, detail: detail), feedback: feedback, logins: logins, viewer: viewer),
             excluding: .init(globs: repository.instructionExcludes)
         )
         try checkNotCancelled(prKey)
@@ -652,61 +666,182 @@ public actor RunCoordinator {
             throw RunError("There's nothing to rebase: the branch already has everything on \(pr.baseRef).")
         }
 
-        let worktree = SafeDirectory(prepared.url)
         var stackedOn: Int?
         if onto != nil, let prs = try? await state.prs(inRepo: pr.repoKey) {
             let stack = PRStacks.find(in: prs).first { $0.member(prKey) != nil }
             stackedOn = stack?.member(prKey)?.parent.flatMap { stack?.member($0)?.number }
         }
-        let prompt = BranchSessionPrompt.render(.init(
+        var parameters = Self.parameters(pr, prepared: prepared, viewer: viewer, push: push)
+        parameters.onto = onto.map { .init(onto: $0, below: stackedOn) }
+        let prompt = BranchSessionPrompt.render(parameters, kind: kind)
+        try SafeDirectory(prepared.url).write(Data(prompt.utf8), to: BranchSessionPrompt.path(for: kind))
+        return try await launchOnBranch(
+            prKey: prKey, runID: runID, kind: kind, agent: agent, config: config, repository: repository,
+            worktrees: [prepared.url], startHeads: [prKey: prepared.fetched.headSha]
+        )
+    }
+
+    private static func context(_ pr: PRRecord, detail: PullRequestDetail?) -> PRContext {
+        PRContext(
+            repository: pr.repo, number: pr.number, title: pr.title, author: pr.author, url: pr.url,
+            isDraft: pr.isDraft, labels: pr.labels, description: detail?.body ?? "", baseRef: pr.baseRef,
+            baseSha: pr.baseSha, mergeBase: "", headSha: pr.headSha
+        )
+    }
+
+    private static func parameters(
+        _ pr: PRRecord, prepared: PreparedFix, viewer: String, push: (target: PushTarget?, problem: String?)
+    ) -> BranchSessionPrompt.Parameters {
+        BranchSessionPrompt.Parameters(
             repository: pr.repo, number: pr.number, author: pr.author, isMine: pr.isMine, viewer: viewer,
             worktree: prepared.url.path, branch: prepared.branch, tip: prepared.tip, headSha: prepared.fetched.headSha,
             mergeBase: prepared.fetched.mergeBase, containsHead: prepared.containsHead, reused: prepared.reused,
             push: push.target, pushProblem: push.problem,
-            baseRef: pr.baseRef, baseSha: prepared.fetched.baseSha, status: prepared.status,
-            onto: onto.map { .init(onto: $0, below: stackedOn) }
-        ), kind: kind)
-        try worktree.write(Data(prompt.utf8), to: BranchSessionPrompt.path(for: kind))
+            baseRef: pr.baseRef, baseSha: prepared.fetched.baseSha, status: prepared.status
+        )
+    }
+
+    /// Gives every worktree the agent's configuration and starts the agent in the first, which may work in the others.
+    private func launchOnBranch(
+        prKey: String, runID: String, kind: SessionKind, agent: BranchAgent, config: Config, repository: RepositoryConfig,
+        worktrees: [URL], startHeads: [String: String]
+    ) async throws -> TerminalLaunch {
+        guard let home = worktrees.first else { throw RunError("There's no worktree to start the session in.") }
+        let worktree = SafeDirectory(home)
         let resolved = config.permissions(for: repository)
-        let permissions = LaunchPermissions(resolved)
+        var permissions = LaunchPermissions(resolved)
+        permissions.directories += worktrees.dropFirst().map(\.path)
         let denied = resolved.deniedCommands.filter { !Self.isPushRule($0) }
-        for (path, data) in try adapter.worktreeFiles(deniedCommands: denied, permissions: permissions) {
-            try worktree.write(data, to: path)
+        let files = try agent.adapter.worktreeFiles(deniedCommands: denied, permissions: permissions)
+        for url in worktrees {
+            for (path, data) in files { try SafeDirectory(url).write(data, to: path) }
         }
 
         let secrets = await secrets(config)
         var redactor = Redactor()
         secrets.forEach { redactor.register(secret: $0) }
-        let sessionID = adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
+        let settings = agent.settings
+        let sessionID = agent.adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
         let launch = LaunchRequest(
-            mode: .interactive, worktree: prepared.url.path, prompt: BranchSessionPrompt.initialPrompt(for: kind), model: model,
+            mode: .interactive, worktree: home.path, prompt: BranchSessionPrompt.initialPrompt(for: kind), model: agent.model,
             effort: settings.effort.value, context: settings.context.value, deniedCommands: denied, permissions: permissions,
-            extraArgs: agentConfig.extraArgs, sessionID: sessionID, grok: repository.grok
+            extraArgs: agent.config.extraArgs, sessionID: sessionID, grok: repository.grok
         )
-        let arguments = try adapter.arguments(launch)
+        let arguments = try agent.adapter.arguments(launch)
         let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: secrets, terminal: true)
 
         // Kept in the fix worktree, with everything else about the fix, and gone with it.
         let folder = "\(WorktreeManager.scratch)/sessions/\(runID)"
         let record = LaunchRecord(
-            agent: agent, mode: .interactive, executable: location.path, arguments: arguments, model: model,
+            agent: agent.kind, mode: .interactive, executable: agent.location.path, arguments: arguments, model: agent.model,
             effort: settings.effort.value, context: settings.context.value, deniedCommands: denied,
-            extraArgs: agentConfig.extraArgs, workingDirectory: prepared.url.path,
-            worktreeFiles: (try? adapter.worktreeFiles(deniedCommands: denied, permissions: permissions))?.keys.sorted() ?? []
+            extraArgs: agent.config.extraArgs, workingDirectory: home.path, worktreeFiles: files.keys.sorted()
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try worktree.write(redactor.redact(try encoder.encode(record)), to: "\(folder)/launch.json")
         try checkNotCancelled(prKey)
 
-        sessions[prKey]?.worktree = prepared.url
+        sessions[prKey]?.worktree = home
         sessions[prKey]?.redactor = redactor
         sessions[prKey]?.started = true
-        sessions[prKey]?.startHeads = [prKey: prepared.fetched.headSha]
+        sessions[prKey]?.startHeads = startHeads
         emit(.changed)
         return TerminalLaunch(
-            runID: runID, prKey: prKey, executable: location.path, arguments: arguments, environment: environment,
-            directory: prepared.url, transcript: prepared.url.appending(path: "\(folder)/transcript.log"), redactor: redactor
+            runID: runID, prKey: prKey, executable: agent.location.path, arguments: arguments, environment: environment,
+            directory: home, transcript: home.appending(path: "\(folder)/transcript.log"), redactor: redactor
+        )
+    }
+
+    // MARK: Fix Stack
+
+    /// Opens one terminal session for several pull requests of a stack. It grills the user about the open feedback on
+    /// all of them, checks what the pull requests above each already deal with, then fixes each on its own branch from
+    /// the bottom up and pushes each once the user agrees. Each gets a branch worktree as `startFix` makes it, with
+    /// the stack context a review gets; the session runs in the lowest one's and may work in the others. It holds
+    /// each pull request's one session, and is shown on the lowest.
+    /// - Parameter prKeys: Members of one stack, from the bottom up.
+    public func startFixStack(prKeys: [String], overrides: SettingsOverride = SettingsOverride()) async throws -> TerminalLaunch {
+        guard let anchor = prKeys.first else { throw RunError("Choose a pull request to fix.") }
+        let runID = "\(SessionKind.fixStack.idPrefix)\(Self.makeID(dependencies.now()))"
+        // Reserved before the first suspension, so nothing else can start on any of them meanwhile.
+        try reserve(anchor, runID: runID, mode: .interactive)
+        sessions[anchor]?.kind = .fixStack
+        for key in prKeys.dropFirst() {
+            if let existing = sessions[key] {
+                release(runID)
+                let number = (try? await state.pr(key))?.number
+                throw RunError(
+                    "\(number.map { "#\($0)" } ?? "A pull request in the stack") already has a session. End it before fixing the stack.",
+                    activeRunID: existing.runID
+                )
+            }
+            var held = Session(runID: runID, prKey: key, mode: .interactive, kind: .fixStack)
+            held.heldBy = anchor
+            sessions[key] = held
+        }
+        emit(.changed)
+        do {
+            return try await prepareFixStack(prKeys: prKeys, runID: runID, overrides: overrides)
+        } catch {
+            release(runID)
+            emit(.changed)
+            throw error
+        }
+    }
+
+    private func release(_ runID: String) {
+        for (key, session) in sessions where session.runID == runID { sessions[key] = nil }
+    }
+
+    private func prepareFixStack(prKeys: [String], runID: String, overrides: SettingsOverride) async throws -> TerminalLaunch {
+        let anchorKey = prKeys[0]
+        var targets: [Target] = []
+        for key in prKeys { targets.append(try await target(key)) }
+        let anchor = targets[0]
+        let prs = try await state.prs(inRepo: anchor.pr.repoKey)
+        guard let stack = PRStacks.find(in: prs).first(where: { $0.member(anchorKey) != nil }),
+              prKeys.allSatisfy({ stack.member($0) != nil })
+        else { throw RunError("These pull requests aren't one stack any more.") }
+        let (config, repository) = (anchor.config, anchor.repository)
+        let agent = try await branchAgent(config: config, repository: repository, overrides: overrides)
+        try checkNotCancelled(anchorKey)
+
+        let client = await dependencies.clients.client(for: anchor.host)
+        let viewer = try await client.viewerLogin()
+        let details = try await client.pullRequestDetails(targets.map(\.pr.number), in: anchor.pr.ref.repo)
+        func detail(_ pr: PRRecord) -> PullRequestDetail? { details.first { $0.number == pr.number } }
+        let feedback = targets.map { FeedbackContext.collect(detail: detail($0.pr), viewer: viewer) }
+        guard feedback.contains(where: { $0.openCount > 0 }) else {
+            throw RunError("There's no open review feedback on these pull requests to fix.")
+        }
+        try checkNotCancelled(anchorKey)
+
+        var members: [StackFixPrompt.Member] = []
+        var worktrees: [URL] = []
+        var startHeads: [String: String] = [:]
+        for (target, feedback) in zip(targets, feedback) {
+            let pr = target.pr
+            let logins = (try? await client.commitAuthors(of: pr.ref)) ?? [:]
+            let prepared = try await dependencies.worktrees.prepareFix(
+                pr.ref, host: target.host, branch: pr.headRef,
+                inputs: .init(context: Self.context(pr, detail: detail(pr)), feedback: feedback, logins: logins, viewer: viewer),
+                excluding: .init(globs: repository.instructionExcludes), stack: StackRequest.make(for: pr, among: prs)
+            )
+            try checkNotCancelled(anchorKey)
+            members.append(StackFixPrompt.Member(
+                parameters: Self.parameters(pr, prepared: prepared, viewer: viewer, push: PushTarget.make(for: pr)),
+                stackedOn: stack.member(pr.key)?.parent.flatMap { stack.member($0)?.number }, openFeedback: feedback.openCount
+            ))
+            worktrees.append(prepared.url)
+            startHeads[pr.key] = prepared.fetched.headSha
+        }
+        let others = stack.members.filter { !prKeys.contains($0.key) }.map(\.number)
+        let prompt = StackFixPrompt.render(members: members, others: others, viewer: viewer)
+        try SafeDirectory(worktrees[0]).write(Data(prompt.utf8), to: StackFixPrompt.path)
+        return try await launchOnBranch(
+            prKey: anchorKey, runID: runID, kind: .fixStack, agent: agent, config: config, repository: repository,
+            worktrees: worktrees, startHeads: startHeads
         )
     }
 
@@ -896,8 +1031,9 @@ public actor RunCoordinator {
     public func terminalEnded(runID: String, exitStatus: Int32?) async {
         guard let session = sessions.values.first(where: { $0.runID == runID }) else { return }
         if session.kind.isOnBranch {
-            sessions[session.prKey] = nil
-            await cleanUpIfClosed(session.prKey)
+            let held = sessions.values.filter { $0.runID == runID }.map(\.prKey)
+            release(runID)
+            for key in held { await cleanUpIfClosed(key) }
             emit(.changed)
             return
         }
@@ -1001,8 +1137,8 @@ public actor RunCoordinator {
     /// Stops a headless run. Terminal sessions are ended by their host, which then reports in.
     @discardableResult
     public func cancel(runID: String, grace: Duration = .seconds(10)) -> Task<Void, Never>? {
-        guard let session = sessions.values.first(where: { $0.runID == runID }) else { return nil }
-        sessions[session.prKey]?.cancelled = true
+        guard let session = sessions.values.first(where: { $0.runID == runID && $0.heldBy == nil }) else { return nil }
+        for (key, held) in sessions where held.runID == runID { sessions[key]?.cancelled = true }
         if let index = waiting.firstIndex(where: { $0.runID == runID }) {
             waiting.remove(at: index).resume.resume(returning: false)
             emit(.changed)

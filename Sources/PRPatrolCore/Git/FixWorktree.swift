@@ -51,9 +51,11 @@ extension WorktreeManager {
     /// Fetches the PR and gives it a fix worktree on `branch`, the pull request's own branch name. One that still holds
     /// work is reused as it is; one that holds none is made afresh at the current head, resetting a local branch of that
     /// name. Either way its agent configuration is replaced as a review worktree's is.
+    /// - Parameter stack: The stack it is in, for `context/stack.json` and the patches of the pull requests above it,
+    ///   as a review that knows about the stack gets them.
     public func prepareFix(
         _ pr: PRRef, host: GitHubHost, branch: String, inputs: FixInputs,
-        excluding exclusions: AgentConfigSanitizer.Exclusions = .none
+        excluding exclusions: AgentConfigSanitizer.Exclusions = .none, stack: StackRequest? = nil
     ) async throws -> PreparedFix {
         try await mirrors.exclusively(pr.repo) { [self] in
             let fetched = try await mirrors.fetch(pr, host: host, baseRef: inputs.context.baseRef)
@@ -94,6 +96,9 @@ extension WorktreeManager {
             inputs.context.baseSha = fetched.baseSha
             inputs.context.mergeBase = fetched.mergeBase
             try await writeFixContext(inputs, into: worktree, mirror: mirror)
+            if let stack {
+                _ = try await writeStack(stack, headSha: fetched.headSha, host: host, into: worktree, mirror: mirror)
+            }
             return PreparedFix(
                 url: worktree, fetched: fetched, branch: try await currentBranch(worktree) ?? branch, tip: tip, reused: reused,
                 containsHead: await isAncestor(fetched.headSha, of: tip, mirror: mirror),

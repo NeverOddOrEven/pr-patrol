@@ -36,6 +36,8 @@ struct TerminalTab: View {
                 ProgressView("Preparing the session…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let session, session.mode == .headless {
                 headless(session)
+            } else if let anchor = session?.heldBy {
+                held(by: anchor)
             } else {
                 idle
             }
@@ -50,6 +52,7 @@ struct TerminalTab: View {
         let kind = SessionKind.of(runID: terminal.runID)
         let status = switch kind {
         case .fix: terminal.isRunning ? "Fixing feedback" : "Fix session ended"
+        case .fixStack: terminal.isRunning ? "Fixing the stack" : "Fix Stack session ended"
         case .blank: terminal.isRunning ? "Session on the branch" : "Session ended"
         case .rebase: terminal.isRunning ? "Rebasing the branch" : "Rebase session ended"
         case .review: terminal.isRunning ? "Session running" : "Session ended"
@@ -108,6 +111,22 @@ struct TerminalTab: View {
                 .padding(8)
             }
             .defaultScrollAnchor(.bottom)
+        }
+    }
+
+    /// Fixed by a Fix Stack session whose terminal is on another pull request of the stack.
+    private func held(by anchor: String) -> some View {
+        let number = model.overviews.first { $0.id == anchor }?.pr.number
+        return ContentUnavailableView {
+            Label("Part of a Fix Stack session", systemImage: "square.stack.3d.up")
+        } description: {
+            Text("The session fixing this pull request runs on \(number.map { "#\($0)" } ?? "another pull request of the stack"), "
+                + "with its terminal there.")
+        } actions: {
+            Button("Show It") {
+                model.selectedPR = anchor
+                model.detailTab = .terminal
+            }
         }
     }
 

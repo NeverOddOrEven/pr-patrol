@@ -212,6 +212,8 @@ struct PRMenu: View {
         }
         if let stack = model.stacks[overview.id] {
             Button("Review Stack…") { model.showStackReview(stack) }
+            Button("Fix Stack…") { model.showStackFix(stack) }
+                .disabled(model.repository(for: overview.pr) == nil)
             Divider()
         }
         if !overview.pr.isMine, overview.pr.state == .open {

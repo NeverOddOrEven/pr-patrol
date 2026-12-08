@@ -30,7 +30,7 @@ extension FakeRemote {
 }
 
 /// #1 on `pr-1` changing `a.txt`, and #2 on `pr-2` stacked on it adding `c.txt`; GitHub rebases as `gitHubRebase` does.
-private func stackWorld(keepingReplaced: Bool = false) async throws -> (world: RunWorld, one: String, two: String) {
+func stackWorld(keepingReplaced: Bool = false) async throws -> (world: RunWorld, one: String, two: String) {
     let world = try await RunWorld()
     let remote = world.remote
     let one = try await remote.run("rev-parse", "pr-1")

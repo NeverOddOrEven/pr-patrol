@@ -79,6 +79,7 @@ final class AppModel {
     /// Pull requests picked together in the list, when there is more than one.
     var multiSelection: Set<String> = []
     var batchRequest: BatchRequest?
+    var stackFixRequest: StackFixRequest?
     var queuedRuns: [QueuedRun] = []
     /// Pull requests found to have a pending review of mine when a review started.
     var pendingReviewWarnings: Set<String> = []
@@ -192,7 +193,7 @@ final class AppModel {
     // MARK: Power
 
     func applySleepPolicy() {
-        sleepGuard.apply(config.power.preventIdleSleep, activeSessions: activeSessions.count)
+        sleepGuard.apply(config.power.preventIdleSleep, activeSessions: sessionCount)
         preventingSleep = sleepGuard.isActive
     }
 
