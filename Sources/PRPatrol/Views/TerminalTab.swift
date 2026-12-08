@@ -9,8 +9,9 @@ struct TerminalTab: View {
     private var prKey: String { overview.id }
 
     var body: some View {
-        let terminal = model.terminals.byPR[prKey]
         let session = model.activeSession(prKey)
+        // A pull request a Fix Stack session holds may still show an earlier session's ended terminal.
+        let terminal = session?.heldBy == nil ? model.terminals.byPR[prKey] : nil
         // A session on the branch pushes to the pull request itself, so the head moving under it is no news.
         let onBranch = terminal.map { SessionKind.of(runID: $0.runID).isOnBranch } ?? (session?.kind.isOnBranch == true)
         VStack(spacing: 0) {

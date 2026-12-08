@@ -59,7 +59,6 @@ public protocol GitHubClient: Sendable {
     /// the head is still `expectedHead`. GitHub makes the new commits itself, as the token's user.
     /// - Returns: The head GitHub reports afterwards, which may still be `expectedHead` if it hasn't moved the branch yet.
     func rebaseBranch(of pr: PRRef, expectedHead: String) async throws -> String
-    /// The pull request's head on GitHub now.
     func headSha(of pr: PRRef) async throws -> String
 }
 

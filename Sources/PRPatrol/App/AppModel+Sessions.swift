@@ -5,8 +5,8 @@ import PRPatrolCore
 struct SessionConflict: Identifiable {
     enum Start {
         case review(RunRequest)
-        /// A fix or blank session.
-        case onBranch(SessionKind, SettingsOverride)
+        /// A session on the branch, and for a stacked rebase what to rebase onto.
+        case onBranch(SessionKind, SettingsOverride, RebaseOnto?)
     }
 
     var prKey: String
@@ -197,6 +197,12 @@ extension AppModel {
                 case .upToDate:
                     syncAfterChange([prKey])
                 case .needsSession(let why):
+                    // GitHub's rebase needs nowhere to push to, but the session it hands over to does.
+                    if let problem = PushTarget.make(for: pr).problem {
+                        sessionNotice = "\(name) wasn't rebased: \(why). Nothing was changed, and a session can't do it "
+                            + "either, as it would have to push: \(problem)"
+                        break
+                    }
                     sessionNotice = "\(name) wasn't rebased: \(why). Nothing was changed, and a session is doing it with you."
                     startOnBranch(prKey, kind: .rebase)
                 }
@@ -282,7 +288,7 @@ extension AppModel {
                 }
                 await host(launch)
             } catch let error as RunError where error.activeRunID != nil {
-                sessionConflict = SessionConflict(prKey: prKey, start: .onBranch(kind, overrides), activeRunID: error.activeRunID ?? "")
+                sessionConflict = SessionConflict(prKey: prKey, start: .onBranch(kind, overrides, onto), activeRunID: error.activeRunID ?? "")
             } catch is CancellationError {
             } catch {
                 let what = kind == .fix || kind == .fixStack ? "fix session" : kind == .rebase ? "rebase session" : "session"
@@ -362,7 +368,7 @@ extension AppModel {
             terminals.close(prKey)
             switch conflict.start {
             case .review(let request): start(request)
-            case .onBranch(let kind, let overrides): startOnBranch(prKey, kind: kind, overrides: overrides)
+            case .onBranch(let kind, let overrides, let onto): startOnBranch(prKey, kind: kind, overrides: overrides, onto: onto)
             }
         }
     }

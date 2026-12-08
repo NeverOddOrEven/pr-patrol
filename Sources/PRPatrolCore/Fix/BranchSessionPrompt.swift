@@ -89,7 +89,6 @@ public enum BranchSessionPrompt {
     /// The pull request below a stacked one, whose branch was rewritten: its new head, and the head this one was built on.
     public struct StackedOnto: Equatable, Sendable {
         public var onto: RebaseOnto
-        /// Its number, when known.
         public var below: Int?
 
         public init(onto: RebaseOnto, below: Int?) {
@@ -366,9 +365,10 @@ public enum BranchSessionPrompt {
                 }
             }
         }
+        let rebase = p.onto.map { "git rebase --onto \($0.onto.new) \($0.onto.old)" } ?? "git rebase \(p.baseSha)"
         var lines = [
             standing,
-            "- To rebase onto it: `git rebase \(p.baseSha)`. A rebase rewrites the branch's commits, so push it with the "
+            "- To rebase onto it: `\(rebase)`. A rebase rewrites the branch's commits, so push it with the "
                 + "lease below\(kind == .rebase ? "." : ", and ask me before it rewrites someone else's.")",
         ]
         if PushTarget.isSafeBranch(p.baseRef) {

@@ -571,6 +571,12 @@ public actor RunCoordinator {
             guard let start = session.startHeads[key], let head = now[key] else { continue }
             steps += await rebaseAbove(prKey: key, from: start, to: head, builtOn: session.startHeads)
         }
+        // One the session itself moved onto the new head below it comes back up to date, which says nothing of the
+        // pull requests stacked on it: they were built on its head as the session found it.
+        for key in moved where belowMoved(key) && steps.contains(where: { $0.key == key && $0.outcome == .upToDate }) {
+            guard let start = session.startHeads[key], let head = now[key] else { continue }
+            steps += await rebaseAbove(prKey: key, from: start, to: head, builtOn: session.startHeads)
+        }
         return (moved, steps)
     }
 
