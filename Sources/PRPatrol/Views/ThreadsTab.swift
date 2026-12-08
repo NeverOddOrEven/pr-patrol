@@ -39,7 +39,9 @@ struct ThreadsTab: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    // Not lazy: a lazy stack measures a long comment, such as a review's table of files, differently
+                    // each time it comes back into view from above, and scrolling up can then loop without end.
+                    VStack(alignment: .leading, spacing: 12) {
                         if !threads.isEmpty {
                             let open = threads.count { !$0.isResolved }
                             heading("Review threads", note: "\(open) open · \(threads.count - open) resolved")
