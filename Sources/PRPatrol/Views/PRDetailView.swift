@@ -87,6 +87,25 @@ private struct OverviewTab: View {
 
     var body: some View {
         let pr = overview.pr
+        VSplitView {
+            form(pr)
+            // Outside the form, which is a lazy list: a long description in one, such as a table of files, can be
+            // laid out again and again while scrolling up, and the app stops responding.
+            if let body = pr.detail?.body, !body.isEmpty { DescriptionPane(source: body) }
+        }
+        .task(id: overview) {
+            events = (try? await model.services?.state.events(prKey: pr.key)) ?? []
+            model.lookUpNames(events.compactMap(\.actor), host: pr.host)
+        }
+        // These run git, so not again when only what's unseen or a run's status changes.
+        .task(id: BriefingInputs(overview)) {
+            briefing = await model.defaultBriefing(prKey: pr.key)
+            push = await model.pushSummary(prKey: pr.key)
+        }
+        .task(id: model.runsRevision) { fix = await model.fixWorktree(pr) }
+    }
+
+    private func form(_ pr: PRRecord) -> some View {
         Form {
             BriefSection(overview: overview)
             Section {
@@ -158,9 +177,6 @@ private struct OverviewTab: View {
                     LabeledContent("Open threads", value: String(standing.openThreads))
                 }
             }
-            if let body = pr.detail?.body, !body.isEmpty {
-                Section("Description") { MarkdownView(source: body) }
-            }
             if !events.isEmpty {
                 Section("Activity") {
                     ForEach(events.reversed()) { event in
@@ -185,20 +201,27 @@ private struct OverviewTab: View {
             }
         }
         .formStyle(.grouped)
-        .task(id: overview) {
-            events = (try? await model.services?.state.events(prKey: pr.key)) ?? []
-            model.lookUpNames(events.compactMap(\.actor), host: pr.host)
-        }
-        // These run git, so not again when only what's unseen or a run's status changes.
-        .task(id: BriefingInputs(overview)) {
-            briefing = await model.defaultBriefing(prKey: pr.key)
-            push = await model.pushSummary(prKey: pr.key)
-        }
-        .task(id: model.runsRevision) { fix = await model.fixWorktree(pr) }
+        .frame(minHeight: 200, idealHeight: 640)
+        .layoutPriority(1)
     }
 
     private func names(_ list: [String]) -> String {
         list.isEmpty ? "None" : list.map { model.displayName($0, host: overview.pr.host) }.joined(separator: ", ")
+    }
+}
+
+private struct DescriptionPane: View {
+    let source: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Description").font(.headline).padding(.horizontal, 12).padding(.vertical, 6)
+            Divider()
+            ScrollView {
+                MarkdownView(source: source).padding(12)
+            }
+        }
+        .frame(minHeight: 160)
     }
 }
 
