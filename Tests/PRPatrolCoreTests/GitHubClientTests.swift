@@ -252,3 +252,25 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         #expect(await shell.environment()["PATH"]?.isEmpty == false)
     }
 }
+
+@Suite struct WriteAccessTests {
+    @Test func readsAClassicTokensScopesAndNoneForAFineGrainedOne() async throws {
+        let transport = StubTransport([
+            (200, ["X-OAuth-Scopes": "gist, read:org, repo, workflow"], "{}"),
+            (200, [:], "{}"),
+        ])
+        let live = client(transport)
+        #expect(try await live.tokenScopes() == ["gist", "read:org", "repo", "workflow"])
+        #expect(try await live.tokenScopes() == nil)
+        #expect(await transport.requests.first?.url?.absoluteString == "https://api.github.com/user")
+    }
+
+    @Test func saysWhatTheTokenLacksForWriting() {
+        #expect(WriteAccess.describe(scopes: ["repo"], host: "github.com").contains("covers posting"))
+        #expect(WriteAccess.describe(scopes: ["public_repo"], host: "github.com").contains("public repositories only"))
+        let missing = WriteAccess.describe(scopes: ["read:org"], host: "ghe.example.com")
+        #expect(missing.contains("lacks the repo scope"))
+        #expect(missing.contains("gh auth refresh --hostname ghe.example.com --scopes repo"))
+        #expect(WriteAccess.describe(scopes: nil, host: "github.com").contains("Pull requests: write"))
+    }
+}

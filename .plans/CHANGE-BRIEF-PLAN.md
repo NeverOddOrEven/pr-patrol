@@ -1,8 +1,10 @@
 # PR Patrol — Change Brief
 
-Status: **planned 2026-12-08, not started; Phase 1 next.** Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by
-interview. Written against `8e6d639` on `main`, on branch `change-brief-plan`. Queue Autopilot (proposal 1) was
-planned but not yet built when this was written.
+Status: **Phase 1 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline); Phase 2 next.**
+Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. Written against `8e6d639` on `main`, on branch
+`change-brief-plan`; rebased onto `941f2ff` for the build. Queue Autopilot (proposal 1) had landed only its Phase 1 by
+then (`deb5785`, `941f2ff`: SPEC, baseline and verified agent flags, no code), so its contract v5, migration v13,
+`heldPosts`, Ready to Post, gate, safeguards and `RunRecord.trigger` aren't on `main` (see "Phase 1 results").
 
 ## How to start the build
 
@@ -137,9 +139,8 @@ header today and keeps it that way):
 | Conversation comment | `POST /repos/{owner}/{repo}/issues/{issue_number}/comments`, `body` required. 201, 403, 404, 410, 422 | [issues/comments#create-an-issue-comment](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment) |
 | Commits of a pull request | At most 250. Not used: commits come from the mirror | [pulls#list-commits-on-a-pull-request](https://docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request) |
 
-The docs list no token permissions for these. Phase 1 finds out on the sandbox repository which ones they need, for a
-classic and a fine-grained token, records them in `docs/agent-cli-notes.md`, and extends Setup's permission check
-(SPEC §5) to say what is missing.
+The endpoint pages list no token permissions. Phase 1 found them in GitHub's separate list of permissions for
+fine-grained tokens and tried the writes on the sandbox repository (see "Phase 1 results").
 
 git 2.54 (`git push --help`, `git log --help`):
 - `--force-with-lease=<refname>:<expect>` with an empty `<expect>` means "the named ref must not already exist". New
@@ -364,8 +365,80 @@ The brief stays in the run's folder and summary columns. Seen marks are `briefVi
   - Splits create pull requests only on a click.
 - **§15.** Add Split into Stack for a pull request with others stacked on it.
 
+## Phase 1 results (2026-12-08)
+
+### What landed on `main` since `8e6d639`
+Queue Autopilot's Phase 1 only: SPEC at outcome level, its baseline queries, and verified agent flags. None of its
+code. So, for this build:
+- **SPEC** already describes Ready to Post, the gate and the posting safeguards. The edits above were made around
+  Queue Autopilot's (§1's list of PR Patrol's own changes and its "acts by default" note, §8.1, §11's Ready to Post,
+  §14), and §8.5 is new.
+- **Safeguards** (mentions and links) aren't built. The brief's sections and the split comment go through
+  `CommentRenderer` like everything posted, so they get the safeguards when Queue Autopilot adds them there. Until
+  then they get today's cleaning (no hidden markers from agent text).
+- **The dependency** (`heldPosts`, the kinds protocol, Ready to Post): still not on `main` at Phase 1. If that holds
+  at Phase 4, it is built as "Posting and the gate" of `QUEUE-AUTOPILOT-PLAN.md` specifies, with only the
+  `splitProposal` kind, as its own commit, in its own migration (the next free number after v14, since Queue
+  Autopilot holds v13). The gate is left out: it needs Queue Autopilot's `autopilot` configuration, and brief sections
+  follow the post mode alone until it exists. `RunRecord.trigger` is in Queue Autopilot's "Runs" section, and nothing
+  in this plan reads it, so it is left to Queue Autopilot.
+
+### Numbers
+Confirmed against `main` (`941f2ff`), `QUEUE-AUTOPILOT-PLAN.md` and every `*-plan` branch (`closed-loop-plan` has no
+commits and no plan file yet): review contract **v6**, branch-session contract **v5**, migration **v14**, kind
+**`splitProposal`** with reason **`askFirst`**. Checked again before Phase 2 and Phase 6, since proposal 4's plan is
+being written and may claim the branch-session contract.
+
+### GitHub writes, on the sandbox (details in `docs/agent-cli-notes.md`, "GitHub writes and git forms for Change Brief")
+- With the token PR Patrol uses (gh's OAuth token, scopes `gist, read:org, repo, workflow`): creating a pull request as
+  a draft (#4) and not (#5), editing #4's title and description, and a conversation comment on #4 all worked. A second
+  pull request for the same head and an unknown base both give 422 "Validation Failed", told apart only by `errors[]`.
+- Fine-grained tokens: GitHub's permissions list puts creating and editing a pull request under **Pull requests:
+  write**, and a conversation comment under **Issues: write** or **Pull requests: write**. Not tried with such a token.
+- Setup's repository check (Settings → Repositories → Check access) now reads a classic token's scopes and says when
+  `repo` is missing; for a token whose permissions GitHub doesn't list, it names Pull requests: write.
+- Left open on the sandbox: #4 "Write probe" and #5 "Bulk import and pricing rules" (270 lines, two separable
+  concerns, a description claiming that negative quantities are rejected and that the import is one transaction,
+  neither of which the code does). #5 is Phase 8's pull request.
+
+### Baseline
+Read-only queries of `~/PRPatrol/state.sqlite` (migration v12): it holds only the sandbox's pull requests, all the
+owner's own, none approved and none over 600 changed lines, so **there is no baseline on this machine**. Run these
+on the work machine before turning the brief on there (`sqlite3 "file:$HOME/PRPatrol/state.sqlite?mode=ro"`):
+
+```sql
+-- Approved pull requests of others (anyone's approval or GitHub's decision), and how many PR Patrol reviewed at their
+-- final head and at their final content (a rebase keeps the content).
+select count(*) as approved,
+       sum(lastReviewedSha is not null and lastReviewedSha = headSha) as reviewedAtFinalHead,
+       sum(lastReviewedFingerprint is not null and lastReviewedFingerprint = diffFingerprint) as reviewedAtFinalContent
+from prs where isMine = 0 and (reviewDecision = 'APPROVED' or exists (
+  select 1 from json_each(json_extract(detail, '$.reviews')) where json_extract(value, '$.state') = 'APPROVED'));
+-- Others' pull requests over 600 changed lines: hours from eligible to the user's first approval, and to anyone's.
+select p.repo, p.number,
+       json_extract(p.diffSummary, '$.additions') + json_extract(p.diffSummary, '$.deletions') as changed,
+       round(((select min(json_extract(value, '$.submittedAt')) from json_each(json_extract(p.detail, '$.reviews'))
+               where json_extract(value, '$.state') = 'APPROVED' and lower(json_extract(value, '$.author')) = lower(r.viewerLogin))
+              / 86400000.0 + 2440587.5 - julianday(p.eligibleSince)) * 24, 1) as hoursToMyApproval,
+       round(((select min(json_extract(value, '$.submittedAt')) from json_each(json_extract(p.detail, '$.reviews'))
+               where json_extract(value, '$.state') = 'APPROVED')
+              / 86400000.0 + 2440587.5 - julianday(p.eligibleSince)) * 24, 1) as hoursToAnyApproval
+from prs p join repos r on r.key = p.repoKey
+where p.isMine = 0 and p.eligibleSince is not null
+  and json_extract(p.diffSummary, '$.additions') + json_extract(p.diffSummary, '$.deletions') > 600
+order by p.eligibleSince;
+```
+Review times are stored in milliseconds since 1970. Caveats as in Queue Autopilot's baseline: `eligibleSince` is
+first stamped when an upgraded app first polls, and approvals made outside GitHub's review list aren't seen.
+
+### For Phase 8
+The run of the app uses a home of its own (`-prpatrolHome <path>`, one launch only), so this branch's migrations
+never touch the real `~/PRPatrol/state.sqlite` before they are on `main` next to Queue Autopilot's v13. Every sandbox
+pull request is the owner's own, so posting brief sections and split proposals (someone else's pull requests only)
+can't be tried live from this account.
+
 ## Phases
-1. **Plan, spec and verification.**
+1. **Plan, spec and verification.** Done 2026-12-08.
    - Confirm the numbers (How to start the build).
    - The SPEC edits above.
    - Record the REST shapes, the lease form and the `git log` format in `docs/agent-cli-notes.md`.

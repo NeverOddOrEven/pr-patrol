@@ -94,6 +94,16 @@ public actor LiveGitHubClient: GitHubClient {
 
     // MARK: Reading
 
+    public func tokenScopes() async throws -> [String]? {
+        guard let url = URL(string: "\(endpoints.rest.absoluteString)/user") else { throw GitHubError.invalidResponse("bad path user") }
+        var request = URLRequest(url: url)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (_, response) = try await exchange(request, describing: "user")
+        return response.value(forHTTPHeaderField: "X-OAuth-Scopes").map {
+            $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+    }
+
     public func checkContentsAccess(in repo: RepoRef) async throws {
         struct Commit: Decodable {}
         do {
@@ -400,6 +410,10 @@ public actor LiveGitHubClient: GitHubClient {
     }
 
     private func send(_ request: URLRequest, describing what: String) async throws -> Data {
+        try await exchange(request, describing: what).0
+    }
+
+    private func exchange(_ request: URLRequest, describing what: String) async throws -> (Data, HTTPURLResponse) {
         var request = request
         request.setValue("PRPatrol", forHTTPHeaderField: "User-Agent")
         var retried = false
@@ -407,7 +421,7 @@ public actor LiveGitHubClient: GitHubClient {
             let token = try await tokens.token(for: host)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (data, response) = try await transport.send(request)
-            if (200..<300).contains(response.statusCode) { return data }
+            if (200..<300).contains(response.statusCode) { return (data, response) }
             if response.statusCode == 401, !retried {
                 // gh may have rotated the token since it was cached.
                 retried = true

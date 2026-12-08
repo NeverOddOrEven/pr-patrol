@@ -559,7 +559,8 @@ extension AppModel {
             let repo = RepoRef(repository)
             let permission = try await client.openPullRequests(in: repo).viewerPermission?.lowercased() ?? "unknown"
             try await client.checkContentsAccess(in: repo)
-            return "\(login) can read pull requests and contents (\(permission) access). Whether the token may post shows at the first post."
+            let writes = WriteAccess.describe(scopes: try await client.tokenScopes(), host: host.host)
+            return "\(login) can read pull requests and contents (\(permission) access). \(writes)"
         } catch {
             return error.localizedDescription
         }

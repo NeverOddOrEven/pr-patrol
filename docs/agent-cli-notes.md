@@ -3,7 +3,7 @@
 What PR Patrol relies on in each CLI, and how sure of it we are (SPEC §7.4). All of an
 agent's flags live in its adapter under `Sources/PRPatrolCore/Agents/`.
 
-Last checked 2026-12-08 (`auto` and sandbox flags of Claude Code, Copilot and `cursor-agent`, in probes and headless reviews; below); 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
+Last checked 2026-12-08 (GitHub writes for Change Brief: creating and editing pull requests and conversation comments, below; `auto` and sandbox flags of Claude Code, Copilot and `cursor-agent`, in probes and headless reviews; below); 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
 
 | Agent | Status |
 |---|---|
@@ -180,6 +180,39 @@ under `-p`, and says the `read-only` and `strict` profiles are a "no-op on macOS
 - Behind and conflicts: `git rev-list --count <head>..<base>`, then `git merge-tree --write-tree -z --name-only
   --no-messages <base> <head>` (git 2.38 or later): exit 0 for a clean merge, 1 for conflicts, with the tree id
   then the conflicted paths, NUL-separated. From `git help merge-tree` on git 2.54, and tried on it.
+
+## GitHub writes and git forms for Change Brief (checked 2026-12-08)
+
+The REST shapes are from docs.github.com, read 2026-12-08. The pages name API version `2026-03-10`; PR Patrol sends no
+`X-GitHub-Api-Version` header, as before. Every write below was tried on the private sandbox repository
+(`NeverOddOrEven/pr-patrol-sandbox`) with the token PR Patrol uses there: gh's stored OAuth token (`gh auth token`),
+whose `X-OAuth-Scopes` were `gist, read:org, repo, workflow`.
+
+| Write | Request | Tried on the sandbox |
+|---|---|---|
+| Create a pull request ([docs](https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request)) | `POST /repos/{owner}/{repo}/pulls`; `head` and `base` required, plus `title`, `body`, `draft`. `head_repo` only across repositories | **201** with `"draft": true` (#4) and with `"draft": false` (#5), `head` as the bare branch name. A second one for the same head: **422** `Validation Failed`, `errors[0].message` "A pull request already exists for NeverOddOrEven:brief-probe." A base that doesn't exist: **422**, `errors[0]` `{"field":"base","code":"invalid"}`. The docs list 201, 403 and 422 |
+| Update a pull request ([docs](https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request)) | `PATCH /repos/{owner}/{repo}/pulls/{pull_number}`; optional `title`, `body`, `base`, `state` | **200**, title and body replaced, draft state kept |
+| Conversation comment ([docs](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment)) | `POST /repos/{owner}/{repo}/issues/{issue_number}/comments`; `body` required | **201** on #4 |
+
+Not tried: any of these with a fine-grained token (none is set up). #4 ("Write probe") and #5 ("Bulk import and
+pricing rules", which Change Brief's Phase 8 reviews) were left open on the sandbox.
+
+**Token permissions.** The endpoint pages list none. GitHub's [permissions for fine-grained personal access
+tokens](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens),
+read 2026-12-08, lists `POST /repos/{owner}/{repo}/pulls` and `PATCH /repos/{owner}/{repo}/pulls/{pull_number}` under
+**Pull requests: write**, and `POST /repos/{owner}/{repo}/issues/{issue_number}/comments` under both **Issues: write**
+and **Pull requests: write**, with "Multiple permissions are required, or a different permission may be used". So Pull
+requests: write covers all three, and posting reviews too. For a classic token, `repo` covers them (`public_repo` for
+public repositories only). Every response to the probe had an empty `X-Accepted-OAuth-Scopes`. gh's minimum scopes
+include `repo`, so a gh login always has it (`gh auth refresh --help`, gh on this machine). Setup's repository check
+reads `X-OAuth-Scopes` from `GET /user` and says what is missing; a fine-grained token sends no such header, so for one
+it names the permission needed instead.
+
+**git** (2.54, `git help push` and `git help log`):
+- `--force-with-lease=<refname>:<expect>` with an empty `<expect>`: "the named ref must not already exist". New branches
+  of a split are pushed with it. It is the only lease form `git help push` doesn't call experimental.
+- `git log` placeholders `%H`, `%an`, `%aI`, `%B` and `%x00`, and the `-z` option, all exist as `commits.json` uses
+  them.
 
 ## Claude Code (verified)
 

@@ -60,9 +60,14 @@ public protocol GitHubClient: Sendable {
     /// - Returns: The head GitHub reports afterwards, which may still be `expectedHead` if it hasn't moved the branch yet.
     func rebaseBranch(of pr: PRRef, expectedHead: String) async throws -> String
     func headSha(of pr: PRRef) async throws -> String
+
+    /// A classic token's scopes, as GitHub lists them. Nil for a fine-grained or app token, whose permissions GitHub
+    /// doesn't list.
+    func tokenScopes() async throws -> [String]?
 }
 
 extension GitHubClient {
+    public func tokenScopes() async throws -> [String]? { nil }
     public func profileNames(of logins: [String]) async throws -> [String: String] { [:] }
     public func commitAuthors(of pr: PRRef) async throws -> [String: String] { [:] }
     public func rebaseBranch(of pr: PRRef, expectedHead: String) async throws -> String {
