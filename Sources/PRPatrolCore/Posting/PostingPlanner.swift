@@ -39,11 +39,31 @@ public struct Triage: Codable, Equatable, Sendable {
     public var edits: [String: ReviewFinding]
     /// The findings those choices were made about, as they read at the time.
     private var basis: [String: ReviewFinding] = [:]
+    /// Brief entries left out, by fingerprint, which a rewrite of the brief keeps for the same text.
+    public var excludedBrief: Set<String> = []
 
-    public init(excludedFindings: Set<String> = [], excludedResolutions: Set<String> = [], edits: [String: ReviewFinding] = [:]) {
+    public init(
+        excludedFindings: Set<String> = [], excludedResolutions: Set<String> = [], edits: [String: ReviewFinding] = [:],
+        excludedBrief: Set<String> = []
+    ) {
         self.excludedFindings = excludedFindings
         self.excludedResolutions = excludedResolutions
         self.edits = edits
+        self.excludedBrief = excludedBrief
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case excludedFindings, excludedResolutions, edits, basis, excludedBrief
+    }
+
+    // Choices saved before brief entries existed are still read.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        excludedFindings = try values.decode(Set<String>.self, forKey: .excludedFindings)
+        excludedResolutions = try values.decode(Set<String>.self, forKey: .excludedResolutions)
+        edits = try values.decode([String: ReviewFinding].self, forKey: .edits)
+        basis = try values.decodeIfPresent([String: ReviewFinding].self, forKey: .basis) ?? [:]
+        excludedBrief = try values.decodeIfPresent(Set<String>.self, forKey: .excludedBrief) ?? []
     }
 
     /// Applies a choice about a finding, made on it as it was shown. Anything chosen about an
@@ -129,6 +149,10 @@ public struct PostingPlan: Equatable, Sendable {
     public var fallback: ReviewRequest?
     public var replies: [PlannedReply]
     public var ignored: [IgnoredResolution]
+    /// What the brief adds to the body.
+    public var brief: [PlannedBriefEntry] = []
+
+    public var briefCount: Int { brief.count(where: \.isSent) }
 
     public var inlineCount: Int { findings.count { $0.placement == .inline } }
     public var bodyCount: Int { findings.count { if case .body = $0.placement { true } else { false } } }
@@ -159,6 +183,10 @@ public struct PostingInput: Sendable {
     public var dismissals: Set<String>
     /// What the run was told about the stack, if it was.
     public var stack: StackContext?
+    /// The run's brief, when it is valid and the pull request is someone else's.
+    public var brief: BriefDocument?
+    /// Fingerprints of brief entries already in the user's reviews on the pull request.
+    public var postedBrief: Set<String> = []
 
     public init(
         runID: String, headSha: String, agent: AgentKind = .claude, model: String? = nil, document: FindingsDocument,
@@ -234,18 +262,39 @@ public enum PostingPlanner {
         }
 
         let (replies, ignored) = resolutions(input)
-        let fresh = planned.contains { if case .skipped = $0.placement { false } else { true } }
+        let brief = (input.brief.map(BriefPosting.entries) ?? []).map { entry in
+            var entry = entry
+            if input.postedBrief.contains(entry.fingerprint) {
+                entry.skipped = .repeated
+            } else if input.triage.excludedBrief.contains(entry.fingerprint) {
+                entry.skipped = .triagedOut
+            }
+            return entry
+        }
+        // New brief entries are new content, and make a review of their own.
+        let fresh = planned.contains { if case .skipped = $0.placement { false } else { true } } || brief.contains(where: \.isSent)
         // A first review with nothing at all to report still says so.
         let clean = !input.hasPosted && planned.isEmpty
         guard fresh || clean else {
-            return PostingPlan(findings: planned, replies: replies, ignored: ignored)
+            return PostingPlan(findings: planned, replies: replies, ignored: ignored, brief: brief)
         }
-        let review = request(planned, input, inline: true)
-        let fallback = planned.contains { $0.placement == .inline } ? request(planned, input, inline: false) : nil
+        let review = request(planned, brief, input, inline: true)
+        let fallback = planned.contains { $0.placement == .inline } ? request(planned, brief, input, inline: false) : nil
         return PostingPlan(
             findings: markingOmitted(planned, from: review), review: review, fallback: fallback,
-            replies: replies, ignored: ignored
+            replies: replies, ignored: ignored, brief: markingOmitted(brief, from: review, runID: input.runID)
         )
+    }
+
+    /// Marks the brief entries `review` has no room for.
+    static func markingOmitted(_ brief: [PlannedBriefEntry], from review: ReviewRequest, runID: String) -> [PlannedBriefEntry] {
+        let carried = Marker.all(review.body)
+        return brief.map { entry in
+            guard entry.isSent, !carried.contains(BriefPosting.marker(runID: runID, entry)) else { return entry }
+            var omitted = entry
+            omitted.skipped = .noRoom
+            return omitted
+        }
     }
 
     /// Marks the findings `review` has no room for, going by the markers it carries.
@@ -370,7 +419,12 @@ public enum PostingPlanner {
         }
     }
 
-    private static func request(_ planned: [PlannedFinding], _ input: PostingInput, inline: Bool) -> ReviewRequest {
+    static let mismatchHeading = "Description vs. code"
+    static let questionsHeading = "Questions for the author"
+
+    private static func request(
+        _ planned: [PlannedFinding], _ brief: [PlannedBriefEntry], _ input: PostingInput, inline: Bool
+    ) -> ReviewRequest {
         func marker(_ item: PlannedFinding) -> Marker {
             Marker(runID: input.runID, findingID: item.finding.id, fingerprint: item.fingerprint)
         }
@@ -406,6 +460,15 @@ public enum PostingPlanner {
         sections += BodyReason.allCases.map { reason in
             (heading(reason, input), listed(planned.filter { $0.placement == .body(reason) }))
         }
+        let sent = brief.filter(\.isSent)
+        sections.append((mismatchHeading, sent.compactMap { entry in
+            guard case .mismatch(let claim) = entry.kind else { return nil }
+            return CommentRenderer.mismatch(claim, marker: BriefPosting.marker(runID: input.runID, entry))
+        }))
+        sections.append((questionsHeading, sent.compactMap { entry in
+            guard case .question(let question) = entry.kind else { return nil }
+            return CommentRenderer.question(question, marker: BriefPosting.marker(runID: input.runID, entry))
+        }))
         let body = CommentRenderer.body(
             summary: input.document.summary, sections: sections, footer: footer(input),
             marker: Marker(runID: input.runID, findingID: summaryMarkerID, fingerprint: ""),

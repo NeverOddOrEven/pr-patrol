@@ -289,6 +289,17 @@ private func contents(_ url: URL) -> String {
         #expect(RunArtifacts(world.directory(id)).briefData != nil)
     }
 
+    @Test func aRunWithNoFindingsButAClaimNotFoundWaitsToBePosted() async throws {
+        let world = try await RunWorld()
+        try await world.fake("briefonly")
+        let id = try await world.headless()
+        _ = try await world.wait(id)
+        try await world.idle()
+        let run = try #require(try await world.state.run(id))
+        #expect(run.status == .findingsReady && run.closedAs == nil)
+        #expect(try await world.state.pr(world.key())?.lastReviewedSha == nil)
+    }
+
     @Test func aBadBriefNeverHoldsUpTheFindings() async throws {
         let world = try await RunWorld()
         try await world.fake("badbrief")

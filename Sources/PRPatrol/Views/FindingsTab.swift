@@ -149,7 +149,9 @@ struct FindingsTab: View {
     }
 
     private func counts(_ plan: PostingPlan) -> String {
-        plan.isEmpty ? "Nothing left to send" : "\(plan.inlineCount) inline · \(plan.bodyCount) in body · \(plan.replies.count) fixed"
+        plan.isEmpty ? "Nothing left to send"
+            : "\(plan.inlineCount) inline · \(plan.bodyCount) in body · \(plan.replies.count) fixed"
+                + (plan.briefCount > 0 ? " · \(plan.briefCount) from the brief" : "")
     }
 
     private func list(_ run: RunRecord, _ document: FindingsDocument) -> some View {
@@ -223,6 +225,16 @@ struct FindingsTab: View {
                     }
                 }
             }
+            if let entries = preview?.plan.brief, !entries.isEmpty {
+                Section {
+                    ForEach(entries) { entry in briefRow(run, entry, held: held) }
+                } header: {
+                    Text("From the brief")
+                } footer: {
+                    Text("Posted in the review body. They are the agent's reading of the description, so they can be left out but not edited.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         // Only while the list has focus, so letters typed elsewhere stay letters.
         .onKeyPress(characters: ["j", "k", "x", "e", "d"]) { press in
@@ -268,6 +280,44 @@ struct FindingsTab: View {
                 }
             }
         )
+    }
+
+    private func briefRow(_ run: RunRecord, _ entry: PlannedBriefEntry, held: Bool) -> some View {
+        let excluded = entry.skipped == .triagedOut
+        return HStack(alignment: .top) {
+            if held, entry.skipped == nil || excluded {
+                Toggle("Include", isOn: Binding(
+                    get: { !excluded },
+                    set: { included in
+                        model.triage(run.id) {
+                            if included { $0.excludedBrief.remove(entry.fingerprint) } else { $0.excludedBrief.insert(entry.fingerprint) }
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .help("Post this with the review. Untick to leave it out.")
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                switch entry.kind {
+                case .mismatch(let claim):
+                    HStack {
+                        Tag(claim.status.label)
+                        Text(claim.claim)
+                    }
+                    Text("From \(claim.source). \(claim.evidence)").font(.caption).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                case .question(let question):
+                    HStack {
+                        Tag("question")
+                        Text(question.question).textSelection(.enabled)
+                    }
+                }
+                if let skipped = entry.skipped, skipped != .triagedOut {
+                    Text(skipped == .repeated ? "already in one of your reviews" : "didn't fit: post again to send it")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     private func resolutionRow(_ run: RunRecord, _ resolution: ThreadResolution, _ preview: PostingPreview?) -> some View {

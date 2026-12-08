@@ -273,5 +273,6 @@ struct FindingsBanner: View {
         let later = plan.replies.count { !$0.resolve }
         return "Findings ready: \(plan.inlineCount) inline · \(plan.bodyCount) in body · \(plan.replies.count - later) fixed"
             + (later > 0 ? " · \(later) fixed later in the stack" : "")
+            + (plan.briefCount > 0 ? " · \(plan.briefCount) from the brief" : "")
     }
 }

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Stands in for an agent CLI in tests. Behaves like `claude`: interactive unless given -p.
-# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, fallback, none, invalid, badbrief, slow, error.
+# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, briefonly (no findings, a claim not found), fallback,
+# none, invalid, badbrief, slow, error.
 set -eu
 
 case "${1:-}" in
@@ -36,7 +37,12 @@ file=$(head -1 .prpatrol/context/files.txt | cut -f2)
 quote=$(grep -m1 '^+[^+]' .prpatrol/context/diff.patch | cut -c2- || true)
 findings="{\"schemaVersion\":1,\"summary\":\"Looks mostly fine.\",\"findings\":[{\"id\":\"F1\",\"path\":\"$file\",\"line\":1,\"quote\":\"$quote\",\"severity\":\"high\",\"finding\":\"Something is wrong\",\"problem\":\"p\",\"consequence\":\"c\",\"recommendation\":\"r\",\"category\":\"correctness\"}],\"resolutions\":$resolutions}"
 
-brief="{\"schemaVersion\":1,\"overview\":\"Changes $file.\",\"claims\":[{\"id\":\"C1\",\"claim\":\"Changes $file\",\"source\":\"description\",\"status\":\"implemented\",\"evidence\":\"\",\"locations\":[{\"path\":\"$file\"}]},{\"id\":\"C2\",\"claim\":\"Adds tests\",\"source\":\"description\",\"status\":\"not_found\",\"evidence\":\"No test changes.\",\"locations\":[]}],\"unclaimed\":[],\"map\":[{\"id\":\"G1\",\"title\":\"The change\",\"order\":1,\"skimmable\":false,\"note\":\"n\",\"locations\":[{\"path\":\"$file\"}]}],\"verify\":[],\"questions\":[],\"split\":null}"
+implemented="{\"id\":\"C1\",\"claim\":\"Changes $file\",\"source\":\"description\",\"status\":\"implemented\",\"evidence\":\"\",\"locations\":[{\"path\":\"$file\"}]}"
+missing="{\"id\":\"C2\",\"claim\":\"Adds tests\",\"source\":\"description\",\"status\":\"not_found\",\"evidence\":\"No test changes.\",\"locations\":[]}"
+claims="$implemented,$missing"
+# A clean review's brief has nothing to post either.
+[ "$mode" = clean ] && claims="$implemented"
+brief="{\"schemaVersion\":1,\"overview\":\"Changes $file.\",\"claims\":[$claims],\"unclaimed\":[],\"map\":[{\"id\":\"G1\",\"title\":\"The change\",\"order\":1,\"skimmable\":false,\"note\":\"n\",\"locations\":[{\"path\":\"$file\"}]}],\"verify\":[],\"questions\":[],\"split\":null}"
 
 write_findings() {
     printf '%s' "$1" > .prpatrol/findings.tmp
@@ -70,7 +76,7 @@ emit "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"tex
 result="Done."
 case "$mode" in
 ok | badbrief) write_findings "$findings" ;;
-clean) write_findings '{"schemaVersion":1,"summary":"Nothing to report.","findings":[],"resolutions":[]}' ;;
+clean | briefonly) write_findings '{"schemaVersion":1,"summary":"Nothing to report.","findings":[],"resolutions":[]}' ;;
 fallback)
     escaped=${findings//\\/\\\\}
     escaped=${escaped//\"/\\\"}

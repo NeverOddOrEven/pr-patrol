@@ -1,7 +1,7 @@
 # PR Patrol — Change Brief
 
-Status: **Phases 1–3 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
-contract v6 and the Brief in Overview); Phase 4 next.**
+Status: **Phases 1–4 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
+contract v6, the Brief in Overview; the Ready to Post foundation and posting the brief); Phase 5 next.**
 Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. Written against `8e6d639` on `main`, on branch
 `change-brief-plan`; rebased onto `941f2ff` for the build. Queue Autopilot (proposal 1) had landed only its Phase 1 by
 then (`deb5785`, `941f2ff`: SPEC, baseline and verified agent flags, no code), so its contract v5, migration v13,
@@ -472,6 +472,25 @@ can't be tried live from this account.
 - Approve's note is in its tooltip in Overview. The row menu's Approve has no tooltip to carry it (menu items show
   none), as with its other notes.
 
+## Phase 4 results (2026-12-08)
+- The Ready to Post foundation went in first, committed on its own (`7e46984`) so Queue Autopilot can rebase onto it:
+  migration v16 with `heldPosts`, the kinds protocol, the `HeldPosts` actor, Ready to Post in the sidebar, the preview
+  sheet with Post Anyway, and Post All. It carries only `splitProposal` and `askFirst`; no handler is registered until
+  Phase 5. The gate and `RunRecord.trigger` aren't built: nothing here reads the trigger, and until the gate exists
+  the brief's sections follow the post mode alone.
+- A mismatch reads "**Not found in the code:**" or "**Partly found in the code:**", then "*Claimed in the
+  description.*" or "*Claimed in commit `abc1234`.*" and the evidence. Any other source the agent gives is quoted as
+  plain text, so it can't become a link or markup of its own.
+- Repeats are read from the markers in the user's own review bodies on the pull request, from any run. A marker in
+  someone else's review counts for nothing.
+- Leaving an entry out is kept by its fingerprint, so a rewritten brief with the same text keeps the choice. Choices
+  saved before this still load.
+- A headless run with no findings but brief entries to post now waits to be posted, rather than closing as having
+  nothing to say.
+- A body too full for every entry now says "N more entries didn't fit", as brief entries can be among them.
+- The mentions and links safeguards aren't built (they are Queue Autopilot's). The brief's sections go through
+  `CommentRenderer` and get them when they land.
+
 ## Phases
 1. **Plan, spec and verification.** Done 2026-12-08.
    - Confirm the numbers (How to start the build).
@@ -495,7 +514,7 @@ can't be tried live from this account.
    - Approve's tooltip.
    - The row line.
    - Recovery for a bad brief.
-4. **Posting.**
+4. **Posting.** Done 2026-12-08.
    - The planner's brief sections, and markers with repeat skipping.
    - Body-only reviews, and counting them as reviewed.
    - Own pull requests excluded.

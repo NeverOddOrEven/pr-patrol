@@ -219,7 +219,7 @@ private func input(
         let entries = (0..<30).map { _ in String(repeating: "x", count: 5000) }
         let body = CommentRenderer.body(summary: "s", sections: [("More", entries)], footer: nil, marker: Marker(runID: "r", findingID: "summary", fingerprint: ""))
         #expect(body.utf8.count <= CommentRenderer.bodyLimit)
-        #expect(body.contains("more findings didn't fit"))
+        #expect(body.contains("more entries didn't fit"))
     }
 }
 
@@ -501,7 +501,8 @@ private func input(
 
         let preview = try await world.posting.preview(runID: first.runID)
         #expect(preview.plan.findings.map(\.placement) == [.skipped(.dismissedByYou)])
-        #expect(preview.plan.review == nil)
+        // Only the brief's claim not found would go.
+        #expect(preview.plan.inlineCount == 0 && preview.plan.bodyCount == 0 && preview.plan.briefCount == 1)
 
         // The next review is told, and what it is told matches what was dismissed.
         let prKey = try await world.run.key()
@@ -793,5 +794,140 @@ private func input(
         edited.finding = "Edited"
         triage.choose(about: stored) { $0.edits["F1"] = edited }
         #expect(PostingPlanner.plan(input([stored], triage: triage, dismissals: [fingerprint(stored)])).findings[0].placement == .skipped(.dismissedByYou))
+    }
+}
+
+@Suite struct BriefPostingTests {
+    private let brief = BriefDocument(
+        overview: "o",
+        claims: [
+            BriefClaim(id: "C1", claim: "Adds a cache", status: .implemented),
+            BriefClaim(id: "C2", claim: "Rejects negative\nquantities", source: "description", status: .notFound, evidence: "Nothing checks the sign."),
+            BriefClaim(id: "C3", claim: "One transaction", source: "commit abcdef1234567890", status: .partial, evidence: "Only the rows."),
+        ],
+        questions: [BriefQuestion(id: "Q1", question: "Why not stream the file?")]
+    )
+
+    private func planned(
+        _ findings: [ReviewFinding] = [], triage: Triage = Triage(), posted: Set<String> = [], sent: Set<String> = [], hasPosted: Bool = false
+    ) -> PostingPlan {
+        var input = input(findings, sent: sent, hasPosted: hasPosted, triage: triage)
+        input.brief = brief
+        input.postedBrief = posted
+        return PostingPlanner.plan(input)
+    }
+
+    @Test func claimsNotBorneOutAndQuestionsFollowTheFindingsInTheBody() throws {
+        let plan = planned([finding(line: 22, quote: "three()")])
+        #expect(plan.brief.map(\.id) == ["C2", "C3", "Q1"])
+        let body = try #require(plan.review?.body)
+        let mismatches = try #require(body.range(of: "### Description vs. code"))
+        let questions = try #require(body.range(of: "### Questions for the author"))
+        #expect(mismatches.lowerBound < questions.lowerBound)
+        #expect(body.contains("**Not found in the code:** Rejects negative quantities\n\n*Claimed in the description.* Nothing checks the sign."))
+        #expect(body.contains("**Partly found in the code:** One transaction\n\n*Claimed in commit `abcdef123456`.* Only the rows."))
+        #expect(body.contains("Why not stream the file?"))
+        #expect(!body.contains("Adds a cache"))
+        #expect(Marker.all(body).contains { $0.findingID == "brief-C2" && $0.fingerprint == plan.brief[0].fingerprint })
+        #expect(plan.briefCount == 3)
+    }
+
+    @Test func leftOutAndRepeatedEntriesStayOut() throws {
+        let first = planned()
+        let triage = Triage(excludedBrief: [first.brief[0].fingerprint])
+        let plan = planned(triage: triage, posted: [first.brief[2].fingerprint])
+        #expect(plan.brief.map(\.skipped) == [.triagedOut, nil, .repeated])
+        let body = try #require(plan.review?.body)
+        #expect(!body.contains("Rejects negative") && !body.contains("stream the file") && body.contains("One transaction"))
+    }
+
+    @Test func newBriefEntriesAloneMakeAReviewButRepeatsDoNot() throws {
+        let stored = finding(line: 22, quote: "three()")
+        let fingerprint = QuoteText.fingerprint(path: stored.path, category: stored.category, quote: stored.quote)
+        let plan = planned([stored], sent: [fingerprint], hasPosted: true)
+        let review = try #require(plan.review)
+        #expect(review.comments.isEmpty && review.body.contains("### Description vs. code"))
+
+        let all = Set(planned().brief.map(\.fingerprint))
+        #expect(planned([stored], posted: all, sent: [fingerprint], hasPosted: true).review == nil)
+    }
+
+    @Test func aRepeatIsTheSameTextInAnyCaseOrWrappingFromTheSameSource() {
+        #expect(BriefPosting.fingerprint("Rejects  negative\nquantities", source: "description")
+            == BriefPosting.fingerprint("rejects negative quantities", source: "Description"))
+        #expect(BriefPosting.fingerprint("Rejects negative quantities", source: "description")
+            != BriefPosting.fingerprint("Rejects negative quantities", source: "commit abc123"))
+        #expect(BriefPosting.fingerprint("x", source: nil) != BriefPosting.fingerprint("x", source: "description"))
+    }
+
+    @Test func choicesSavedBeforeBriefEntriesAreStillRead() throws {
+        let old = #"{"excludedFindings":["F1"],"excludedResolutions":[],"edits":{},"basis":{}}"#
+        let triage = try JSONDecoder().decode(Triage.self, from: Data(old.utf8))
+        #expect(triage.excludedFindings == ["F1"] && triage.excludedBrief.isEmpty)
+        let round = try JSONDecoder().decode(Triage.self, from: try JSONEncoder().encode(Triage(excludedBrief: ["b1"])))
+        #expect(round.excludedBrief == ["b1"])
+    }
+
+    @Test func anUntrustedSourceIsQuotedAsText() {
+        #expect(CommentRenderer.source("the README, `rm -rf`\nand more") == "\"the README, 'rm -rf' and more\"")
+        #expect(CommentRenderer.source("commit not-a-sha") == "\"commit not-a-sha\"")
+    }
+}
+
+@Suite(.serialized) struct BriefPostingServiceTests {
+    private func world() async throws -> (RunWorld, PostingService) {
+        let run = try await RunWorld()
+        let posting = PostingService(
+            paths: run.remote.paths, state: run.state, config: run.config, clients: MockClients(mock: run.github), mirrors: run.remote.mirrors
+        )
+        return (run, posting)
+    }
+
+    private func review(_ run: RunWorld) async throws -> String {
+        let id = try await run.headless()
+        _ = try await run.wait(id)
+        try await run.idle()
+        return id
+    }
+
+    @Test func aClaimNotFoundIsPostedOnceAndOnlyTheUsersOwnMarkersCount() async throws {
+        let (run, posting) = try await world()
+        let first = try await review(run)
+        let entry = try #require(try await posting.preview(runID: first).plan.brief.first)
+        // Someone else pasting the marker doesn't stop it.
+        let pasted = Marker(runID: "x", findingID: "brief-C2", fingerprint: entry.fingerprint).text
+        await run.github.set(detail: PullRequestDetail(number: 1, reviews: [SubmittedReview(id: "R1", author: "other", body: pasted)]))
+        #expect(try await posting.preview(runID: first).plan.brief.first?.skipped == nil)
+
+        let result = try await posting.post(runID: first)
+        #expect(result.fromBrief == 1, "\(result)")
+        #expect(result.summary.contains("1 from the brief"))
+        let body = try #require(await run.github.reviews.last?.body)
+        #expect(body.contains("Adds tests"))
+
+        let second = try await review(run)
+        #expect(try await posting.preview(runID: second).plan.brief.first?.skipped == .repeated)
+    }
+
+    @Test func aReviewOfOnlyBriefEntriesCountsAsReviewed() async throws {
+        let (run, posting) = try await world()
+        try await run.fake("briefonly")
+        let id = try await review(run)
+        let result = try await posting.post(runID: id)
+        #expect(result.inline == 0 && result.inBody == 0 && result.fromBrief == 1)
+        let review = try #require(await run.github.reviews.last)
+        #expect(review.comments.isEmpty && review.body.contains("### Description vs. code"))
+        let record = try #require(try await run.state.run(id))
+        #expect(record.closedAs == .posted)
+        #expect(try await run.state.pr(run.key())?.lastReviewedSha == record.headSha)
+    }
+
+    @Test func nothingFromTheBriefGoesOnTheUsersOwnPullRequest() async throws {
+        let (run, posting) = try await world()
+        try await run.state.modifyPR(run.key()) { $0.isMine = true }
+        let id = try await review(run)
+        let plan = try await posting.preview(runID: id).plan
+        #expect(plan.brief.isEmpty)
+        #expect(plan.review.map { !$0.body.contains("Description vs. code") } ?? true)
     }
 }

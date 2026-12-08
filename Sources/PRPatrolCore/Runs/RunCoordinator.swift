@@ -1135,7 +1135,10 @@ public actor RunCoordinator {
         let endedAt = dependencies.now()
         let document = sessions[prKey]?.findings?.document
         // A run that came back with nothing to say has nothing waiting for anyone.
+        // Claims not found and questions for the author on someone else's are something to say.
+        let briefEntries = pr?.isMine == false && sessions[prKey]?.brief?.document.map { !BriefPosting.entries($0).isEmpty } == true
         let nothingToSay = status == .findingsReady && document?.findings.isEmpty == true && document?.resolutions.isEmpty == true
+            && !briefEntries
         let updated = try? await state.modifyRun(session.runID) { run in
             if run.closedAs != nil {
                 // Dealt with while the session was still open; the session ending doesn't reopen it.

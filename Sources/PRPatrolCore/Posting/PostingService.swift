@@ -92,6 +92,8 @@ public struct PostingResult: Equatable, Sendable {
     public var isPending = false
     public var inline = 0
     public var inBody = 0
+    /// Brief entries posted with the review.
+    public var fromBrief = 0
     public var replied = 0
     public var resolved = 0
     public var heldReplies = 0
@@ -101,7 +103,10 @@ public struct PostingResult: Equatable, Sendable {
         var parts: [String] = []
         if reviewID != nil {
             let kind = isPending ? "Created a pending review" : "Posted a review"
-            parts.append(inline + inBody == 0 ? "\(kind) with only the summary" : "\(kind): \(inline) inline, \(inBody) in the body")
+            parts.append(
+                inline + inBody + fromBrief == 0 ? "\(kind) with only the summary"
+                    : "\(kind): \(inline) inline, \(inBody) in the body" + (fromBrief > 0 ? ", \(fromBrief) from the brief" : "")
+            )
         } else {
             parts.append("No new findings to post")
         }
@@ -236,13 +241,16 @@ public actor PostingService {
             if marker.findingID != PostingPlanner.fixedMarkerID { sent.insert(marker.fingerprint) }
         }
 
+        // Only for someone else's pull request: the brief questions its description.
+        let brief = pr.isMine ? nil : artifacts.briefData.flatMap { try? BriefParser.parse($0) }
+
         // The post mode is the run's, as resolved when it started.
         let event: String? = run.postMode == .pending ? nil : "COMMENT"
         // A review whose answer was lost still happened.
         let hasPosted = run.reviewId != nil || bodies.flatMap(Marker.all).contains {
             $0.runID == runID && $0.findingID == PostingPlanner.summaryMarkerID
         }
-        let input = PostingInput(
+        var input = PostingInput(
             runID: runID, headSha: run.headSha, agent: run.agent, model: run.modelReported ?? run.modelRequested,
             document: document, diff: diff, files: files, threads: threads,
             contextThreads: Set(context.filter { $0.origin == .prpatrol && $0.findingId != nil }.map(\.threadId)),
@@ -250,6 +258,9 @@ public actor PostingService {
             event: event, triage: triage,
             dismissals: Set(try await state.activeDismissals(prKey: pr.key).map(\.fingerprint)), stack: stack
         )
+        input.brief = brief
+        // Any run's: what one review said, the next needn't say again.
+        input.postedBrief = BriefPosting.posted(in: detail.reviews.filter { $0.author.caseInsensitiveCompare(viewer) == .orderedSame }.map(\.body))
         return Gathered(
             run: run, pr: pr, client: client, viewer: viewer, artifacts: artifacts, input: input,
             currentHead: fetched.headSha, hasPendingReview: pending
@@ -412,6 +423,7 @@ public actor PostingService {
                 created = try await gathered.client.createReview(review, on: gathered.pr.ref)
                 result.inline = plan.inlineCount
                 result.inBody = plan.bodyCount
+                result.fromBrief = plan.briefCount
             } catch GitHubError.validationFailed(let message) where plan.fallback != nil {
                 // The error needn't say which comment was at fault, so all of them move.
                 sending.review = plan.fallback
@@ -420,6 +432,7 @@ public actor PostingService {
                 result.warnings.append("GitHub rejected the inline comments (\(message)); they are in the review body instead.")
                 findings = PostingPlanner.movedToBody(findings, from: plan.fallback!)
                 result.inBody = findings.count { if case .body = $0.placement { true } else { false } }
+                result.fromBrief = PostingPlanner.markingOmitted(plan.brief, from: plan.fallback!, runID: gathered.run.id).count(where: \.isSent)
             }
             let omitted = findings.count { $0.placement == .skipped(.noRoom) }
             if omitted > 0 { result.warnings.append("Some findings (\(omitted)) didn't fit in this review. Post again to send them.") }

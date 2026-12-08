@@ -120,6 +120,36 @@ public enum CommentRenderer {
         )
     }
 
+    /// A claim of the description or a commit that the code doesn't bear out, listed in the review body.
+    public static func mismatch(_ claim: BriefClaim, marker: Marker) -> String {
+        let status = claim.status == .partial ? "Partly found in the code" : "Not found in the code"
+        var parts = ["**\(status):** \(oneLine(claim.claim))"]
+        let evidence = clean(claim.evidence)
+        parts.append("*Claimed in \(source(claim.source)).*" + (evidence.isEmpty ? "" : " \(evidence)"))
+        return capped(parts.joined(separator: "\n\n"), tail: marker.text, limit: bodyLimit / 3)
+    }
+
+    /// A question for the author, listed in the review body.
+    public static func question(_ question: BriefQuestion, marker: Marker) -> String {
+        capped(clean(question.question), tail: marker.text, limit: bodyLimit / 3)
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        clean(text).split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
+
+    /// "the description", or "commit `abc1234`". The agent wrote it, so anything else is quoted as plain text.
+    static func source(_ source: String) -> String {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = trimmed.split(separator: " ")
+        if words.count == 1, words[0].lowercased() == "description" { return "the description" }
+        if words.count == 2, trimmed.lowercased().hasPrefix("commit "), words[1].wholeMatch(of: /[0-9a-fA-F]{4,64}/) != nil {
+            return "commit `\(words[1].prefix(12))`"
+        }
+        let text = oneLine(source).replacingOccurrences(of: "`", with: "'")
+        return "\"\(text.count > 80 ? String(text.prefix(80)) + "…" : text)\""
+    }
+
     private static func capped(_ text: String, tail: String, limit: Int = bodyLimit) -> String {
         let room = limit - tail.utf8.count - 100
         var text = text
@@ -163,7 +193,7 @@ public enum CommentRenderer {
             if opened { text += closing }
         }
         if omitted > 0 {
-            text += "\n\n**\(omitted) more findings didn't fit here.** They are listed in PR Patrol."
+            text += "\n\n**\(omitted) more entries didn't fit here.** They are listed in PR Patrol."
         }
         return capped(text, tail: tail)
     }
