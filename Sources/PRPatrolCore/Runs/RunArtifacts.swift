@@ -29,6 +29,7 @@ public struct RunMeta: Codable, Equatable, Sendable {
 /// The permanent copy of a run under `runs/` (SPEC §3).
 public struct RunArtifacts: Sendable {
     public static let findingsPath = "\(WorktreeManager.scratch)/findings.json"
+    public static let briefPath = "\(WorktreeManager.scratch)/brief.json"
     static let promptPath = "\(WorktreeManager.scratch)/prompt.md"
 
     public let directory: URL
@@ -53,12 +54,14 @@ public struct RunArtifacts: Sendable {
         let source = SafeDirectory(worktree)
         let destination = SafeDirectory(directory)
         // Copied by name: the listing below stops at a limit, which the agent's own files can use up.
-        if let findings = try? source.read(Self.findingsPath, limit: Self.fileLimit) {
-            try destination.write(redactor.redact(findings), to: "findings.json", permissions: 0o600)
+        for name in ["findings.json", "brief.json"] {
+            if let data = try? source.read("\(WorktreeManager.scratch)/\(name)", limit: Self.fileLimit) {
+                try destination.write(redactor.redact(data), to: name, permissions: 0o600)
+            }
         }
         for path in try source.files(under: WorktreeManager.scratch) {
             let name = String(path.dropFirst(WorktreeManager.scratch.count + 1))
-            if name == "findings.json" { continue }
+            if name == "findings.json" || name == "brief.json" { continue }
             let isOurs = name == "prompt.md" || name.hasPrefix("context/")
             if isOurs, !beforeLaunch { continue }
             let data: Data
@@ -75,12 +78,12 @@ public struct RunArtifacts: Sendable {
         }
     }
 
-    /// Puts a run's prompt, context and findings back into a worktree.
+    /// Puts a run's prompt, context, findings and brief back into a worktree.
     public func restore(into worktree: URL) throws {
         let source = SafeDirectory(directory)
         let destination = SafeDirectory(worktree)
         try destination.remove(WorktreeManager.scratch)
-        for path in ["prompt.md", "findings.json"] + (try source.files(under: "context")) {
+        for path in ["prompt.md", "findings.json", "brief.json"] + (try source.files(under: "context")) {
             guard let data = try source.read(path, limit: Self.contextLimit) else { continue }
             try destination.write(data, to: "\(WorktreeManager.scratch)/\(path)")
         }
@@ -114,6 +117,7 @@ public struct RunArtifacts: Sendable {
     public var meta: RunMeta? { try? read(RunMeta.self, from: "meta.json") }
 
     public var findingsData: Data? { try? SafeDirectory(directory).read("findings.json", limit: FindingsDocument.sizeLimit) }
+    public var briefData: Data? { try? SafeDirectory(directory).read("brief.json", limit: BriefDocument.sizeLimit) }
 }
 
 /// Appends session output to a file, redacting as it goes.
@@ -193,21 +197,28 @@ public final class TranscriptWriter: @unchecked Sendable {
     }
 }
 
-/// Watches a worktree's `findings.json` and reports each new version of it.
+/// Watches a worktree's `findings.json`, or another file the agent writes, and reports each new version of it.
 public actor FindingsMonitor {
     private let worktree: URL
+    private let path: String
+    private let limit: Int
     private let onChange: @Sendable (Result<Data, any Error>) async -> Void
     private var last: Data?
     private var watcher: FileWatcher?
     private var timer: Task<Void, Never>?
 
-    public init(worktree: URL, onChange: @escaping @Sendable (Result<Data, any Error>) async -> Void) {
+    public init(
+        worktree: URL, path: String = RunArtifacts.findingsPath, limit: Int = FindingsDocument.sizeLimit,
+        onChange: @escaping @Sendable (Result<Data, any Error>) async -> Void
+    ) {
         self.worktree = worktree
+        self.path = path
+        self.limit = limit
         self.onChange = onChange
     }
 
     public func start(interval: Duration = .seconds(3)) {
-        let watcher = FileWatcher(file: worktree.appending(path: RunArtifacts.findingsPath)) { [weak self] in
+        let watcher = FileWatcher(file: worktree.appending(path: path)) { [weak self] in
             Task { await self?.check() }
         }
         watcher.start()
@@ -223,12 +234,12 @@ public actor FindingsMonitor {
 
     /// Treats what is there now as already reported.
     public func prime() {
-        last = try? SafeDirectory(worktree).read(RunArtifacts.findingsPath, limit: FindingsDocument.sizeLimit)
+        last = try? SafeDirectory(worktree).read(path, limit: limit)
     }
 
     public func check() async {
         do {
-            guard let data = try SafeDirectory(worktree).read(RunArtifacts.findingsPath, limit: FindingsDocument.sizeLimit),
+            guard let data = try SafeDirectory(worktree).read(path, limit: limit),
                   data != last
             else { return }
             last = data

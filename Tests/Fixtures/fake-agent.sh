@@ -1,6 +1,6 @@
 #!/bin/bash
 # Stands in for an agent CLI in tests. Behaves like `claude`: interactive unless given -p.
-# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, fallback, none, invalid, slow, error.
+# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, fallback, none, invalid, badbrief, slow, error.
 set -eu
 
 case "${1:-}" in
@@ -36,10 +36,24 @@ file=$(head -1 .prpatrol/context/files.txt | cut -f2)
 quote=$(grep -m1 '^+[^+]' .prpatrol/context/diff.patch | cut -c2- || true)
 findings="{\"schemaVersion\":1,\"summary\":\"Looks mostly fine.\",\"findings\":[{\"id\":\"F1\",\"path\":\"$file\",\"line\":1,\"quote\":\"$quote\",\"severity\":\"high\",\"finding\":\"Something is wrong\",\"problem\":\"p\",\"consequence\":\"c\",\"recommendation\":\"r\",\"category\":\"correctness\"}],\"resolutions\":$resolutions}"
 
+brief="{\"schemaVersion\":1,\"overview\":\"Changes $file.\",\"claims\":[{\"id\":\"C1\",\"claim\":\"Changes $file\",\"source\":\"description\",\"status\":\"implemented\",\"evidence\":\"\",\"locations\":[{\"path\":\"$file\"}]},{\"id\":\"C2\",\"claim\":\"Adds tests\",\"source\":\"description\",\"status\":\"not_found\",\"evidence\":\"No test changes.\",\"locations\":[]}],\"unclaimed\":[],\"map\":[{\"id\":\"G1\",\"title\":\"The change\",\"order\":1,\"skimmable\":false,\"note\":\"n\",\"locations\":[{\"path\":\"$file\"}]}],\"verify\":[],\"questions\":[],\"split\":null}"
+
 write_findings() {
     printf '%s' "$1" > .prpatrol/findings.tmp
     mv .prpatrol/findings.tmp .prpatrol/findings.json
 }
+
+# A brief only when the prompt asks for one, first, as the contract says. `badbrief` writes an invalid one.
+if grep -q '^## Change Brief' .prpatrol/prompt.md 2>/dev/null; then
+    case "$mode" in
+    fallback | none | error) ;;
+    badbrief) printf '%s' '{"schemaVersion":1,"overview":""}' > .prpatrol/brief.json ;;
+    *)
+        printf '%s' "$brief" > .prpatrol/brief.tmp
+        mv .prpatrol/brief.tmp .prpatrol/brief.json
+        ;;
+    esac
+fi
 
 if [ -z "$headless" ]; then
     echo "ready${resumed:+ (resumed $session)}"
@@ -55,12 +69,14 @@ emit "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"mo
 emit "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Reviewing\"}]}}"
 result="Done."
 case "$mode" in
-ok) write_findings "$findings" ;;
+ok | badbrief) write_findings "$findings" ;;
 clean) write_findings '{"schemaVersion":1,"summary":"Nothing to report.","findings":[],"resolutions":[]}' ;;
 fallback)
     escaped=${findings//\\/\\\\}
     escaped=${escaped//\"/\\\"}
-    result="Here they are.\\n\`\`\`prpatrol-findings\\n$escaped\\n\`\`\`"
+    briefEscaped=${brief//\\/\\\\}
+    briefEscaped=${briefEscaped//\"/\\\"}
+    result="Here they are.\\n\`\`\`prpatrol-brief\\n$briefEscaped\\n\`\`\`\\n\`\`\`prpatrol-findings\\n$escaped\\n\`\`\`"
     ;;
 invalid) write_findings '{"schemaVersion":1}' ;;
 slow) exec sleep 30 ;;

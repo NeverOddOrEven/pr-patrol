@@ -1,6 +1,7 @@
 # PR Patrol — Change Brief
 
-Status: **Phase 1 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline); Phase 2 next.**
+Status: **Phases 1–2 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file
+and contract v6); Phase 3 next.**
 Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. Written against `8e6d639` on `main`, on branch
 `change-brief-plan`; rebased onto `941f2ff` for the build. Queue Autopilot (proposal 1) had landed only its Phase 1 by
 then (`deb5785`, `941f2ff`: SPEC, baseline and verified agent flags, no code), so its contract v5, migration v13,
@@ -437,6 +438,21 @@ never touch the real `~/PRPatrol/state.sqlite` before they are on `main` next to
 pull request is the owner's own, so posting brief sections and split proposals (someone else's pull requests only)
 can't be tried live from this account.
 
+## Phase 2 results (2026-12-08)
+- A location may leave out its lines, meaning every change the pull request makes to the file. The design only had
+  line ranges; whole-file entries suit the map, whose groups are often whole files. SPEC §7.2 says so, and the
+  contract tells the agent.
+- Migration v14 holds the run columns and `briefViews` only. `heldPosts` isn't on `main`, so accepting `splitProposal`
+  and `askFirst` waits for the Ready to Post foundation (Phase 4, its own migration).
+- Ids are compared in upper case, so a split naming `g1` finds the group `G1`. Enumerated values accept any case,
+  spaces or hyphens (`Not Found`, `public api`).
+- The headless fallback reads the tagged block only when `brief.json` is missing, as for findings. A brief arriving
+  while the run goes on updates the record in place; the launch now sets `running` in place too, rather than saving
+  a copy read before an await, which could have undone a brief update.
+- The harness editor has the switch, and its closing text and Preview follow it.
+- The fake agent writes a brief when the prompt asks for one (`badbrief` writes an invalid one; `fallback` puts it
+  in the final message).
+
 ## Phases
 1. **Plan, spec and verification.** Done 2026-12-08.
    - Confirm the numbers (How to start the build).
@@ -446,7 +462,7 @@ can't be tried live from this account.
      and description edit work with the token setup uses, and which fine-grained permissions they need.
    - Baseline from `state.sqlite`: the share of approved pull requests reviewed at their final head, and the time from
      eligible to approval for pull requests over 600 changed lines.
-2. **Brief file and contract.**
+2. **Brief file and contract.** Done 2026-12-08.
    - `commits.json`
    - `BriefDocument`, `BriefParser` and `BriefMap`
    - contract v6

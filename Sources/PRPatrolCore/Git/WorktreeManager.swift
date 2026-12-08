@@ -93,6 +93,8 @@ public struct WorktreeManager: Sendable {
         try directory.write(try encoder.encode(dismissed), to: "\(Self.scratch)/context/dismissed.json")
         try directory.write(try await diff([]), to: "\(Self.scratch)/context/diff.patch")
         try directory.write(try await diff(["--name-status"]), to: "\(Self.scratch)/context/files.txt")
+        let commits = await CommitsContext.read(git: git, gitDirectory: mirror, from: context.mergeBase, to: context.headSha)
+        try directory.write(try encoder.encode(commits), to: "\(Self.scratch)/context/commits.json")
 
         // A tracked `.prpatrol` would otherwise show as deleted.
         let tracked = try await git.run(["ls-files", "-z", "--", Self.scratch], in: worktree)

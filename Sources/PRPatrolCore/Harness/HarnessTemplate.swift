@@ -21,7 +21,7 @@ public enum HarnessTemplate: String, CaseIterable, Identifiable, Sendable {
         case .recheckEarlierFindings:
             Harness(
                 id: id, name: name, description: "Only confirms or rejects fixes to earlier findings, after a push",
-                body: Self.recheckBody
+                body: Self.recheckBody, brief: false
             )
         }
     }

@@ -27,6 +27,8 @@ struct RunOptionsSheet: View {
     @State private var excluded: Set<String> = []
     /// Nil follows the repository.
     @State private var stackAware: Bool?
+    /// Nil follows the harness.
+    @State private var brief: Bool?
 
     private var repository: RepositoryConfig? {
         let key = model.overviews.first { $0.id == request.prKey }?.pr.repoKey
@@ -116,6 +118,17 @@ struct RunOptionsSheet: View {
                         }
                         .help("Show the review the pull requests stacked on this one, and post what they fix as fixed later in the stack.")
                     }
+                    if let harness = harnesses.first(where: { $0.id == chosenHarness }) {
+                        if harness.id == HarnessTemplate.recheckID {
+                            LabeledContent { Text("Off") } label: { label("Change Brief", "a re-check never writes one") }
+                        } else {
+                            Toggle(isOn: Binding(get: { harness.writesBrief(chosen: brief) }, set: { brief = $0 })) {
+                                label("Change Brief", brief != nil ? "chosen here" : "from the harness")
+                            }
+                            .help("Have the review first write a brief: the description's claims checked against the code, a reading map, "
+                                + "what to verify yourself, questions for the author and, when worth it, a proposed split.")
+                        }
+                    }
                 }
             } footer: {
                 if onBranch {
@@ -160,10 +173,10 @@ struct RunOptionsSheet: View {
         .frame(width: 560, height: 620)
         .onAppear(perform: applySeed)
         .task { await model.detectTools() }
-        .task(id: BriefingKey(harness: chosenHarness, settings: settings, excluded: excluded, stackAware: stackAware)) {
+        .task(id: BriefingKey(harness: chosenHarness, settings: settings, excluded: excluded, stackAware: stackAware, brief: brief)) {
             guard !onBranch, let harness = harnesses.first(where: { $0.id == chosenHarness }) else { briefing = nil; return }
             briefing = await model.briefing(
-                prKey: request.prKey, harness: harness, settings: settings, excluded: excluded, stackAware: stackAware
+                prKey: request.prKey, harness: harness, settings: settings, excluded: excluded, stackAware: stackAware, brief: brief
             )
         }
         .toolbar {
@@ -174,7 +187,9 @@ struct RunOptionsSheet: View {
                     if onBranch {
                         model.startOnBranch(request.prKey, kind: request.kind, overrides: overrides)
                     } else {
-                        model.review(request.prKey, harness: harnessID, overrides: overrides, excluding: excluded, stackAware: stackAware)
+                        model.review(
+                            request.prKey, harness: harnessID, overrides: overrides, excluding: excluded, stackAware: stackAware, brief: brief
+                        )
                     }
                 }
                 .disabled(problem != nil)
@@ -203,6 +218,7 @@ struct RunOptionsSheet: View {
         context = seed.overrides.orchestrator?.context
         excluded = Set(seed.excludedInstructions)
         stackAware = seed.stackAware
+        brief = seed.brief
     }
 
     private struct BriefingKey: Equatable {
@@ -214,10 +230,12 @@ struct RunOptionsSheet: View {
         var context: String
         var excluded: Set<String>
         var stackAware: Bool?
+        var brief: Bool?
 
-        init(harness: String, settings: ResolvedSettings, excluded: Set<String>, stackAware: Bool?) {
+        init(harness: String, settings: ResolvedSettings, excluded: Set<String>, stackAware: Bool?, brief: Bool?) {
             self.excluded = excluded
             self.stackAware = stackAware
+            self.brief = brief
             self.harness = harness
             agent = settings.agent.value
             mode = settings.mode.value

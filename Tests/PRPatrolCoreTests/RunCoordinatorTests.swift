@@ -238,6 +238,70 @@ private func contents(_ url: URL) -> String {
         #expect(run.status == .findingsReady, "\(run.error ?? "")")
     }
 
+    @Test func aReviewWritesABriefThatIsKeptAndSummedUp() async throws {
+        let world = try await RunWorld()
+        let id = try await world.headless()
+        let run = try await world.wait(id)
+        try await world.idle()
+        #expect(run.status == .findingsReady, "\(run.error ?? "")")
+        #expect(run.brief == true && run.briefState == .valid)
+        #expect(run.claimsNotFound == 1 && run.claimsPartial == 0 && run.splitProposed == false)
+        let directory = world.directory(id)
+        #expect(contents(directory.appending(path: "prompt.md")).contains("## Change Brief"))
+        #expect(contents(directory.appending(path: "context/commits.json")).contains("PR 1"))
+        #expect(RunArtifacts(directory).briefData != nil)
+        let snapshot = try #require(await world.coordinator.brief(runID: id))
+        #expect(snapshot.document?.notFound.map(\.claim) == ["Adds tests"])
+    }
+
+    @Test func aBriefSwitchedOffIsNeitherAskedForNorWatched() async throws {
+        let world = try await RunWorld()
+        let request = RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless), brief: false)
+        let id = try await world.coordinator.start(request).runID
+        let run = try await world.wait(id)
+        try await world.idle()
+        #expect(run.status == .findingsReady, "\(run.error ?? "")")
+        #expect(run.brief == false && run.briefState == nil)
+        #expect(!contents(world.directory(id).appending(path: "prompt.md")).contains("Change Brief"))
+        #expect(await world.coordinator.brief(runID: id) == nil)
+    }
+
+    @Test func aRecheckWritesNoBriefEvenWhenOneIsChosen() async throws {
+        let world = try await RunWorld()
+        let request = RunRequest(
+            prKey: world.key(), harnessID: HarnessTemplate.recheckID, overrides: SettingsOverride(mode: .headless), brief: true
+        )
+        let id = try await world.coordinator.start(request).runID
+        let run = try await world.wait(id)
+        try await world.idle()
+        #expect(run.brief == false)
+        #expect(!contents(world.directory(id).appending(path: "prompt.md")).contains("Change Brief"))
+    }
+
+    @Test func aHeadlessBriefCanComeInTheFinalMessage() async throws {
+        let world = try await RunWorld()
+        try await world.fake("fallback")
+        let id = try await world.headless()
+        let run = try await world.wait(id)
+        try await world.idle()
+        #expect(run.status == .findingsReady, "\(run.error ?? "")")
+        #expect(run.briefState == .valid && run.claimsNotFound == 1)
+        #expect(RunArtifacts(world.directory(id)).briefData != nil)
+    }
+
+    @Test func aBadBriefNeverHoldsUpTheFindings() async throws {
+        let world = try await RunWorld()
+        try await world.fake("badbrief")
+        let id = try await world.headless()
+        let run = try await world.wait(id)
+        try await world.idle()
+        #expect(run.status == .findingsReady, "\(run.error ?? "")")
+        #expect(run.briefState == .invalid && run.claimsNotFound == nil)
+        let snapshot = try #require(await world.coordinator.brief(runID: id))
+        #expect(snapshot.document == nil)
+        #expect(snapshot.problem?.contains("missing \"claims\"") == true, "\(snapshot.problem ?? "nil")")
+    }
+
     @Test(arguments: [("none", "without writing findings"), ("invalid", "missing \"summary\""), ("error", "The model is unavailable.")])
     func failuresSayWhy(mode: String, reason: String) async throws {
         let world = try await RunWorld()

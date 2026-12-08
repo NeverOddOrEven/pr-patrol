@@ -10,16 +10,19 @@ public struct RunRequest: Sendable {
     public var excludedInstructions: [String]
     /// Whether to tell the review about the PR's stack; nil follows the repository.
     public var stackAware: Bool?
+    /// Whether the review writes a Change Brief; nil follows the harness.
+    public var brief: Bool?
 
     public init(
         prKey: String, harnessID: String? = nil, overrides: SettingsOverride = SettingsOverride(), excludedInstructions: [String] = [],
-        stackAware: Bool? = nil
+        stackAware: Bool? = nil, brief: Bool? = nil
     ) {
         self.prKey = prKey
         self.harnessID = harnessID
         self.overrides = overrides
         self.excludedInstructions = excludedInstructions
         self.stackAware = stackAware
+        self.brief = brief
     }
 }
 
@@ -33,7 +36,7 @@ extension RunRequest {
         overrides.postMode = run.postMode
         self.init(
             prKey: run.prKey, harnessID: run.harnessId, overrides: overrides, excludedInstructions: run.excludedInstructions ?? [],
-            stackAware: run.stackAware
+            stackAware: run.stackAware, brief: run.brief
         )
     }
 }
@@ -261,10 +264,35 @@ public struct FindingsSnapshot: Equatable, Sendable {
     }
 }
 
+/// The latest `brief.json` of a run, or why it can't be used.
+public struct BriefSnapshot: Equatable, Sendable {
+    public var runID: String
+    public var prKey: String
+    public var document: BriefDocument?
+    public var problem: String?
+
+    public init(runID: String, prKey: String, document: BriefDocument? = nil, problem: String? = nil) {
+        self.runID = runID
+        self.prKey = prKey
+        self.document = document
+        self.problem = problem
+    }
+
+    static func read(_ result: Result<Data, any Error>, runID: String, prKey: String) -> BriefSnapshot {
+        do {
+            return BriefSnapshot(runID: runID, prKey: prKey, document: try BriefParser.parse(try result.get()))
+        } catch {
+            return BriefSnapshot(runID: runID, prKey: prKey, problem: error.localizedDescription)
+        }
+    }
+}
+
 public enum RunUpdate: Sendable {
     /// Runs or open sessions changed.
     case changed
     case findings(FindingsSnapshot)
+    /// A new version of a run's Change Brief.
+    case brief(BriefSnapshot)
     case event(prKey: String, PatrolEvent)
     /// Progress from a headless run.
     case output(runID: String, text: String)

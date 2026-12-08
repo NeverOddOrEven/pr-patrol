@@ -43,10 +43,13 @@ public actor RunCoordinator {
         var started = false
         var process: SpawnedProcess?
         var monitor: FindingsMonitor?
+        /// Watches `brief.json`, for a review that writes one.
+        var briefMonitor: FindingsMonitor?
         var worktree: URL?
         var fingerprint: String?
         var redactor = Redactor()
         var findings: FindingsSnapshot?
+        var brief: BriefSnapshot?
         /// How a resumed run stood, which it returns to if nothing new comes of it.
         var restoredStatus: RunStatus?
         /// For a session on the branch: the head of each pull request it may push to, on GitHub, when it started.
@@ -137,6 +140,15 @@ public actor RunCoordinator {
         return Self.snapshot(.success(data), runID: runID, prKey: run.prKey)
     }
 
+    /// The Change Brief of a run, live or from its saved copy. Nil when none has arrived.
+    public func brief(runID: String) async -> BriefSnapshot? {
+        if let live = sessions.values.first(where: { $0.runID == runID })?.brief { return live }
+        guard let run = try? await state.run(runID), let ref = try? await state.pr(run.prKey)?.ref,
+              let data = RunArtifacts(dependencies.paths.runDirectory(for: ref, runID: runID)).briefData
+        else { return nil }
+        return BriefSnapshot.read(.success(data), runID: runID, prKey: run.prKey)
+    }
+
     private static func snapshot(_ result: Result<Data, any Error>, runID: String, prKey: String) -> FindingsSnapshot {
         do {
             return FindingsSnapshot(runID: runID, prKey: prKey, document: try FindingsParser.parse(try result.get()))
@@ -198,6 +210,7 @@ public actor RunCoordinator {
             return try await prepare(request, runID: runID, record: &record)
         } catch {
             await sessions[request.prKey]?.monitor?.stop()
+            await sessions[request.prKey]?.briefMonitor?.stop()
             sessions[request.prKey] = nil
             if var failed = record {
                 failed.status = error is CancellationError ? .cancelled : .failed
@@ -249,6 +262,8 @@ public actor RunCoordinator {
         run.overrides = request.overrides
         run.excludedInstructions = request.excludedInstructions.isEmpty ? nil : request.excludedInstructions.sorted()
         run.stackAware = request.stackAware ?? repository.stackAware
+        run.brief = harness.writesBrief(chosen: request.brief)
+        if run.brief == true { run.briefState = BriefState.none }
         record = run
         try await state.save(run)
         emit(.changed)
@@ -285,7 +300,7 @@ public actor RunCoordinator {
         let prompt = PromptRenderer.render(harness, .init(
             repository: pr.repo, number: pr.number, worktree: prepared.url.path,
             baseSha: prepared.fetched.baseSha, mergeBase: prepared.fetched.mergeBase,
-            headSha: prepared.fetched.headSha, mode: mode, stack: prepared.stack
+            headSha: prepared.fetched.headSha, mode: mode, stack: prepared.stack, brief: run.brief == true
         ))
         try worktree.write(Data(prompt.utf8), to: RunArtifacts.promptPath)
         let resolved = config.permissions(for: repository)
@@ -350,7 +365,7 @@ public actor RunCoordinator {
         if let fingerprint { _ = try? await state.modifyRun(runID) { $0.fingerprint = fingerprint } }
         sessions[pr.key]?.redactor = redactor
         sessions[pr.key]?.started = true
-        await watch(prKey: pr.key, runID: runID, worktree: prepared.url)
+        await watch(prKey: pr.key, runID: runID, worktree: prepared.url, brief: run.brief == true)
         emit(.changed)
 
         if mode == .interactive {
@@ -425,7 +440,8 @@ public actor RunCoordinator {
                 of: pr.ref.repo, from: prepared.fetched.mergeBase, to: prepared.fetched.headSha
             )
             sessions[run.prKey]?.findings = artifacts.findingsData.map { Self.snapshot(.success($0), runID: runID, prKey: run.prKey) }
-            await watch(prKey: run.prKey, runID: runID, worktree: prepared.url, ignoringCurrent: true)
+            sessions[run.prKey]?.brief = artifacts.briefData.map { BriefSnapshot.read(.success($0), runID: runID, prKey: run.prKey) }
+            await watch(prKey: run.prKey, runID: runID, worktree: prepared.url, brief: run.brief == true, ignoringCurrent: true)
             emit(.changed)
             return TerminalLaunch(
                 runID: runID, prKey: run.prKey, executable: location.path, arguments: arguments,
@@ -865,13 +881,35 @@ public actor RunCoordinator {
 
     // MARK: Findings
 
-    private func watch(prKey: String, runID: String, worktree: URL, ignoringCurrent: Bool = false) async {
+    private func watch(prKey: String, runID: String, worktree: URL, brief: Bool, ignoringCurrent: Bool = false) async {
         let monitor = FindingsMonitor(worktree: worktree) { [weak self] result in
             await self?.received(result, prKey: prKey, runID: runID)
         }
         sessions[prKey]?.monitor = monitor
         if ignoringCurrent { await monitor.prime() }
         await monitor.start()
+        guard brief else { return }
+        let briefMonitor = FindingsMonitor(worktree: worktree, path: RunArtifacts.briefPath, limit: BriefDocument.sizeLimit) { [weak self] result in
+            await self?.receivedBrief(result, prKey: prKey, runID: runID)
+        }
+        sessions[prKey]?.briefMonitor = briefMonitor
+        if ignoringCurrent { await briefMonitor.prime() }
+        await briefMonitor.start()
+    }
+
+    /// Each version of the brief is kept and summed up as it comes, headless or not: it is read while the review runs.
+    /// A bad one never holds up the findings.
+    private func receivedBrief(_ result: Result<Data, any Error>, prKey: String, runID: String) async {
+        guard let session = sessions[prKey], session.runID == runID else { return }
+        let redacted = result.map { session.redactor.redact($0) }
+        let snapshot = BriefSnapshot.read(redacted, runID: runID, prKey: prKey)
+        sessions[prKey]?.brief = snapshot
+        if case .success(let data) = redacted, let ref = try? await state.pr(prKey)?.ref {
+            try? SafeDirectory(dependencies.paths.runDirectory(for: ref, runID: runID)).write(data, to: "brief.json", permissions: 0o600)
+        }
+        _ = try? await state.modifyRun(runID) { $0.noteBrief(snapshot.document) }
+        emit(.brief(snapshot))
+        emit(.changed)
     }
 
     private func received(_ result: Result<Data, any Error>, prKey: String, runID: String) async {
@@ -968,9 +1006,7 @@ public actor RunCoordinator {
                 }
             }
             sessions[prKey]?.process = process
-            if var run = try? await state.run(runID) {
-                run.status = .running
-                try? await state.save(run)
+            if (try? await state.modifyRun(runID, { $0.status = .running })) != nil {
                 emit(.changed)
             }
             // Cancelled while the record was being written.
@@ -1014,6 +1050,12 @@ public actor RunCoordinator {
     ) async {
         guard let session = sessions[prKey], let worktree = session.worktree else { return }
         await session.monitor?.check()
+        await session.briefMonitor?.check()
+        if let monitor = session.briefMonitor, sessions[prKey]?.brief == nil, let message = outcome.finalMessage,
+           let block = FindingsParser.fencedBlock(in: message, tag: BriefParser.fenceTag) {
+            try? SafeDirectory(worktree).write(Data(block.utf8), to: RunArtifacts.briefPath)
+            await monitor.check()
+        }
         if sessions[prKey]?.findings == nil, let message = outcome.finalMessage,
            let block = FindingsParser.fencedBlock(in: message) {
             try? SafeDirectory(worktree).write(Data(block.utf8), to: RunArtifacts.findingsPath)
@@ -1056,6 +1098,7 @@ public actor RunCoordinator {
             return
         }
         await session.monitor?.check()
+        await session.briefMonitor?.check()
         let prKey = session.prKey
         let run = try? await state.run(runID)
         var status: RunStatus
@@ -1086,6 +1129,7 @@ public actor RunCoordinator {
     ) async {
         guard let session = sessions[prKey] else { return }
         await session.monitor?.stop()
+        await session.briefMonitor?.stop()
         await save(prKey: prKey)
         let pr = try? await state.pr(prKey)
         let endedAt = dependencies.now()

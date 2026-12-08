@@ -49,13 +49,27 @@ public struct Harness: Equatable, Sendable, Identifiable {
     public var description: String
     public var defaults: HarnessDefaults
     public var body: String
+    /// Whether its reviews write a Change Brief. Nil, as most files leave it, means they do.
+    public var brief: Bool?
 
-    public init(id: String, name: String, description: String = "", defaults: HarnessDefaults = HarnessDefaults(), body: String) {
+    public init(
+        id: String, name: String, description: String = "", defaults: HarnessDefaults = HarnessDefaults(), body: String,
+        brief: Bool? = nil
+    ) {
         self.id = id
         self.name = name
         self.description = description
         self.defaults = defaults
         self.body = body
+        self.brief = brief
+    }
+
+    public var writesBrief: Bool { brief ?? true }
+
+    /// Whether a run with this harness writes a brief: as chosen for the run, otherwise as the harness says. A re-check
+    /// never does, whatever its file says, so that a home's existing Re-check harness needn't change.
+    public func writesBrief(chosen: Bool?) -> Bool {
+        id == HarnessTemplate.recheckID ? false : chosen ?? writesBrief
     }
 
     private struct FrontMatter: Codable {
@@ -63,9 +77,10 @@ public struct Harness: Equatable, Sendable, Identifiable {
         var name: String
         var description: String?
         var defaults: HarnessDefaults?
+        var brief: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, description, defaults
+            case id, name, description, defaults, brief
         }
 
         init(_ harness: Harness) {
@@ -73,6 +88,7 @@ public struct Harness: Equatable, Sendable, Identifiable {
             name = harness.name
             description = harness.description.isEmpty ? nil : harness.description
             defaults = harness.defaults.isEmpty ? nil : harness.defaults
+            brief = harness.brief
         }
 
         init(from decoder: any Decoder) throws {
@@ -81,6 +97,7 @@ public struct Harness: Equatable, Sendable, Identifiable {
             name = try values.decode(String.self, forKey: .name)
             description = try values.decodeIfPresent(String.self, forKey: .description)
             defaults = try values.decodeIfPresent(HarnessDefaults.self, forKey: .defaults)
+            brief = try values.decodeIfPresent(Bool.self, forKey: .brief)
         }
     }
 
@@ -111,7 +128,7 @@ public struct Harness: Equatable, Sendable, Identifiable {
         }
         self.init(
             id: decoded.id, name: decoded.name, description: decoded.description ?? "",
-            defaults: decoded.defaults ?? HarnessDefaults(), body: parts.body
+            defaults: decoded.defaults ?? HarnessDefaults(), body: parts.body, brief: decoded.brief
         )
         try validate()
     }

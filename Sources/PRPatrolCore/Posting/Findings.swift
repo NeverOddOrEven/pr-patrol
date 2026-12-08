@@ -229,7 +229,7 @@ public enum FindingsParser {
         return problems
     }
 
-    private static func describe(_ error: DecodingError) -> String {
+    static func describe(_ error: DecodingError, file: String = "findings.json") -> String {
         func location(_ path: [any CodingKey]) -> String {
             path.reduce(into: "") { result, key in
                 if let index = key.intValue {
@@ -241,19 +241,19 @@ public enum FindingsParser {
         }
         func at(_ path: [any CodingKey]) -> String {
             let text = location(path)
-            return text.isEmpty ? "findings.json" : text
+            return text.isEmpty ? file : text
         }
         switch error {
         case .keyNotFound(let key, let context): return "\(at(context.codingPath)): missing \"\(key.stringValue)\"."
         case .typeMismatch(_, let context), .valueNotFound(_, let context): return "\(at(context.codingPath)): \(context.debugDescription)"
         case .dataCorrupted(let context):
-            return context.codingPath.isEmpty ? "findings.json isn't valid JSON." : "\(at(context.codingPath)): \(context.debugDescription)."
+            return context.codingPath.isEmpty ? "\(file) isn't valid JSON." : "\(at(context.codingPath)): \(context.debugDescription)."
         @unknown default: return "\(error)"
         }
     }
 
-    /// The headless fallback: the last fenced block tagged `prpatrol-findings` in a final message.
-    public static func fencedBlock(in message: String) -> String? {
+    /// The headless fallback: the last fenced block tagged `prpatrol-findings`, or `tag`, in a final message.
+    public static func fencedBlock(in message: String, tag: String = "prpatrol-findings") -> String? {
         let lines = message.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
         var result: String?
         var fence: Substring?
@@ -273,7 +273,7 @@ public enum FindingsParser {
                 }
             } else if marker.count >= 3, Set(marker).count == 1 {
                 fence = marker
-                wanted = trimmed.dropFirst(marker.count).trimmingCharacters(in: .whitespaces) == "prpatrol-findings"
+                wanted = trimmed.dropFirst(marker.count).trimmingCharacters(in: .whitespaces) == tag
                 collected = []
             }
         }

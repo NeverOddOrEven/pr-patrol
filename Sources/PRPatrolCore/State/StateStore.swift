@@ -227,6 +227,22 @@ public actor StateStore {
                 table.column("lostReason", .text)
             }
         }
+        migrator.registerMigration("v14") { db in
+            try db.alter(table: "runs") {
+                $0.add(column: "brief", .boolean)
+                $0.add(column: "briefState", .text)
+                $0.add(column: "claimsNotFound", .integer)
+                $0.add(column: "claimsPartial", .integer)
+                $0.add(column: "splitProposed", .boolean)
+            }
+            // Which "verify yourself" items of a brief the user has opened.
+            try db.create(table: "briefViews") { table in
+                table.column("runId", .text).notNull()
+                table.column("itemId", .text).notNull()
+                table.column("seenAt", .datetime).notNull()
+                table.primaryKey(["runId", "itemId"])
+            }
+        }
         return migrator
     }
 
@@ -554,6 +570,7 @@ public actor StateStore {
             _ = try RunRecord.deleteOne(db, key: id)
             try db.execute(sql: "DELETE FROM findings WHERE runId = ? AND status != 'posted'", arguments: [id])
             try db.execute(sql: "DELETE FROM triage WHERE runId = ?", arguments: [id])
+            try db.execute(sql: "DELETE FROM briefViews WHERE runId = ?", arguments: [id])
         }
     }
 

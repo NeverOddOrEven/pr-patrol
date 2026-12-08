@@ -299,6 +299,14 @@ private struct HarnessEditor: View {
                 GridRow {
                     Text("Context")
                     SuggestionField("Inherit", text: optional(\.defaults.context), suggestions: model.knownContexts(for: agent))
+                    Text("Brief")
+                    if harness.id == HarnessTemplate.recheckID {
+                        Text("A re-check never writes one").foregroundStyle(.secondary)
+                    } else {
+                        // Off is written to the file; on is left out of it, as on is what a harness does unless it says otherwise.
+                        let brief = binding(\.brief)
+                        Toggle("Writes a Change Brief", isOn: Binding(get: { brief.wrappedValue ?? true }, set: { brief.wrappedValue = $0 ? nil : false }))
+                    }
                 }
             }
             let repeats = SuppliedText.repeats(in: (model.library.drafts[harness.id] ?? harness).body)
@@ -306,7 +314,8 @@ private struct HarnessEditor: View {
             supplied(PromptRenderer.header, sizedToText: true)
             CodeEditor(text: binding(\.body), proxy: proxy)
                 .border(.separator)
-            supplied(Self.closing).frame(minHeight: 100, maxHeight: 200)
+            supplied(Self.closing(brief: (model.library.drafts[harness.id] ?? harness).writesBrief(chosen: nil)))
+                .frame(minHeight: 100, maxHeight: 200)
             HStack {
                 Button("Find") { proxy.find(replace: false) }.keyboardShortcut("f")
                 Button("Replace") { proxy.find(replace: true) }.keyboardShortcut("f", modifiers: [.command, .option])
@@ -327,7 +336,11 @@ private struct HarnessEditor: View {
         (model.library.drafts[harness.id] ?? harness).defaults.agent ?? model.config.agents.defaultAgent
     }
 
-    private static let closing = PromptRenderer.closing(.sample)
+    private static func closing(brief: Bool) -> String {
+        var parameters = PromptRenderer.Parameters.sample
+        parameters.brief = brief
+        return PromptRenderer.closing(parameters)
+    }
 
     private func supplied(_ text: String, sizedToText: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -421,6 +434,7 @@ private struct PromptPreview: View {
     var body: some View {
         var parameters = PromptRenderer.Parameters.sample
         parameters.mode = mode
+        parameters.brief = harness.writesBrief(chosen: nil)
         let prompt = PromptRenderer.render(harness, parameters)
         return VStack(spacing: 8) {
             Picker("Mode", selection: $mode) {

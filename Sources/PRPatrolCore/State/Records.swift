@@ -180,6 +180,14 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var excludedInstructions: [String]?
     /// Whether the review was told about the PR's stack. Nil for runs made before it could be.
     public var stackAware: Bool?
+    /// Whether the review was asked for a Change Brief. Nil for runs made before it could be.
+    public var brief: Bool?
+    /// What became of the brief, as of its latest version.
+    public var briefState: BriefState?
+    /// From the latest valid brief, so that a list can show its signal without reading files.
+    public var claimsNotFound: Int?
+    public var claimsPartial: Int?
+    public var splitProposed: Bool?
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus
@@ -218,6 +226,24 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
         self.status = status
         self.startedAt = startedAt
         self.headSha = headSha
+    }
+}
+
+public enum BriefState: String, Codable, Sendable {
+    /// None has arrived yet, or none came.
+    case none
+    case valid
+    /// The latest version isn't valid; the reason is with the run's brief.
+    case invalid
+}
+
+extension RunRecord {
+    /// Records what the latest version of the run's brief came to.
+    public mutating func noteBrief(_ document: BriefDocument?) {
+        briefState = document == nil ? .invalid : .valid
+        claimsNotFound = document?.notFound.count
+        claimsPartial = document?.partial.count
+        splitProposed = document.map { $0.split != nil }
     }
 }
 

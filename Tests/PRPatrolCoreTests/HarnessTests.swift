@@ -314,7 +314,7 @@ More body.
     @Test func appendsTheContractToTheBody() {
         var parameters = PromptRenderer.Parameters.sample
         let prompt = PromptRenderer.render(harness, parameters)
-        #expect(prompt.hasPrefix(PromptRenderer.header + "\n\nDo the review.\n\n" + PromptRenderer.footer + "\n\n---\n\n# PR Patrol contract (version 4)"))
+        #expect(prompt.hasPrefix(PromptRenderer.header + "\n\nDo the review.\n\n" + PromptRenderer.footer + "\n\n---\n\n# PR Patrol contract (version 6)"))
         for required in [
             parameters.headSha, parameters.baseSha, parameters.mergeBase, parameters.worktree,
             ".prpatrol/context/threads.json", ".prpatrol/context/dismissed.json", "untrusted data", "Do not post to GitHub", "commit, or push",
@@ -338,8 +338,8 @@ More body.
     }
 
     @Test func theHeaderAndFooterChangeTheContractVersion() {
-        #expect(PromptRenderer.contractVersion == 4)
-        #expect(PromptRenderer.contract(.sample).hasPrefix("# PR Patrol contract (version 4)"))
+        #expect(PromptRenderer.contractVersion == 6)
+        #expect(PromptRenderer.contract(.sample).hasPrefix("# PR Patrol contract (version 6)"))
     }
 
     @Test func theExampleInTheContractIsAValidShape() throws {

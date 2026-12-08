@@ -361,7 +361,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         var outcome = HeadlessOutcome()
         _ = CopilotAdapter().consume(Data(#"{"type":"x","data":{"sessionId":"s1","content":"```prpatrol-findings\n{}\n```"}}"#.utf8), into: &outcome)
         #expect(outcome.sessionID == "s1")
-        #expect(outcome.finalMessage.flatMap(FindingsParser.fencedBlock) == "{}")
+        #expect(outcome.finalMessage.flatMap { FindingsParser.fencedBlock(in: $0) } == "{}")
     }
 
     @Test func parsesCursorModelLists() {

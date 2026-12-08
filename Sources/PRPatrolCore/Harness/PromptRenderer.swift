@@ -1,7 +1,7 @@
 /// Builds `.prpatrol/prompt.md`: the app's header, the harness body, the app's footer, then its contract (SPEC §7.2).
 public enum PromptRenderer {
     /// Bumped whenever the contract, header or footer changes.
-    public static let contractVersion = 4
+    public static let contractVersion = 6
 
     /// What the session is told when it starts.
     public static let initialPrompt = "Read .prpatrol/prompt.md and follow it exactly."
@@ -16,10 +16,13 @@ public enum PromptRenderer {
         public var mode: SessionMode
         /// The stack the pull request is in, when the review is to know about it.
         public var stack: StackContext?
+        /// Whether the review writes a Change Brief.
+        public var brief: Bool
 
         public init(
             repository: String, number: Int, worktree: String,
-            baseSha: String, mergeBase: String, headSha: String, mode: SessionMode, stack: StackContext? = nil
+            baseSha: String, mergeBase: String, headSha: String, mode: SessionMode, stack: StackContext? = nil,
+            brief: Bool = true
         ) {
             self.repository = repository
             self.number = number
@@ -29,6 +32,7 @@ public enum PromptRenderer {
             self.headSha = headSha
             self.mode = mode
             self.stack = stack
+            self.brief = brief
         }
 
         /// Stand-in values for previewing a harness.
@@ -74,7 +78,9 @@ public enum PromptRenderer {
         - Repository `\(p.repository)`, pull request #\(p.number).
         - Worktree: `\(p.worktree)`, checked out at the head commit `\(p.headSha)`.
         - Base commit `\(p.baseSha)`; merge base `\(p.mergeBase)`. The change under review is merge base to head.
-        - `.prpatrol/context/pr.json`: title, author, description and commit ids.
+        - `.prpatrol/context/pr.json`: title, author, labels and description.
+        - `.prpatrol/context/commits.json`: the pull request's commits, oldest first, each with its `id`, `author`,
+          `date` and full `message`. Its `note` says what was left out or cut short, if anything.
         - `.prpatrol/context/diff.patch`: the diff. `.prpatrol/context/files.txt`: the changed files.
         - `.prpatrol/context/threads.json`: existing review threads you may care about, including resolved ones.
           Do not report an issue that a thread with `"origin": "prpatrol"` already covers. Speak to the open
@@ -95,7 +101,7 @@ public enum PromptRenderer {
         - **Do not post to GitHub.** PR Patrol posts. If anything above says to post to the pull request,
           write the findings file instead.
         - You don't need GitHub access: what you need is in `.prpatrol/context/`.
-
+        \(p.brief ? briefSection(p) : "")
         ## Findings file
 
         Only after adjudication is complete, write `.prpatrol/findings.json`. Write a temporary file in
@@ -140,6 +146,80 @@ public enum PromptRenderer {
         - `quote` is required: the exact text of the anchored lines. PR Patrol uses it to correct line numbers.
         - `suggestion`, when present, replaces the anchored lines exactly. It is only valid on the `RIGHT` side.
         - Use empty arrays when there are no findings or resolutions.
+
+        """
+    }
+
+    static func briefSection(_ p: Parameters) -> String {
+        let fallback = p.mode == .headless
+            ? "\nIf you cannot write the file, end your final message with the same JSON in a fenced block tagged `prpatrol-brief`, before the findings block.\n"
+            : ""
+        return """
+
+        ## Change Brief
+
+        Once you have read the context, and before you start reviewing, write `.prpatrol/brief.json` for the
+        human reviewer. Write a temporary file in `.prpatrol/` and rename it into place. Writing it again later
+        replaces the previous version. The brief is a reading aid, not a verdict: your review still covers the
+        whole diff, whatever the brief says.
+        \(fallback)
+        ```json
+        {
+          "schemaVersion": 1,
+          "overview": "two or three sentences: what this pull request does",
+          "claims": [
+            {
+              "id": "C1",
+              "claim": "a change the description or a commit message says the pull request makes",
+              "source": "description | commit <id>",
+              "status": "implemented | partial | not_found",
+              "evidence": "where it is done, or what is missing",
+              "locations": [{ "path": "src/x.ts", "startLine": 10, "line": 42, "side": "RIGHT" }]
+            }
+          ],
+          "unclaimed": [{ "id": "U1", "change": "something the code does that nothing mentions", "locations": [] }],
+          "map": [
+            {
+              "id": "G1",
+              "title": "short name of one concern",
+              "order": 1,
+              "skimmable": false,
+              "note": "what to read it for, or why it can be skimmed",
+              "locations": [{ "path": "src/x.ts", "side": "RIGHT" }]
+            }
+          ],
+          "verify": [
+            {
+              "id": "V1",
+              "what": "the place, and the question the reviewer has to settle there",
+              "why": "security | migration | public_api | concurrency | other",
+              "locations": []
+            }
+          ],
+          "questions": [{ "id": "Q1", "question": "for the author", "locations": [] }],
+          "split": null
+        }
+        ```
+
+        - `claims`: every change the description or a commit message (`commits.json`) says the pull request
+          makes. Judge each from the code, never from another description or message, and give the evidence.
+        - `unclaimed`: what the code changes that neither the description nor a commit message mentions.
+        - `map`: group every hunk of the diff by concern, and number the groups in the order to read them
+          (`order` 1, 2, 3 and so on). Mark generated, mechanical and rename-only groups `skimmable` and say why
+          in `note`; for the others, say in `note` what to read for.
+        - `verify`: the three to five places where a human's judgement matters most.
+        - `questions`: only what the code and the context can't answer.
+        - `split`: leave it `null` unless the pull request holds concerns that could be reviewed and merged
+          separately, in order, each building and passing its tests on its own, and splitting it would make it
+          materially easier to review. Size alone isn't a reason. Otherwise give
+          `{"reason": "one or two sentences", "parts": [{"title": "...", "groups": ["G1", "G3"], "summary": "one line"}], "prompt": "..."}`:
+          two parts or more from the bottom of the stack up, each naming the `map` groups it holds (a group goes
+          in one part), and `prompt`, a short instruction for the author's agent to carry the split out, with no
+          more detail than an agent needs.
+        - Locations: `path` relative to the repository root; `line` and `startLine` as for findings, or leave
+          both out to mean every change the pull request makes to the file.
+        - Ids: `C1`, `C2` and so on for claims, `U` for unclaimed changes, `G` for map groups, `V` for verify and
+          `Q` for questions. Use empty arrays where there is nothing to say.
 
         """
     }

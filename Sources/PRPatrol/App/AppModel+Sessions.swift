@@ -64,6 +64,9 @@ extension AppModel {
                     await reload()
                 case .findings(let snapshot):
                     received(snapshot)
+                case .brief(let snapshot):
+                    briefs[snapshot.runID] = snapshot
+                    runsRevision += 1
                 case .event(let prKey, let event):
                     notify(event, prKey: prKey)
                 case .output(let runID, let text):
@@ -95,10 +98,11 @@ extension AppModel {
 
     func review(
         _ prKey: String, harness: String? = nil, overrides: SettingsOverride = SettingsOverride(), excluding excluded: Set<String> = [],
-        stackAware: Bool? = nil
+        stackAware: Bool? = nil, brief: Bool? = nil
     ) {
         start(RunRequest(
-            prKey: prKey, harnessID: harness, overrides: overrides, excludedInstructions: excluded.sorted(), stackAware: stackAware
+            prKey: prKey, harnessID: harness, overrides: overrides, excludedInstructions: excluded.sorted(), stackAware: stackAware,
+            brief: brief
         ))
     }
 
@@ -449,7 +453,8 @@ extension AppModel {
 
     /// What a review of this PR would be told, from what the last poll saw of it.
     func briefing(
-        prKey: String, harness: Harness, settings: ResolvedSettings, excluded: Set<String> = [], stackAware: Bool? = nil
+        prKey: String, harness: Harness, settings: ResolvedSettings, excluded: Set<String> = [], stackAware: Bool? = nil,
+        brief: Bool? = nil
     ) async -> ReviewBriefing? {
         guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr else { return nil }
         let globs = repository(for: pr)?.instructionExcludes ?? []
@@ -457,7 +462,7 @@ extension AppModel {
         return await BriefingBuilder.make(
             pr: pr, harness: harness, settings: settings, config: config, paths: paths, mirrors: services.mirrors,
             listedModels: detectedAgents[settings.agent.value]?.capabilities.models ?? [],
-            excluding: .init(paths: excluded, globs: globs), stack: aware ? stackRequest(for: pr)?.preview : nil
+            excluding: .init(paths: excluded, globs: globs), stack: aware ? stackRequest(for: pr)?.preview : nil, brief: brief
         )
     }
 
