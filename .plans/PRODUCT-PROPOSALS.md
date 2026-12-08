@@ -116,13 +116,13 @@ So the prompt becomes header + body + footer + `---` + contract.
 
   Both read-only editors are greyed: muted text on a secondary background. Each is labelled "Supplied by PR Patrol · not editable". Text stays selectable for copying. Find/Replace acts on the body only.
   - `CodeEditor` gains an `isEditable` flag.
-- **Existing harnesses on disk** may already repeat the header or footer, such as your custom one and a seeded "Deep review". The rule is a whitespace-normalised match: a body that starts with the header or ends with the footer gets a banner in the editor, "This harness repeats text PR Patrol now supplies", with **Remove**. Remove strips the match into the draft for you to save. Nothing is rewritten on disk without that click. Until then, the repeated text is merely duplicated in the prompt. The same check runs on pasted and imported harnesses.
+- **Existing harnesses on disk** may already repeat the header or footer, such as your custom one and a seeded "Deep review". The check is a whitespace-normalised match: a body that starts with the header or ends with the footer. The footer match also accepts the variant "…write the findings file as described below.", which is how your own custom harness ends (on its own line, after a fenced block). A seeded "Deep review" ends with the shipped wording at the end of its §5 paragraph. A match shows a banner in the editor, "This harness repeats text PR Patrol now supplies", with **Remove**. Remove strips the match into the draft for you to save. Nothing is rewritten on disk without that click. Until then, the repeated text is merely duplicated in the prompt. The same check runs on pasted and imported harnesses.
 - **SPEC.md §7.1–7.2:** a harness is the middle of the prompt, and PR Patrol supplies the opening, the closing line and the contract. The editor shows all three, read-only around the body.
 - **Tests** (`HarnessTests.swift`, `StackReviewTests.swift`):
   - Prompt order.
   - Contract v4.
   - Templates no longer contain the header or footer.
-  - Detection and removal of a repeated header or footer, including whitespace variants and a body that only mentions the phrase mid-text.
+  - Detection and removal of a repeated header or footer, including whitespace variants, the "as described below" variant, and a body that only mentions the phrase mid-text.
 
 **Verify** by running the app:
 - Open Review Harnesses and check the three-part layout and that the greyed parts reject typing.
