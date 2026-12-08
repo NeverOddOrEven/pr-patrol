@@ -135,6 +135,8 @@ More body.
         #expect(runs["same-file"]! == ("careful", "after"))
         #expect(runs["older-file"]! == ("careful", "older"))
         #expect(runs["other"]! == ("other", "before"))
+        #expect(try await state.hasRuns(harnessID: "careful"))
+        #expect(try await !state.hasRuns(harnessID: "deep"))
     }
 
     @Test func listsBrokenFilesWithTheReason() throws {

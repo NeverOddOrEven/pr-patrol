@@ -498,9 +498,14 @@ private struct HarnessIdentitySheet: View {
     @State private var id = ""
     /// A new harness's id follows its name until the id is typed in.
     @State private var idTyped = false
+    @State private var renameInFlight = false
 
     private var renaming: String? {
         if case .rename(let id) = purpose { id } else { nil }
+    }
+
+    private var savedName: String? {
+        renaming.flatMap { id in model.library.entries.first { $0.id == id }?.name }
     }
 
     private var current: (name: String, id: String) {
@@ -530,9 +535,13 @@ private struct HarnessIdentitySheet: View {
         if idLocked {
             return "Re-check finds this harness by its id, so the id stays \(id). Duplicate it to have a copy under another id."
         }
+        let savesName = savedName.map { $0 != name.trimmingCharacters(in: .whitespaces) } == true
+            ? " The name is saved to the file, even if the editor has other unsaved changes." : ""
         if let renaming, renaming != id {
             return "\(renaming).md becomes \(id).md. The default harness, repository settings and run history that name \(renaming) move to \(id)."
+                + savesName
         }
+        if !savesName.isEmpty { return String(savesName.dropFirst()) }
         return "The file name: harnesses/\(id.isEmpty ? "…" : id).md."
     }
 
@@ -564,7 +573,7 @@ private struct HarnessIdentitySheet: View {
                 Button(cancelTitle, role: .cancel) { cancel.map { $0() } ?? dismiss() }.keyboardShortcut(.cancelAction)
                 Button(renaming == nil ? "Add" : "Rename") { commit() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(problem != nil || unchanged)
+                    .disabled(problem != nil || unchanged || renameInFlight)
             }
         }
         .padding()
@@ -590,7 +599,13 @@ private struct HarnessIdentitySheet: View {
             library.create(harness)
             guard library.failure == nil else { return }
         case .rename(let old):
-            guard model.renameHarness(old, to: id, name: name) else { return }
+            let id = id
+            renameInFlight = true
+            Task {
+                if await model.renameHarness(old, to: id, name: name) { dismiss() }
+                renameInFlight = false
+            }
+            return
         }
         dismiss()
     }

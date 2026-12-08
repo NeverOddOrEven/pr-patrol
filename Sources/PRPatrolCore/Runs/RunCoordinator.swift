@@ -53,6 +53,8 @@ public actor RunCoordinator {
         var startHeads: [String: String] = [:]
         /// For a pull request held by a Fix Stack session started on another: that one's key.
         var heldBy: String?
+        /// For a review: nil until its harness is chosen.
+        var harnessID: String?
     }
 
     /// Everything a headless run needs once it has a slot.
@@ -118,6 +120,12 @@ public actor RunCoordinator {
 
     public func busyPRs() -> Set<String> {
         Set(sessions.keys)
+    }
+
+    /// Whether a review that is preparing, queued or running may use the harness. Such a run saves its whole record
+    /// again later, so renaming the harness under it would bring back the old id.
+    public func harnessInUse(_ id: String) -> Bool {
+        sessions.values.contains { $0.kind == .review && ($0.harnessID == nil || $0.harnessID == id) }
     }
 
     /// The findings of a run, live or from its saved copy.
@@ -207,6 +215,7 @@ public actor RunCoordinator {
         let (config, pr, repository) = (target.config, target.pr, target.repository)
         let harnesses = HarnessStore(paths: dependencies.paths)
         let harnessID = request.harnessID ?? config.defaultHarness(for: repository)
+        sessions[pr.key]?.harnessID = harnessID
         guard repository.harnesses.isEmpty || repository.harnesses.contains(harnessID) else {
             if request.harnessID == nil, repository.defaultHarness == nil {
                 throw RunError(
@@ -365,6 +374,7 @@ public actor RunCoordinator {
     public func resume(runID: String) async throws -> TerminalLaunch {
         guard var run = try await state.run(runID) else { throw RunError("That run is no longer known.") }
         try reserve(run.prKey, runID: runID, mode: .interactive)
+        sessions[run.prKey]?.harnessID = run.harnessId
         do {
             guard let sessionID = run.sessionId else { throw RunError("That run has no session to continue.") }
             let target = try await target(run.prKey)

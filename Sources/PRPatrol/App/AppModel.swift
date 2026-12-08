@@ -455,7 +455,8 @@ final class AppModel {
 
     // MARK: Configuration
 
-    func update(_ change: @escaping @Sendable (inout Config) -> Void) {
+    /// `failure` leads the message shown when the save fails.
+    func update(failure: String? = nil, _ change: @escaping @Sendable (inout Config) -> Void) {
         savesInFlight += 1
         Task {
             do {
@@ -463,7 +464,7 @@ final class AppModel {
             } catch {
                 // Drops the value a control showed ahead of the save.
                 configState = await store.current
-                await fail(error.localizedDescription)
+                await fail([failure, error.localizedDescription].compactMap { $0 }.joined(separator: " "))
             }
             savesInFlight -= 1
             if savesInFlight == 0 {
@@ -683,14 +684,24 @@ extension AppModel {
     }
 
     /// Renames a harness, and moves the settings and run history that name it to the new id.
-    func renameHarness(_ id: String, to newID: String, name: String) -> Bool {
+    func renameHarness(_ id: String, to newID: String, name: String) async -> Bool {
+        if newID != id {
+            if await services?.runs.harnessInUse(id) == true {
+                library.failure = "A review using \(id) is starting, queued or running. Rename it once that review ends."
+                return false
+            }
+            if (try? await services?.state.hasRuns(harnessID: newID)) == true {
+                library.failure = "Run history from a removed harness already uses the id \(newID). Choose another id."
+                return false
+            }
+        }
         let shaBefore = try? library.store.sha256(of: id)
         guard library.rename(id, to: newID, name: name) else { return false }
         let shaAfter = try? library.store.sha256(of: newID)
         let config = config
         if newID != id, config.review.defaultHarness == id
             || config.repositories.contains(where: { $0.defaultHarness == id || $0.harnesses.contains(id) }) {
-            update { config in
+            update(failure: "The harness is now \(newID), but the settings that name \(id) couldn't be changed to match:") { config in
                 if config.review.defaultHarness == id { config.review.defaultHarness = newID }
                 for index in config.repositories.indices {
                     if config.repositories[index].defaultHarness == id { config.repositories[index].defaultHarness = newID }
