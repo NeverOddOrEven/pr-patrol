@@ -52,11 +52,19 @@ struct BatchSheet: View {
     @State private var harnessID = ""
     @State private var agent: AgentKind?
     @State private var postMode: PostMode = .triage
+    @State private var chosen: Set<String>
+
+    init(request: BatchRequest) {
+        self.request = request
+        _chosen = State(initialValue: Set(request.isStack ? request.choices.filter(\.chosen).map(\.key) : request.prKeys))
+    }
 
     private var harnesses: [Harness] { model.library.entries.compactMap(\.harness) }
 
+    private var reviewed: [String] { request.prKeys.filter(chosen.contains) }
+
     private var summary: String {
-        let count = request.prKeys.count
+        let count = reviewed.count
         let what = count == 1 ? "1 pull request" : "\(count) pull requests"
         return request.isStack
             ? "\(what) in this stack will be reviewed in the background, a few at a time. Each review is shown the pull requests stacked above it."
@@ -88,14 +96,34 @@ struct BatchSheet: View {
             if postMode == .comment {
                 Text("Findings will be posted to GitHub without you reading them first.").foregroundStyle(.orange)
             }
-            Section("Pull requests") {
-                ForEach(request.prKeys, id: \.self) { key in
-                    Text(title(key)).lineLimit(1)
+            if request.isStack {
+                Section {
+                    ForEach(request.choices) { choice in
+                        Toggle(isOn: Binding(
+                            get: { chosen.contains(choice.key) },
+                            set: { if $0 { chosen.insert(choice.key) } else { chosen.remove(choice.key) } }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(title(choice.key)).lineLimit(1)
+                                if let note = choice.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Pull requests")
+                } footer: {
+                    Text("Approved pull requests aren't chosen to start with. Each one left out still reaches the others' reviews as part of the stack.")
+                }
+            } else {
+                Section("Pull requests") {
+                    ForEach(request.prKeys, id: \.self) { key in
+                        Text(title(key)).lineLimit(1)
+                    }
                 }
             }
             if !request.skipped.isEmpty {
                 Section {
-                    ForEach(request.skipped, id: \.key) { item in
+                    ForEach(request.skipped) { item in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title(item.key)).lineLimit(1)
                             Text(item.reason).font(.caption).foregroundStyle(.secondary)
@@ -113,14 +141,15 @@ struct BatchSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button(request.prKeys.count == 1 ? "Review" : "Review \(request.prKeys.count)") {
+                Button(reviewed.count == 1 ? "Review" : "Review \(reviewed.count)") {
                     dismiss()
                     model.reviewBatch(BatchReview(
-                        prKeys: request.prKeys, harnessID: harnessID.isEmpty ? nil : harnessID, agent: agent, postMode: postMode,
+                        prKeys: reviewed, harnessID: harnessID.isEmpty ? nil : harnessID, agent: agent, postMode: postMode,
                         // Review Stack says each review is shown the stack, whatever the repository's own setting.
                         stackAware: request.isStack ? true : nil
                     ))
                 }
+                .disabled(reviewed.isEmpty)
             }
         }
     }

@@ -37,26 +37,51 @@ public struct PRStack: Equatable, Sendable, Identifiable {
         return depth
     }
 
-    /// What Review Stack would do: the members that would be reviewed, from the bottom up, and the rest with why not.
-    /// Only open, eligible pull requests are reviewed; the others still reach each review as context.
-    public func reviewPlan(among overviews: [PROverview]) -> (review: [String], skipped: [(key: String, reason: String)]) {
+    /// What Review Stack offers: each open, eligible member, from the bottom up, chosen to start with unless it is
+    /// approved; and the rest, with why not. Those still reach each review as context.
+    public func reviewPlan(among overviews: [PROverview]) -> StackPlan {
+        plan(among: overviews) { overview in
+            let pr = overview.pr
+            if !pr.eligible { return .skipped(pr.exclusion.map { "not eligible: \($0)" } ?? "not eligible") }
+            return Approval.mark(overview) == nil ? .chosen(nil) : .offered("Approved")
+        }
+    }
+
+    /// What Fix Stack offers: each open member, chosen to start with when it has open feedback. One without can still be
+    /// chosen, for a fix that belongs in it.
+    public func fixPlan(among overviews: [PROverview]) -> StackPlan {
+        plan(among: overviews) { overview in
+            let pr = overview.pr
+            let open = FeedbackContext.openFeedback(in: pr.detail)
+            if open > 0 { return .chosen(open == 1 ? "1 open comment" : "\(open) open comments") }
+            // A poll reads the discussion only of pull requests that are eligible or have tracked threads.
+            return .offered(pr.detail == nil || !pr.eligible ? "Feedback not read yet" : "No open feedback")
+        }
+    }
+
+    private enum Offer {
+        case chosen(String?), offered(String), skipped(String)
+    }
+
+    private func plan(among overviews: [PROverview], offer: (PROverview) -> Offer) -> StackPlan {
         let byKey = Dictionary(overviews.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var review: [String] = []
-        var skipped: [(key: String, reason: String)] = []
+        var plan = StackPlan()
         for member in members {
-            guard let pr = byKey[member.key]?.pr else {
-                skipped.append((member.key, "not known"))
+            guard let overview = byKey[member.key] else {
+                plan.skipped.append(.init(key: member.key, reason: "not known"))
                 continue
             }
-            if pr.state != .open {
-                skipped.append((member.key, "not open"))
-            } else if !pr.eligible {
-                skipped.append((member.key, pr.exclusion.map { "not eligible: \($0)" } ?? "not eligible"))
-            } else {
-                review.append(member.key)
+            guard overview.pr.state == .open else {
+                plan.skipped.append(.init(key: member.key, reason: "not open"))
+                continue
+            }
+            switch offer(overview) {
+            case .chosen(let note): plan.choices.append(.init(key: member.key, chosen: true, note: note))
+            case .offered(let note): plan.choices.append(.init(key: member.key, chosen: false, note: note))
+            case .skipped(let reason): plan.skipped.append(.init(key: member.key, reason: reason))
             }
         }
-        return (review, skipped)
+        return plan
     }
 
     /// "Stacked on #12, with #14 on top of it", for a tooltip.
@@ -76,6 +101,29 @@ public struct PRStack: Equatable, Sendable, Identifiable {
         }
         return parts.joined(separator: ". ") + "."
     }
+}
+
+/// The members of a stack that Review Stack or Fix Stack offers, each chosen or not to start with, and the rest.
+public struct StackPlan: Equatable, Sendable {
+    public struct Choice: Equatable, Sendable, Identifiable {
+        public var key: String
+        public var chosen: Bool
+        /// Said beside it, such as why it isn't chosen to start with.
+        public var note: String?
+        public var id: String { key }
+    }
+
+    public struct Skipped: Equatable, Sendable, Identifiable {
+        public var key: String
+        public var reason: String
+        public var id: String { key }
+    }
+
+    /// From the bottom up.
+    public var choices: [Choice] = []
+    public var skipped: [Skipped] = []
+
+    public var chosen: [String] { choices.filter(\.chosen).map(\.key) }
 }
 
 public enum PRStacks {

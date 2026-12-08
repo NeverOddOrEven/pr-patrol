@@ -11,8 +11,11 @@ struct FixItRequest: Identifiable {
 /// Pull requests picked for a batch review.
 struct BatchRequest: Identifiable {
     var prKeys: [String]
+    /// For Review Stack: whether each of `prKeys` is chosen to start with, and what to say beside it. A batch of
+    /// selected pull requests reviews them all.
+    var choices: [StackPlan.Choice] = []
     /// For Review Stack: the stack's other members, and why each isn't reviewed.
-    var skipped: [(key: String, reason: String)] = []
+    var skipped: [StackPlan.Skipped] = []
     var isStack = false
     var id: String { prKeys.joined(separator: ",") }
 }
@@ -82,15 +85,16 @@ extension AppModel {
         batchRequest = BatchRequest(prKeys: keys)
     }
 
-    /// Confirms a review of each eligible pull request in a stack, saying which are left out and why.
+    /// Offers a review of each eligible pull request in a stack, the approved ones not chosen to start with, saying
+    /// which are left out and why.
     func showStackReview(_ stack: PRStack) {
         let plan = stack.reviewPlan(among: overviews)
-        guard !plan.review.isEmpty else {
+        guard !plan.choices.isEmpty else {
             Task { await fail("No pull request in this stack is eligible for review.") }
             return
         }
         showMainWindow?()
-        batchRequest = BatchRequest(prKeys: plan.review, skipped: plan.skipped, isStack: true)
+        batchRequest = BatchRequest(prKeys: plan.choices.map(\.key), choices: plan.choices, skipped: plan.skipped, isStack: true)
     }
 
     /// Starts each in the background. A pull request that already has a session is left alone.

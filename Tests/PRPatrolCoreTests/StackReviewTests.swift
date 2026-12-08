@@ -224,8 +224,39 @@ func stackedPR(_ number: Int, head: String, base: String = "main", owner: String
         let overviews = prs.map { PROverview(pr: $0, unseen: [], latestRun: nil, trackedThreads: []) }
         let stack = try #require(PRStacks.find(in: prs).first)
         let plan = stack.reviewPlan(among: overviews)
-        #expect(plan.review == [prs[0].key, prs[2].key])
+        #expect(plan.choices.map(\.key) == [prs[0].key, prs[2].key])
+        #expect(plan.chosen == [prs[0].key, prs[2].key])
         #expect(plan.skipped.map(\.key) == [prs[1].key])
         #expect(plan.skipped.map(\.reason) == ["not eligible: missing label ready for review"])
+    }
+
+    @Test func anApprovedMemberIsOfferedButNotChosen() throws {
+        var prs = [stackedPR(1, head: "a"), stackedPR(2, head: "b", base: "a"), stackedPR(3, head: "c", base: "b")]
+        // Mine, approved by its reviewers; someone else's, approved by me.
+        prs[0].isMine = true
+        prs[0].reviewDecision = "APPROVED"
+        prs[1].detail = PullRequestDetail(number: 2, reviews: [
+            SubmittedReview(id: "r", databaseId: 1, author: "me", body: "", state: "APPROVED", submittedAt: Date(), url: ""),
+        ])
+        let overviews = prs.map { PROverview(pr: $0, unseen: [], latestRun: nil, trackedThreads: [], viewer: "me") }
+        let plan = try #require(PRStacks.find(in: prs).first).reviewPlan(among: overviews)
+        #expect(plan.choices.map(\.chosen) == [false, false, true])
+        #expect(plan.choices.map(\.note) == ["Approved", "Approved", nil])
+        #expect(plan.chosen == [prs[2].key])
+    }
+
+    @Test func fixStackChoosesTheMembersWithOpenFeedbackAndOffersTheRest() throws {
+        var prs = [stackedPR(1, head: "a"), stackedPR(2, head: "b", base: "a"), stackedPR(3, head: "c", base: "b")]
+        let open = ReviewThread(id: "T", isResolved: false, isOutdated: false, path: "a.txt", line: 1, comments: [])
+        prs[0].detail = PullRequestDetail(number: 1, threads: [open, open])
+        prs[1].detail = PullRequestDetail(number: 2)
+        prs[2].state = .merged
+        let overviews = prs.map { PROverview(pr: $0, unseen: [], latestRun: nil, trackedThreads: []) }
+        let plan = try #require(PRStacks.find(in: prs.map { var pr = $0; pr.state = .open; return pr }).first)
+            .fixPlan(among: overviews)
+        #expect(plan.choices.map(\.key) == [prs[0].key, prs[1].key])
+        #expect(plan.choices.map(\.chosen) == [true, false])
+        #expect(plan.choices.map(\.note) == ["2 open comments", "No open feedback"])
+        #expect(plan.skipped.map(\.reason) == ["not open"])
     }
 }
