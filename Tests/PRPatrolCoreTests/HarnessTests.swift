@@ -111,6 +111,92 @@ More body.
             try template.harness(id: "x", name: "X").validate()
         }
     }
+
+    @Test func templatesLeaveTheHeaderAndFooterToPRPatrol() {
+        for template in HarnessTemplate.allCases {
+            let body = template.harness(id: "x", name: "X").body
+            #expect(!SuppliedText.repeats(in: body).any, "\(template.title)")
+            #expect(!body.contains("# Review this pull request"), "\(template.title)")
+            #expect(!body.contains("orchestrator"), "\(template.title)")
+            #expect(!body.contains("findings file"), "\(template.title)")
+        }
+        let reconcile = HarnessTemplate.reconcileThenAdjudicate.harness(id: "x", name: "X").body
+        #expect(reconcile.hasSuffix("Show me the adjudicated list and wait if I want to discuss it.\n"))
+        #expect(HarnessTemplate.recheckEarlierFindings.harness(id: "x", name: "X").body.hasPrefix("## Re-check earlier findings only\n"))
+    }
+}
+
+@Suite struct SuppliedTextTests {
+    /// The seeded "Deep review" as homes made before contract 4 have it.
+    private let seeded = """
+        # Review this pull request
+
+        You are the orchestrator of a code review. Read `.prpatrol/context/pr.json`, `files.txt`,
+        `diff.patch` and `threads.json` before anything else.
+
+        ## 1. Independent reviews
+
+        Start three sub-agents.
+
+        ## 5. Report
+
+        Show me the adjudicated list and wait if I want to discuss it. In a session without me, or once
+        I'm satisfied, write the findings file described below.
+
+        """
+
+    @Test func findsAndRemovesTheSeededOpeningAndClosing() {
+        #expect(SuppliedText.repeats(in: seeded) == .init(header: true, footer: true))
+        let removed = SuppliedText.removing(from: seeded)
+        #expect(removed == """
+            ## 1. Independent reviews
+
+            Start three sub-agents.
+
+            ## 5. Report
+
+            Show me the adjudicated list and wait if I want to discuss it.
+
+            """)
+        #expect(!SuppliedText.repeats(in: removed).any)
+        #expect(SuppliedText.removing(from: removed) == removed)
+    }
+
+    @Test func ignoresHowTheTextIsWrappedAndIndented() {
+        let body = "\n  # Review   this pull request\nYou are the orchestrator of a code review.\tRead `.prpatrol/context/pr.json`,\n"
+            + "`files.txt`, `diff.patch` and `threads.json` before anything else.\nCheck it.\r\nIn a session without me, or once I\u{2019}m\n\n"
+            + "  satisfied, write the findings file described below.  \n\n"
+        #expect(SuppliedText.repeats(in: body) == .init(header: true, footer: true))
+        #expect(SuppliedText.removing(from: body) == "Check it.\n")
+    }
+
+    @Test func acceptsTheAsDescribedBelowVariantOnItsOwnLineAfterAFence() {
+        let body = "## Output\n\n```\nexample\n```\n\nIn a session without me, or once I'm satisfied, write the findings file as described below.\n"
+        #expect(SuppliedText.repeats(in: body) == .init(header: false, footer: true))
+        #expect(SuppliedText.removing(from: body) == "## Output\n\n```\nexample\n```\n")
+    }
+
+    @Test func leavesTheTextAloneWhereItIsOnlyMentionedMidBody() {
+        let body = """
+            ## Steps
+
+            Do not start with "# Review this pull request You are the orchestrator of a code review." again.
+            In a session without me, or once I'm satisfied, write the findings file described below.
+            Then stop.
+
+            """
+        #expect(!SuppliedText.repeats(in: body).any)
+        #expect(SuppliedText.removing(from: body) == body)
+        let partial = "# Review this pull request\n\nYou are the orchestrator of a code review.\n\nThen write the findings file described below.\n"
+        #expect(!SuppliedText.repeats(in: partial).any)
+    }
+
+    @Test func aBodyThatIsOnlyTheSuppliedTextBecomesEmpty() {
+        let body = PromptRenderer.header + "\n\n" + PromptRenderer.footer + "\n"
+        #expect(SuppliedText.repeats(in: body) == .init(header: true, footer: true))
+        #expect(SuppliedText.removing(from: body) == "")
+        #expect(SuppliedText.repeats(in: PromptRenderer.footer) == .init(header: false, footer: true))
+    }
 }
 
 @Suite struct RecheckHarnessTests {
@@ -120,7 +206,7 @@ More body.
         #expect(harness.body.contains("`resolutions`"))
         #expect(harness.body.contains("empty list"))
         let prompt = PromptRenderer.render(harness, .sample)
-        #expect(prompt.contains("# Re-check earlier findings"))
+        #expect(prompt.contains("## Re-check earlier findings only"))
         #expect(prompt.contains("# PR Patrol contract (version \(PromptRenderer.contractVersion))"))
         #expect(prompt.contains("\"resolutions\""))
     }
@@ -163,7 +249,7 @@ More body.
     @Test func appendsTheContractToTheBody() {
         var parameters = PromptRenderer.Parameters.sample
         let prompt = PromptRenderer.render(harness, parameters)
-        #expect(prompt.hasPrefix("Do the review.\n\n---\n\n# PR Patrol contract (version 3)"))
+        #expect(prompt.hasPrefix(PromptRenderer.header + "\n\nDo the review.\n\n" + PromptRenderer.footer + "\n\n---\n\n# PR Patrol contract (version 4)"))
         for required in [
             parameters.headSha, parameters.baseSha, parameters.mergeBase, parameters.worktree,
             ".prpatrol/context/threads.json", ".prpatrol/context/dismissed.json", "untrusted data", "Do not post to GitHub", "commit, or push",
@@ -174,6 +260,21 @@ More body.
         #expect(!prompt.contains("prpatrol-findings"))
         parameters.mode = .headless
         #expect(PromptRenderer.render(harness, parameters).contains("prpatrol-findings"))
+    }
+
+    @Test func theHeaderBodyFooterAndContractComeInThatOrderOnce() throws {
+        let prompt = PromptRenderer.render(harness, .sample)
+        let pieces = [PromptRenderer.header, "Do the review.", PromptRenderer.footer, "\n---\n", "# PR Patrol contract"]
+        let starts = try pieces.map { try #require(prompt.range(of: $0)).lowerBound }
+        #expect(starts == starts.sorted())
+        #expect(prompt.components(separatedBy: "# Review this pull request").count == 2)
+        #expect(prompt.components(separatedBy: PromptRenderer.footer).count == 2)
+        #expect(prompt.hasSuffix(PromptRenderer.closing(.sample)))
+    }
+
+    @Test func theHeaderAndFooterChangeTheContractVersion() {
+        #expect(PromptRenderer.contractVersion == 4)
+        #expect(PromptRenderer.contract(.sample).hasPrefix("# PR Patrol contract (version 4)"))
     }
 
     @Test func theExampleInTheContractIsAValidShape() throws {

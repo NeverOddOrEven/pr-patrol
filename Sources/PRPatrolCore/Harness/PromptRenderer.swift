@@ -1,7 +1,7 @@
-/// Builds `.prpatrol/prompt.md`: the harness body followed by the app's own contract (SPEC §7.2).
+/// Builds `.prpatrol/prompt.md`: the app's header, the harness body, the app's footer, then its contract (SPEC §7.2).
 public enum PromptRenderer {
-    /// Bumped whenever the contract changes.
-    public static let contractVersion = 3
+    /// Bumped whenever the contract, header or footer changes.
+    public static let contractVersion = 4
 
     /// What the session is told when it starts.
     public static let initialPrompt = "Read .prpatrol/prompt.md and follow it exactly."
@@ -39,9 +39,25 @@ public enum PromptRenderer {
         )
     }
 
+    /// The opening every prompt starts with, ahead of the harness body.
+    public static let header = """
+        # Review this pull request
+
+        You are the orchestrator of a code review. Read `.prpatrol/context/pr.json`, `files.txt`,
+        `diff.patch` and `threads.json` before anything else.
+        """
+
+    /// The line every prompt has after the harness body.
+    public static let footer = "In a session without me, or once I'm satisfied, write the findings file described below."
+
     public static func render(_ harness: Harness, _ parameters: Parameters) -> String {
         let body = harness.body.trimmingCharacters(in: .newlines)
-        return "\(body)\n\n---\n\n\(contract(parameters))"
+        return "\(header)\n\n\(body)\n\n\(closing(parameters))"
+    }
+
+    /// Everything after the harness body: the footer, then the contract.
+    public static func closing(_ parameters: Parameters) -> String {
+        "\(footer)\n\n---\n\n\(contract(parameters))"
     }
 
     public static func contract(_ p: Parameters) -> String {

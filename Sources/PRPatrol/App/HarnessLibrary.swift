@@ -56,7 +56,7 @@ final class HarnessLibrary {
             let name = template?.title ?? "New harness"
             let id = try store.unusedID(for: name)
             let harness = template?.harness(id: id, name: name)
-                ?? Harness(id: id, name: name, body: "# Review this pull request\n\n")
+                ?? Harness(id: id, name: name, body: "## How to review\n\n")
             try store.create(harness)
             return harness
         }

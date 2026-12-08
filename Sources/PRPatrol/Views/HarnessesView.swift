@@ -256,8 +256,12 @@ private struct HarnessEditor: View {
                     SuggestionField("Inherit", text: optional(\.defaults.context), suggestions: model.knownContexts(for: agent))
                 }
             }
+            let repeats = SuppliedText.repeats(in: (model.library.drafts[harness.id] ?? harness).body)
+            if repeats.any { repeatsBanner(repeats) }
+            supplied(PromptRenderer.header, sizedToText: true)
             CodeEditor(text: binding(\.body), proxy: proxy)
                 .border(.separator)
+            supplied(Self.closing).frame(minHeight: 100, maxHeight: 200)
             HStack {
                 Button("Find") { proxy.find(replace: false) }.keyboardShortcut("f")
                 Button("Replace") { proxy.find(replace: true) }.keyboardShortcut("f", modifiers: [.command, .option])
@@ -276,6 +280,35 @@ private struct HarnessEditor: View {
 
     private var agent: AgentKind {
         (model.library.drafts[harness.id] ?? harness).defaults.agent ?? model.config.agents.defaultAgent
+    }
+
+    private static let closing = PromptRenderer.closing(.sample)
+
+    private func supplied(_ text: String, sizedToText: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Supplied by PR Patrol · not editable").font(.caption).foregroundStyle(.secondary)
+            CodeEditor(text: .constant(text), isEditable: false, sizedToText: sizedToText)
+                .border(.separator)
+        }
+    }
+
+    private func repeatsBanner(_ repeats: SuppliedText.Repeats) -> some View {
+        let parts = [repeats.header ? "opening" : nil, repeats.footer ? "closing line" : nil].compactMap { $0 }
+        return HStack {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+            VStack(alignment: .leading) {
+                Text("This harness repeats text PR Patrol now supplies")
+                Text("Its \(parts.joined(separator: " and ")) will be in the prompt twice until you remove \(parts.count == 1 ? "it" : "them").")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Remove") {
+                binding(\.body).wrappedValue = SuppliedText.removing(from: (model.library.drafts[harness.id] ?? harness).body)
+            }
+            .help("Take the repeated text out of the body. Save to keep the change.")
+        }
+        .padding(8)
+        .background(.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -350,7 +383,7 @@ private struct PromptPreview: View {
             .fixedSize()
             CodeEditor(text: .constant(prompt)).border(.separator)
             HStack {
-                Text("Sample pull request. The contract at the end is added by PR Patrol.").foregroundStyle(.secondary)
+                Text("Sample pull request. The opening, the closing line and the contract are added by PR Patrol.").foregroundStyle(.secondary)
                 Spacer()
                 Button("Copy") {
                     NSPasteboard.general.clearContents()

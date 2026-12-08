@@ -13,25 +13,40 @@ final class CodeEditorProxy {
 }
 
 /// A monospaced plain-text editor with the system find bar and undo.
+/// Read-only, it is greyed: muted text on a secondary background, still selectable for copying.
 struct CodeEditor: NSViewRepresentable {
     @Binding var text: String
     var proxy: CodeEditorProxy?
+    var isEditable = true
+    /// Takes the height its text needs at the offered width, instead of whatever space it is given.
+    var sizedToText = false
+
+    private static let font = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+    private static let inset = NSSize(width: 4, height: 6)
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         guard let view = scroll.documentView as? NSTextView else { return scroll }
-        view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        view.font = Self.font
         view.isRichText = false
-        view.allowsUndo = true
+        view.isEditable = isEditable
+        view.isSelectable = true
+        if !isEditable {
+            view.textColor = .secondaryLabelColor
+            view.backgroundColor = .windowBackgroundColor
+            scroll.backgroundColor = .windowBackgroundColor
+        }
+        scroll.hasVerticalScroller = !sizedToText
+        view.allowsUndo = isEditable
         view.usesFindBar = true
         view.isIncrementalSearchingEnabled = true
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.isAutomaticSpellingCorrectionEnabled = false
-        view.textContainerInset = NSSize(width: 4, height: 6)
+        view.textContainerInset = Self.inset
         view.string = text
         view.delegate = context.coordinator
         proxy?.textView = view
@@ -46,6 +61,20 @@ struct CodeEditor: NSViewRepresentable {
             view.string = text
             view.undoManager?.removeAllActions()
         }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard sizedToText, let view = nsView.documentView as? NSTextView else { return nil }
+        // SwiftUI asks for a minimum size with no width; measured there, every character would wrap onto its own line.
+        let width = max(proposal.width ?? 0, 320)
+        let storage = NSTextStorage(string: text, attributes: [.font: Self.font])
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: max(width - 2 * Self.inset.width, 1), height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = view.textContainer?.lineFragmentPadding ?? 5
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        return CGSize(width: proposal.width ?? width, height: ceil(layout.usedRect(for: container).height) + 2 * Self.inset.height + 2)
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {

@@ -191,7 +191,7 @@ Precedence for agent, model, effort, context, mode, and post mode: this run, the
 
 ### Harnesses
 
-A harness is the review prompt: markdown with YAML front matter in `harnesses/<id>.md`, editable under **Review Harnesses** in the sidebar, where a star marks the one Review uses (**Make Default** changes it). PR Patrol appends its own contract (where the context files are, and the `findings.json` format), and the preview there shows the whole rendered prompt.
+A harness is the review prompt: markdown with YAML front matter in `harnesses/<id>.md`, editable under **Review Harnesses** in the sidebar, where a star marks the one Review uses (**Make Default** changes it). A harness is only the middle of the prompt: PR Patrol puts its own opening before it (you are the orchestrator; read the context files first), and after it a closing line (write the findings file) and its contract (where the context files are, and the `findings.json` format). The editor shows those greyed around the body, and the preview shows the whole rendered prompt. A harness written before PR Patrol supplied the opening and closing gets a **Remove** button that takes the repeated text out.
 
 ### GitHub access
 

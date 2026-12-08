@@ -79,10 +79,13 @@ func stackedPR(_ number: Int, head: String, base: String = "main", owner: String
         #expect(stacked.contains("Stacked on this one: #3."))
         #expect(stacked.contains("\"laterInStack\""))
         #expect(stacked.contains("\"status\": \"fixed_later\""))
-        // The section sits with the context, ahead of the rules.
+        // The section sits in the contract, after the footer, with the context and ahead of the rules.
+        let footer = try #require(stacked.range(of: PromptRenderer.footer))
         let section = try #require(stacked.range(of: "## The stack"))
         let rules = try #require(stacked.range(of: "## Rules"))
+        #expect(footer.upperBound < section.lowerBound)
         #expect(section.lowerBound < rules.lowerBound)
+        #expect(stacked.hasPrefix(PromptRenderer.header))
     }
 
     @Test func theTopOfAStackIsToldNothingIsAboveIt() throws {

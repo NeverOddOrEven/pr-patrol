@@ -30,7 +30,7 @@ public enum HarnessTemplate: String, CaseIterable, Identifiable, Sendable {
     public static let recheckID = "recheck"
 
     private static let recheckBody = """
-    # Re-check earlier findings
+    ## Re-check earlier findings only
 
     This pull request has changed since you last reviewed it. Your only job is to say whether the changes
     fixed what you reported before. Do not look for new problems.
@@ -48,11 +48,6 @@ public enum HarnessTemplate: String, CaseIterable, Identifiable, Sendable {
     """
 
     private static let reconcileBody = """
-    # Review this pull request
-
-    You are the orchestrator of a code review. Read `.prpatrol/context/pr.json`, `files.txt`,
-    `diff.patch` and `threads.json` before anything else.
-
     ## 1. Independent reviews
 
     Start three sub-agents. Give each the context files and one focus, and don't let them see
@@ -84,20 +79,15 @@ public enum HarnessTemplate: String, CaseIterable, Identifiable, Sendable {
 
     ## 5. Report
 
-    Show me the adjudicated list and wait if I want to discuss it. In a session without me, or once
-    I'm satisfied, write the findings file described below.
+    Show me the adjudicated list and wait if I want to discuss it.
 
     """
 
     private static let singleBody = """
-    # Review this pull request
-
-    Read `.prpatrol/context/pr.json`, `files.txt`, `diff.patch` and `threads.json`, then review the
-    change for correctness, security and missing tests, reading surrounding code as needed.
+    Review the change for correctness, security and missing tests, reading surrounding code as needed.
 
     Before reporting, challenge each finding: keep it only if you can point at the code that shows
-    the problem. Check whether your earlier threads have been fixed, then write the findings file
-    described below.
+    the problem. Check whether your earlier threads have been fixed.
 
     """
 }
