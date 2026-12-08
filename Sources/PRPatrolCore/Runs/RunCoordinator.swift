@@ -14,14 +14,11 @@ public actor RunCoordinator {
         public var worktrees: WorktreeManager
         public var discovery: AgentDiscovery
         public var now: @Sendable () -> Date
-        /// Who a direct rebase commits as; nil reads the user's global git configuration.
-        public var identity: (@Sendable () async -> GitIdentity)?
 
         public init(
             paths: AppPaths, state: StateStore, config: ConfigStore, clients: any GitHubClientProviding,
             tokens: any TokenProviding, shell: LoginShell, mirrors: MirrorManager, worktrees: WorktreeManager,
-            discovery: AgentDiscovery, now: @escaping @Sendable () -> Date = { Date() },
-            identity: (@Sendable () async -> GitIdentity)? = nil
+            discovery: AgentDiscovery, now: @escaping @Sendable () -> Date = { Date() }
         ) {
             self.paths = paths
             self.state = state
@@ -33,7 +30,6 @@ public actor RunCoordinator {
             self.worktrees = worktrees
             self.discovery = discovery
             self.now = now
-            self.identity = identity
         }
     }
 
@@ -53,6 +49,8 @@ public actor RunCoordinator {
         var findings: FindingsSnapshot?
         /// How a resumed run stood, which it returns to if nothing new comes of it.
         var restoredStatus: RunStatus?
+        /// For a session on the branch: the head of each pull request it may push to, on GitHub, when it started.
+        var startHeads: [String: String] = [:]
     }
 
     /// Everything a headless run needs once it has a slot.
@@ -103,7 +101,7 @@ public actor RunCoordinator {
     }
 
     public func openSessions() -> [SessionInfo] {
-        sessions.values.map { SessionInfo(runID: $0.runID, prKey: $0.prKey, mode: $0.mode, kind: $0.kind) }
+        sessions.values.map { SessionInfo(runID: $0.runID, prKey: $0.prKey, mode: $0.mode, kind: $0.kind, startHeads: $0.startHeads) }
             .sorted { $0.runID < $1.runID }
     }
 
@@ -447,29 +445,28 @@ public actor RunCoordinator {
     /// pushes it with a lease, without asking first: starting it is the go-ahead. It stops for the user on a conflict,
     /// or when the worktree holds work that isn't on GitHub. Refused when there is nowhere to push, or nothing to
     /// rebase. Otherwise as `startFix`.
-    public func startRebase(prKey: String, overrides: SettingsOverride = SettingsOverride()) async throws -> TerminalLaunch {
-        try await startOnBranch(prKey: prKey, kind: .rebase, overrides: overrides)
+    /// - Parameter onto: For a pull request stacked on one whose branch was rewritten: that one's new head, and the
+    ///   head this one was built on, so that only this one's own commits move.
+    public func startRebase(
+        prKey: String, overrides: SettingsOverride = SettingsOverride(), onto: RebaseOnto? = nil
+    ) async throws -> TerminalLaunch {
+        try await startOnBranch(prKey: prKey, kind: .rebase, overrides: overrides, onto: onto)
     }
 
-    /// Rebases the pull request's branch onto its base branch and pushes it with a lease, with git alone and no
-    /// agent. It holds the pull request's one session while it works. When the rebase takes someone's judgement
-    /// nothing is changed, and the answer says why: `startRebase` is then the way to do it.
-    public func rebaseDirectly(prKey: String, onto: RebaseOnto? = nil) async throws -> DirectRebase {
+    /// Has GitHub rebase the pull request's branch onto its base branch, as its "Update with rebase" does, so that the
+    /// approvals a push would dismiss stay. It holds the pull request's one session while it works. When it takes a
+    /// session (GitHub refuses, as it does on a conflict, or the branch worktree holds work that isn't on GitHub),
+    /// nothing is changed and the answer says why: `startRebase` is then the way to do it.
+    /// - Parameter onto: For a pull request stacked on one whose branch moved: that one's new head, and the head this
+    ///   one was built on.
+    public func rebase(prKey: String, onto: RebaseOnto? = nil) async throws -> GitHubRebase {
         let runID = "\(SessionKind.rebase.idPrefix)\(Self.makeID(dependencies.now()))"
         try reserve(prKey, runID: runID, mode: .interactive)
         sessions[prKey]?.kind = .rebase
         emit(.changed)
-        let result: Result<DirectRebase, any Error>
+        let result: Result<GitHubRebase, any Error>
         do {
-            let target = try await target(prKey)
-            let push = PushTarget.make(for: target.pr)
-            guard let destination = push.target else {
-                throw RunError("A rebase has to be pushed, and this one can't be. \(push.problem ?? "PR Patrol has nowhere to push to.")")
-            }
-            result = .success(try await dependencies.worktrees.rebaseAndPush(
-                target.pr.ref, host: target.host, baseRef: target.pr.baseRef, branch: destination.branch, pushURL: destination.url,
-                identity: dependencies.identity, onto: onto
-            ))
+            result = .success(try await rebaseOnGitHub(prKey: prKey, onto: onto))
         } catch {
             result = .failure(error)
         }
@@ -478,10 +475,42 @@ public actor RunCoordinator {
         return try result.get()
     }
 
-    /// Rebases the pull requests stacked above one that was just rebased, each onto the new head of the one below it,
-    /// parent first, pushing each as the rebase of the first was. One that takes someone's judgement, or can't be
-    /// rebased, is left as it is, and so is everything stacked on it.
-    public func rebaseAbove(prKey: String, from old: String, to new: String) async -> [StackRebaseStep] {
+    /// How long to wait, in turn, for GitHub to move a branch it has agreed to rebase.
+    static let rebasePatience: [Duration] = [.seconds(1), .seconds(2), .seconds(3), .seconds(4), .seconds(5)]
+
+    private func rebaseOnGitHub(prKey: String, onto: RebaseOnto?) async throws -> GitHubRebase {
+        let target = try await target(prKey)
+        let (pr, host) = (target.pr, target.host)
+        let before: FetchedPR
+        switch try await dependencies.worktrees.checkRebase(pr.ref, host: host, baseRef: pr.baseRef, onto: onto) {
+        case .upToDate: return .upToDate
+        case .needsSession(let why): return .needsSession(why)
+        case .ready(let fetched): before = fetched
+        }
+        let client = await dependencies.clients.client(for: host)
+        var head: String
+        do {
+            head = try await client.rebaseBranch(of: pr.ref, expectedHead: before.headSha)
+        } catch let error where GitHubRebase.isRefusal(error) {
+            return .needsSession(GitHubRebase.refusal(error))
+        }
+        for pause in Self.rebasePatience where head == before.headSha {
+            try? await Task.sleep(for: pause)
+            if let now = try? await client.headSha(of: pr.ref) { head = now }
+        }
+        let moved = head == before.headSha ? nil : head
+        let changed = await dependencies.worktrees.settleRebase(
+            pr.ref, host: host, baseRef: pr.baseRef, before: before, head: moved, onto: onto
+        )
+        return .rebased(from: before.headSha, to: moved, changed: changed)
+    }
+
+    /// Has GitHub rebase the pull requests stacked above one whose branch moved, each onto the new head of the one
+    /// below it, parent first, as `rebase` does. One already built on the new head is left alone, and so is everything
+    /// stacked on one that GitHub can't rebase, which is for a session.
+    /// - Parameter builtOn: The head a pull request's children were built on, by its key, where that isn't the head
+    ///   GitHub rebased it from: as it was when a session that pushed to it started.
+    public func rebaseAbove(prKey: String, from old: String, to new: String, builtOn: [String: String] = [:]) async -> [StackRebaseStep] {
         guard let pr = try? await state.pr(prKey), let prs = try? await state.prs(inRepo: pr.repoKey),
               let stack = PRStacks.find(in: prs).first(where: { $0.member(prKey) != nil })
         else { return [] }
@@ -490,17 +519,17 @@ public actor RunCoordinator {
         while !pending.isEmpty {
             let (key, onto) = pending.removeFirst()
             for child in stack.children(of: key) {
-                let result: Result<DirectRebase, any Error>
+                let result: Result<GitHubRebase, any Error>
                 do {
-                    result = .success(try await rebaseDirectly(prKey: child.key, onto: onto))
+                    result = .success(try await rebase(prKey: child.key, onto: onto))
                 } catch {
                     result = .failure(error)
                 }
-                let (step, next) = StackRebaseStep.after(child, result: result, onto: onto)
+                let (step, next) = StackRebaseStep.after(child, result: result, onto: onto, builtOn: builtOn[child.key])
                 steps.append(step)
                 if let next {
                     pending.append((child.key, next))
-                } else if case .stopped = step.outcome {
+                } else if step.holdsBackTheStack {
                     steps += StackRebaseStep.leftAlone(above: child, in: stack)
                 }
             }
@@ -508,19 +537,54 @@ public actor RunCoordinator {
         return steps
     }
 
+    /// After a session on the branch has ended: for each of its pull requests whose branch moved on GitHub while it
+    /// ran, has GitHub rebase the pull requests stacked on it, as `rebaseAbove` does, relative to the heads they were
+    /// built on when the session started.
+    /// - Returns: The pull requests whose branch moved, and what became of the ones above them.
+    public func rebaseAfterSession(_ session: SessionInfo) async -> (moved: [String], steps: [StackRebaseStep]) {
+        guard let first = session.startHeads.keys.first, let pr = try? await state.pr(first),
+              let prs = try? await state.prs(inRepo: pr.repoKey),
+              let stack = PRStacks.find(in: prs).first(where: { $0.member(first) != nil })
+        else { return ([], []) }
+        var now: [String: String] = [:]
+        for (key, start) in session.startHeads {
+            guard let target = try? await target(key) else { continue }
+            let client = await dependencies.clients.client(for: target.host)
+            if let head = try? await client.headSha(of: target.pr.ref), head != start { now[key] = head }
+        }
+        // Rebasing one carries everything stacked on it, moved or not.
+        func belowMoved(_ key: String) -> Bool {
+            var current = stack.member(key)?.parent
+            while let parent = current {
+                if now[parent] != nil { return true }
+                current = stack.member(parent)?.parent
+            }
+            return false
+        }
+        let moved = stack.members.map(\.key).filter { now[$0] != nil }
+        var steps: [StackRebaseStep] = []
+        for key in moved where !belowMoved(key) {
+            guard let start = session.startHeads[key], let head = now[key] else { continue }
+            steps += await rebaseAbove(prKey: key, from: start, to: head, builtOn: session.startHeads)
+        }
+        return (moved, steps)
+    }
+
     /// What a session on the branch takes from Run Options.
     public static func branchOverrides(_ overrides: SettingsOverride) -> SettingsOverride {
         SettingsOverride(agent: overrides.agent, orchestrator: overrides.orchestrator, mode: .interactive)
     }
 
-    private func startOnBranch(prKey: String, kind: SessionKind, overrides: SettingsOverride) async throws -> TerminalLaunch {
+    private func startOnBranch(
+        prKey: String, kind: SessionKind, overrides: SettingsOverride, onto: RebaseOnto? = nil
+    ) async throws -> TerminalLaunch {
         let runID = "\(kind.idPrefix)\(Self.makeID(dependencies.now()))"
         try reserve(prKey, runID: runID, mode: .interactive)
         sessions[prKey]?.kind = kind
         // Announced before the fetch and checkout, so the session can be ended while those run.
         emit(.changed)
         do {
-            return try await prepareOnBranch(prKey: prKey, runID: runID, kind: kind, overrides: overrides)
+            return try await prepareOnBranch(prKey: prKey, runID: runID, kind: kind, overrides: overrides, onto: onto)
         } catch {
             sessions[prKey] = nil
             emit(.changed)
@@ -534,7 +598,7 @@ public actor RunCoordinator {
     }
 
     private func prepareOnBranch(
-        prKey: String, runID: String, kind: SessionKind, overrides: SettingsOverride
+        prKey: String, runID: String, kind: SessionKind, overrides: SettingsOverride, onto: RebaseOnto?
     ) async throws -> TerminalLaunch {
         let target = try await target(prKey)
         let (config, pr, repository) = (target.config, target.pr, target.repository)
@@ -589,12 +653,18 @@ public actor RunCoordinator {
         }
 
         let worktree = SafeDirectory(prepared.url)
+        var stackedOn: Int?
+        if onto != nil, let prs = try? await state.prs(inRepo: pr.repoKey) {
+            let stack = PRStacks.find(in: prs).first { $0.member(prKey) != nil }
+            stackedOn = stack?.member(prKey)?.parent.flatMap { stack?.member($0)?.number }
+        }
         let prompt = BranchSessionPrompt.render(.init(
             repository: pr.repo, number: pr.number, author: pr.author, isMine: pr.isMine, viewer: viewer,
             worktree: prepared.url.path, branch: prepared.branch, tip: prepared.tip, headSha: prepared.fetched.headSha,
             mergeBase: prepared.fetched.mergeBase, containsHead: prepared.containsHead, reused: prepared.reused,
             push: push.target, pushProblem: push.problem,
-            baseRef: pr.baseRef, baseSha: prepared.fetched.baseSha, status: prepared.status
+            baseRef: pr.baseRef, baseSha: prepared.fetched.baseSha, status: prepared.status,
+            onto: onto.map { .init(onto: $0, below: stackedOn) }
         ), kind: kind)
         try worktree.write(Data(prompt.utf8), to: BranchSessionPrompt.path(for: kind))
         let resolved = config.permissions(for: repository)
@@ -632,6 +702,7 @@ public actor RunCoordinator {
         sessions[prKey]?.worktree = prepared.url
         sessions[prKey]?.redactor = redactor
         sessions[prKey]?.started = true
+        sessions[prKey]?.startHeads = [prKey: prepared.fetched.headSha]
         emit(.changed)
         return TerminalLaunch(
             runID: runID, prKey: prKey, executable: location.path, arguments: arguments, environment: environment,

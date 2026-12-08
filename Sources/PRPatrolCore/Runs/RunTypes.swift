@@ -38,73 +38,118 @@ extension RunRequest {
     }
 }
 
-/// What became of one pull request when the one it is stacked on was rebased.
+/// What became of one pull request when the branch of the one it is stacked on moved.
 public struct StackRebaseStep: Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {
-        case pushed(commits: Int)
+        /// GitHub rebased it. How its change or commit count differs from before, when it does.
+        case rebased(changed: String?)
         case upToDate
+        /// GitHub took the rebase, but the branch hadn't moved when PR Patrol last looked.
+        case pending
+        /// Nothing was changed, and it is for a session, which `onto` says how to rebase. Why, as the end of a sentence.
+        case needsSession(String)
         /// Nothing was changed. Why, as the end of a sentence.
         case stopped(String)
-        /// Not tried, because the pull request with this number, below it, stopped.
+        /// Not tried, because the pull request with this number, below it, didn't get rebased.
         case leftAlone(because: Int)
     }
 
+    public var key: String
     public var number: Int
     public var outcome: Outcome
+    /// For one handed to a session: the new head below it, and the head it was built on.
+    public var onto: RebaseOnto?
 
-    public init(number: Int, outcome: Outcome) {
+    public init(key: String, number: Int, outcome: Outcome, onto: RebaseOnto? = nil) {
+        self.key = key
         self.number = number
         self.outcome = outcome
+        self.onto = onto
     }
 
-    /// What a rebase of one stacked pull request came to, and where those stacked on it go next, if anywhere.
-    static func after(
-        _ member: PRStack.Member, result: Result<DirectRebase, any Error>, onto: RebaseOnto
-    ) -> (StackRebaseStep, RebaseOnto?) {
-        switch result {
-        case .success(.pushed(let from, let to, let commits)):
-            return (StackRebaseStep(number: member.number, outcome: .pushed(commits: commits)), RebaseOnto(new: to, old: from))
-        // Already building on it, so does everything stacked on it.
-        case .success(.upToDate):
-            return (StackRebaseStep(number: member.number, outcome: .upToDate), nil)
-        case .success(.needsSession(let why)):
-            return (StackRebaseStep(number: member.number, outcome: .stopped(why)), nil)
-        case .failure(let error as RunError) where error.activeRunID != nil:
-            return (StackRebaseStep(number: member.number, outcome: .stopped("it has a session open")), nil)
-        case .failure(let error):
-            return (StackRebaseStep(number: member.number, outcome: .stopped(error.localizedDescription)), nil)
+    /// Whether the pull requests stacked on this one are left as they are.
+    var holdsBackTheStack: Bool {
+        switch outcome {
+        case .pending, .needsSession, .stopped: true
+        case .rebased, .upToDate, .leftAlone: false
         }
     }
 
-    /// Everything stacked on `member`, which stopped.
+    /// What asking GitHub to rebase one stacked pull request came to, and where those stacked on it go next, if anywhere.
+    /// - Parameter builtOn: The head its own children were built on, when that isn't the head GitHub rebased it from.
+    static func after(
+        _ member: PRStack.Member, result: Result<GitHubRebase, any Error>, onto: RebaseOnto, builtOn: String? = nil
+    ) -> (StackRebaseStep, RebaseOnto?) {
+        func step(_ outcome: Outcome, onto: RebaseOnto? = nil) -> StackRebaseStep {
+            StackRebaseStep(key: member.key, number: member.number, outcome: outcome, onto: onto)
+        }
+        switch result {
+        case .success(.rebased(let from, let to?, let changed)):
+            return (step(.rebased(changed: changed)), RebaseOnto(new: to, old: builtOn ?? from))
+        case .success(.rebased(_, nil, _)):
+            return (step(.pending), nil)
+        // Already building on it, so does everything stacked on it.
+        case .success(.upToDate):
+            return (step(.upToDate), nil)
+        case .success(.needsSession(let why)):
+            return (step(.needsSession(why), onto: onto), nil)
+        case .failure(let error as RunError) where error.activeRunID != nil:
+            return (step(.stopped("it has a session open")), nil)
+        case .failure(let error):
+            return (step(.stopped(error.localizedDescription)), nil)
+        }
+    }
+
+    /// Everything stacked on `member`, which held them back.
     static func leftAlone(above member: PRStack.Member, in stack: PRStack) -> [StackRebaseStep] {
         var steps: [StackRebaseStep] = []
         var frontier = [member.key]
         while !frontier.isEmpty {
             let key = frontier.removeFirst()
             for child in stack.children(of: key) {
-                steps.append(StackRebaseStep(number: child.number, outcome: .leftAlone(because: member.number)))
+                steps.append(StackRebaseStep(key: child.key, number: child.number, outcome: .leftAlone(because: member.number)))
                 frontier.append(child.key)
             }
         }
         return steps
     }
 
-    /// "#13 and #14 rebased too. #15 needs you: the rebase stopped partway…", for after the first one's notice.
+    /// The ones a session is to rebase, each onto the new head below it.
+    public static func forSessions(_ steps: [StackRebaseStep]) -> [StackRebaseStep] {
+        steps.filter { if case .needsSession = $0.outcome { $0.onto != nil } else { false } }
+    }
+
+    /// "GitHub rebased #13 and #14 onto it too. #15 is for a session: …", for after the first one's notice.
     public static func summary(_ steps: [StackRebaseStep]) -> String {
         var parts: [String] = []
-        let pushed = steps.compactMap { if case .pushed = $0.outcome { $0.number } else { nil } }
-        if !pushed.isEmpty { parts.append("\(CommentRenderer.list(pushed)) rebased onto it and pushed too.") }
+        let rebased = steps.compactMap { if case .rebased = $0.outcome { $0.number } else { nil } }
+        if !rebased.isEmpty { parts.append("GitHub rebased \(CommentRenderer.list(rebased)) onto it too.") }
+        for step in steps {
+            if case .rebased(let changed?) = step.outcome {
+                parts.append("Check #\(step.number): \(changed).")
+            }
+        }
         let current = steps.compactMap { $0.outcome == .upToDate ? $0.number : nil }
         if !current.isEmpty { parts.append("\(CommentRenderer.list(current)) already built on it.") }
         for step in steps {
-            guard case .stopped(let why) = step.outcome else { continue }
             let above = steps.compactMap { other -> Int? in
                 if case .leftAlone(let because) = other.outcome, because == step.number { return other.number }
                 return nil
             }
-            parts.append("#\(step.number) wasn't rebased: \(why)."
-                + (above.isEmpty ? "" : " \(CommentRenderer.list(above)), stacked on it, \(above.count == 1 ? "was" : "were") left as \(above.count == 1 ? "it was" : "they were")."))
+            let one = above.count == 1
+            let left = above.isEmpty ? "" : " \(CommentRenderer.list(above)), stacked on it, \(one ? "was" : "were") left as \(one ? "it was" : "they were")"
+            switch step.outcome {
+            case .pending:
+                parts.append("GitHub took the rebase of #\(step.number) but hadn't moved its branch when PR Patrol last looked."
+                    + (left.isEmpty ? "" : left + "."))
+            case .needsSession(let why):
+                parts.append("#\(step.number) is for a session: \(why)."
+                    + (left.isEmpty ? "" : left + " until it is pushed."))
+            case .stopped(let why):
+                parts.append("#\(step.number) wasn't rebased: \(why)." + (left.isEmpty ? "" : left + "."))
+            case .rebased, .upToDate, .leftAlone:
+                break
+            }
         }
         return parts.joined(separator: " ")
     }
@@ -167,6 +212,9 @@ public enum SessionKind: Sendable {
     /// Works in the pull request's fix worktree, on its branch, and keeps no run record.
     public var isOnBranch: Bool { self != .review }
 
+    /// Its ending is followed by rebasing the pull requests stacked on any branch it moved: it was started to move them.
+    public var carriesTheStack: Bool { self == .rebase }
+
     var idPrefix: String {
         switch self {
         case .review: ""
@@ -182,6 +230,8 @@ public struct SessionInfo: Equatable, Sendable, Identifiable {
     public var prKey: String
     public var mode: SessionMode
     public var kind: SessionKind = .review
+    /// For a session on the branch: the head of each pull request it may push to, on GitHub, when it started.
+    public var startHeads: [String: String] = [:]
 
     public var id: String { runID }
 }

@@ -394,9 +394,9 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
 }
 
 @Suite struct NoWriteBackTests {
-    /// PR Patrol changes a branch in one way only, the rebase the user clicks Rebase for (SPEC §1): no source passes
-    /// git `commit`, and `rebase` and `push` are each passed in one place.
-    @Test func noSourceAsksGitToCommitAndOnlyTheRebaseRewritesAndPushes() throws {
+    /// PR Patrol never commits, rebases or pushes with git itself (SPEC §1): Rebase asks GitHub to do it, and anything
+    /// more is the agent's, in a session the user opens.
+    @Test func noSourceAsksGitToCommitRebaseOrPush() throws {
         let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
         var checked = 0
@@ -410,8 +410,8 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
             pushes += text.matches(of: /"push"/).map { _ in file.lastPathComponent }
         }
         #expect(checked > 30)
-        #expect(rebases == ["DirectRebase.swift"])
-        #expect(pushes == ["MirrorManager.swift"])
+        #expect(rebases.isEmpty)
+        #expect(pushes.isEmpty)
     }
 }
 

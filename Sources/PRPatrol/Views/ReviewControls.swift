@@ -68,17 +68,16 @@ struct FixFeedbackButton: View {
     }
 }
 
-/// One click rebases the PR's branch onto its base branch and pushes it with a lease: with git alone when that goes
-/// through, and otherwise in a session.
+/// One click has GitHub rebase the PR's branch onto its base branch, and a session do it when GitHub refuses.
 struct RebaseButton: View {
     @Environment(AppModel.self) private var model
     let pr: PRRecord
 
     /// Why a rebase can't be started from what is known of the pull request. Nil when it can, which includes not
-    /// knowing where the branch stands: the session finds that out.
+    /// knowing where the branch stands. GitHub's rebase needs nowhere to push to; a session that it hands over to does,
+    /// and says so when it can't start.
     static func problem(for pr: PRRecord) -> String? {
         if pr.state != .open { return "The pull request isn't open." }
-        if let problem = PushTarget.make(for: pr).problem { return "A rebase has to be pushed, and this one can't be. \(problem)" }
         if let status = pr.branchStatus, status.describes(pr), !status.needsRebase {
             return "The branch already has everything on \(pr.baseRef)."
         }
@@ -96,15 +95,16 @@ struct RebaseButton: View {
                 model.rebase(pr.key)
             }
         }
-        .help(problem ?? "Rebase this pull request's branch onto \(pr.baseRef) and push it, with a lease, in one click. "
-            + "PR Patrol runs git itself, as you, and no agent is involved. "
+        .help(problem ?? "Have GitHub rebase this pull request's branch onto \(pr.baseRef), as its Update with rebase does, "
+            + "so approvals aren't dismissed as they would be by a push. No agent is involved. "
             + (conflicts
-                ? "This one is expected to conflict, so a session opens instead, in which the agent settles it with you. "
-                : "If the rebase can't finish on its own (a conflict, commits you sign, work in the branch worktree that "
-                    + "isn't on GitHub), nothing is changed and a session opens, in which the agent does it with you. ")
+                ? "This one is expected to conflict: when GitHub refuses, nothing is changed and a session opens, in which "
+                    + "the agent settles it with you and pushes it. "
+                : "If GitHub refuses (a conflict, mostly), or the branch worktree holds work that isn't on GitHub, nothing "
+                    + "is changed and a session opens, in which the agent does it with you and pushes it. ")
             + (model.stacks[pr.key]?.children(of: pr.key).isEmpty == false
-                ? "Once it is pushed, the pull requests stacked on it are rebased onto it and pushed the same way, each onto "
-                    + "the one below; one that can't be is left as it is, with everything above it. "
+                ? "Once it is rebased, GitHub rebases the pull requests stacked on it the same way, each onto the one below; "
+                    + "one it can't is handed to a session, and the ones above it follow once that session pushes. "
                 : "")
             + "Option-click to go straight to a session, choosing the tool and model.")
         .disabled(

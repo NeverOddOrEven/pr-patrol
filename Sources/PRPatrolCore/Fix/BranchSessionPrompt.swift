@@ -54,11 +54,13 @@ public enum BranchSessionPrompt {
         public var baseSha: String
         /// How the branch stands against `baseSha`, if git could tell.
         public var status: BranchStatus?
+        /// For a rebase of a pull request stacked on one whose branch was rewritten.
+        public var onto: StackedOnto?
 
         public init(
             repository: String, number: Int, author: String, isMine: Bool, viewer: String, worktree: String, branch: String,
             tip: String, headSha: String, mergeBase: String, containsHead: Bool, reused: Bool, push: PushTarget?, pushProblem: String?,
-            baseRef: String, baseSha: String, status: BranchStatus?
+            baseRef: String, baseSha: String, status: BranchStatus?, onto: StackedOnto? = nil
         ) {
             self.repository = repository
             self.number = number
@@ -77,6 +79,19 @@ public enum BranchSessionPrompt {
             self.baseRef = baseRef
             self.baseSha = baseSha
             self.status = status
+            self.onto = onto
+        }
+    }
+
+    /// The pull request below a stacked one, whose branch was rewritten: its new head, and the head this one was built on.
+    public struct StackedOnto: Equatable, Sendable {
+        public var onto: RebaseOnto
+        /// Its number, when known.
+        public var below: Int?
+
+        public init(onto: RebaseOnto, below: Int?) {
+            self.onto = onto
+            self.below = below
         }
     }
 
@@ -111,7 +126,7 @@ public enum BranchSessionPrompt {
 
         ## 2. Rebase
 
-        - Run `git rebase \(p.baseSha)`: the base branch as PR Patrol fetched it when this session started.
+        \(rebaseStep(p))
         - It rewrites every commit of the pull request, mine and anyone else's. That is what I asked for.
         - If git won't commit for want of a name and email, ask me which to use.
         - If it stops on a conflict, don't settle it on your own. Tell me which files conflict and what each side
@@ -119,8 +134,8 @@ public enum BranchSessionPrompt {
           `git rebase --continue`. If I say to give up, `git rebase --abort`.
         - Never skip or drop a commit to get past a conflict. One that git itself leaves out because the base branch
           already has its change is fine: tell me which.
-        - When it is done, `git status` must be clean and `git log --oneline \(p.baseSha)..HEAD` must list the pull
-          request's commits. If you settled a conflict, also run the checks this repository uses on what you touched,
+        - When it is done, `git status` must be clean and `git log --oneline \(p.onto?.onto.new ?? p.baseSha)..HEAD` must
+          list the pull request's commits. If you settled a conflict, also run the checks this repository uses on what you touched,
           show me the result, and ask before you push.
 
         ## 3. Push
@@ -131,6 +146,22 @@ public enum BranchSessionPrompt {
         - Then tell me in a line or two what happened: the old head and the new one, how many commits were rebased, and
           anything you noticed. Wait for me after that.
 
+        """
+    }
+
+    static func rebaseStep(_ p: Parameters) -> String {
+        guard let stacked = p.onto else {
+            return "- Run `git rebase \(p.baseSha)`: the base branch as PR Patrol fetched it when this session started."
+        }
+        let (new, old) = (stacked.onto.new, stacked.onto.old)
+        let below = stacked.below.map { "#\($0)" } ?? "the pull request below"
+        return """
+        - This pull request is stacked on \(below), whose branch was rewritten, so its branch still holds \(below)'s old
+          commits. GitHub couldn't rebase it. Check `git merge-base --is-ancestor \(old) HEAD` first: if `\(old)`, the
+          head of \(below) this branch was built on, isn't in it, stop and tell me.
+        - Run `git rebase --onto \(new) \(old)`: it moves only this pull request's own commits, those after `\(old)`,
+          onto `\(new)`, \(below)'s new head, and leaves its old commits out. What the rules below say about conflicts
+          is for a plain rebase, which would bring those old commits along, so this may go more cleanly.
         """
     }
 

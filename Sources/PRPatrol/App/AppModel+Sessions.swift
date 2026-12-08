@@ -54,6 +54,7 @@ extension AppModel {
                         session.kind != .review && !activeSessions.contains { $0.runID == session.runID }
                     }
                     if !ended.isEmpty { syncAfterChange(ended.map(\.prKey)) }
+                    for session in ended where session.kind.carriesTheStack { followUpTheStack(after: session) }
                     queuedRuns = await runs.queue()
                     applySleepPolicy()
                     runsRevision += 1
@@ -159,8 +160,8 @@ extension AppModel {
         startOnBranch(prKey, kind: .blank, overrides: overrides)
     }
 
-    /// Rebases the PR's branch onto its base branch and pushes it with a lease, with git alone. When that takes
-    /// someone's judgement, a conflict for one, it opens the session that does the same with an agent and the user.
+    /// Has GitHub rebase the PR's branch onto its base branch, so approvals stay. When GitHub refuses (a conflict, for
+    /// one), it opens the session that does it with an agent and the user. In a stack, the PRs stacked on it follow.
     func rebase(_ prKey: String) {
         guard let runs = services?.runs, let pr = overviews.first(where: { $0.id == prKey })?.pr,
               rebasing.insert(prKey).inserted
@@ -172,23 +173,28 @@ extension AppModel {
                 runsRevision += 1
             }
             do {
-                switch try await runs.rebaseDirectly(prKey: prKey) {
-                case .pushed(let from, let to, let commits):
-                    let notice = "Rebased \(name) onto \(pr.baseRef) and pushed it: "
-                        + "\(commits == 1 ? "1 commit" : "\(commits) commits"), @\(shortSHA(from)) → @\(shortSHA(to))."
+                switch try await runs.rebase(prKey: prKey) {
+                case .rebased(let from, let to, let changed):
+                    var notice = "GitHub rebased \(name) onto \(pr.baseRef): @\(shortSHA(from)) → "
+                        + (to.map { "@\(shortSHA($0))." } ?? "a new head that hadn't shown yet when PR Patrol last looked.")
+                    if let changed { notice += " Check it: \(changed)." }
                     sessionNotice = notice
                     // Shown as updating at once: the stack above takes a while.
                     syncAfterChange([prKey])
-                    if let stack = stacks[prKey], !stack.children(of: prKey).isEmpty {
-                        sessionNotice = notice + " Rebasing the pull requests stacked on it…"
-                        let steps = await runs.rebaseAbove(prKey: prKey, from: from, to: to)
-                        sessionNotice = [notice, StackRebaseStep.summary(steps)].filter { !$0.isEmpty }.joined(separator: " ")
-                        syncAfterChange(stack.members.map(\.key))
+                    guard let stack = stacks[prKey], !stack.children(of: prKey).isEmpty else { break }
+                    guard let to else {
+                        sessionNotice = notice + " The pull requests stacked on it were left as they were: rebase them once it shows."
+                        break
                     }
+                    sessionNotice = notice + " Rebasing the pull requests stacked on it…"
+                    let steps = await runs.rebaseAbove(prKey: prKey, from: from, to: to)
+                    sessionNotice = [notice, StackRebaseStep.summary(steps)].filter { !$0.isEmpty }.joined(separator: " ")
+                    syncAfterChange(stack.members.map(\.key))
+                    openRebaseSessions(for: steps)
                 case .upToDate:
                     syncAfterChange([prKey])
                 case .needsSession(let why):
-                    sessionNotice = "\(name) couldn't be rebased automatically: \(why). Nothing was changed; a session is doing it with you."
+                    sessionNotice = "\(name) couldn't be rebased by GitHub: \(why). Nothing was changed; a session is doing it with you."
                     startOnBranch(prKey, kind: .rebase)
                 }
             } catch let error as RunError where error.activeRunID != nil {
@@ -199,7 +205,29 @@ extension AppModel {
         }
     }
 
-    func startOnBranch(_ prKey: String, kind: SessionKind, overrides: SettingsOverride = SettingsOverride()) {
+    /// A rebase session for each stacked PR GitHub couldn't rebase, moving only its own commits.
+    private func openRebaseSessions(for steps: [StackRebaseStep]) {
+        for step in StackRebaseStep.forSessions(steps) {
+            startOnBranch(step.key, kind: .rebase, onto: step.onto)
+        }
+    }
+
+    /// Once a session that may have moved branches in a stack ends, the PRs stacked on each moved one are rebased onto it.
+    private func followUpTheStack(after session: SessionInfo) {
+        guard let runs = services?.runs, session.startHeads.keys.contains(where: { stacks[$0] != nil }) else { return }
+        Task {
+            let (moved, steps) = await runs.rebaseAfterSession(session)
+            guard !steps.isEmpty else { return }
+            let numbers = moved.compactMap { key in overviews.first { $0.id == key }?.pr.number }
+            sessionNotice = "The session pushed \(CommentRenderer.list(numbers)). " + StackRebaseStep.summary(steps)
+            if let stack = moved.first.flatMap({ stacks[$0] }) { syncAfterChange(stack.members.map(\.key)) }
+            openRebaseSessions(for: steps)
+        }
+    }
+
+    func startOnBranch(
+        _ prKey: String, kind: SessionKind, overrides: SettingsOverride = SettingsOverride(), onto: RebaseOnto? = nil
+    ) {
         guard let runs = services?.runs else { return }
         selectedPR = prKey
         showPullRequests()
@@ -213,7 +241,7 @@ extension AppModel {
             do {
                 let launch = switch kind {
                 case .fix: try await runs.startFix(prKey: prKey, overrides: overrides)
-                case .rebase: try await runs.startRebase(prKey: prKey, overrides: overrides)
+                case .rebase: try await runs.startRebase(prKey: prKey, overrides: overrides, onto: onto)
                 case .blank, .review: try await runs.startBlank(prKey: prKey, overrides: overrides)
                 }
                 await host(launch)

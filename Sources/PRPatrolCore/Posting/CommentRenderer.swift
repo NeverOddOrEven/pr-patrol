@@ -55,7 +55,7 @@ public enum CommentRenderer {
         return "\(fence)\(info)\n\(code.hasSuffix("\n") ? String(code.dropLast()) : code)\n\(fence)"
     }
 
-    static func list(_ numbers: [Int]) -> String {
+    public static func list(_ numbers: [Int]) -> String {
         let names = numbers.map { "#\($0)" }
         guard let last = names.last else { return "" }
         return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last

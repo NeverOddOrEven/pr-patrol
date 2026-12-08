@@ -54,11 +54,24 @@ public protocol GitHubClient: Sendable {
     /// The GitHub login of each of the pull request's commits whose author GitHub can name, by commit id. GitHub
     /// lists at most 250 commits.
     func commitAuthors(of pr: PRRef) async throws -> [String: String]
+
+    /// Has GitHub rebase the pull request's branch onto its base branch, as its "Update with rebase" does, provided
+    /// the head is still `expectedHead`. GitHub makes the new commits itself, as the token's user.
+    /// - Returns: The head GitHub reports afterwards, which may still be `expectedHead` if it hasn't moved the branch yet.
+    func rebaseBranch(of pr: PRRef, expectedHead: String) async throws -> String
+    /// The pull request's head on GitHub now.
+    func headSha(of pr: PRRef) async throws -> String
 }
 
 extension GitHubClient {
     public func profileNames(of logins: [String]) async throws -> [String: String] { [:] }
     public func commitAuthors(of pr: PRRef) async throws -> [String: String] { [:] }
+    public func rebaseBranch(of pr: PRRef, expectedHead: String) async throws -> String {
+        throw GitHubError.unsupported("This client can't ask GitHub to rebase a branch.")
+    }
+    public func headSha(of pr: PRRef) async throws -> String {
+        throw GitHubError.unsupported("This client can't read a pull request's head.")
+    }
 }
 
 public protocol GitHubClientProviding: Sendable {

@@ -144,13 +144,6 @@ public actor MirrorManager {
         return FetchedPR(headSha: head, baseSha: base, mergeBase: mergeBase)
     }
 
-    /// Pushes from the mirror, as the user the host's token is for. The caller holds the lock.
-    func push(_ arguments: [String], from repo: RepoRef, host: GitHubHost) async throws {
-        _ = try await git.run(
-            ["--git-dir", paths.mirror(for: repo).path, "push"] + arguments, credential: try await credential(for: host)
-        )
-    }
-
     /// Removes the refs kept for a PR. The caller holds the lock.
     func deleteRefs(for pr: PRRef) async throws {
         let mirror = paths.mirror(for: pr.repo)

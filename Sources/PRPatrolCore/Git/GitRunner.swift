@@ -128,15 +128,6 @@ public struct GitRunner: Sendable {
         return (result.status, result.standardOutput)
     }
 
-    /// Runs git as the user would, with their global configuration in force. Only for reading that configuration.
-    func runUnconfined(_ arguments: [String]) async throws -> String {
-        let environment = baseEnvironment.filter { !$0.key.hasPrefix("GIT_") && !LoginShell.tokenVariables.contains($0.key) }
-        let result = try await runner.run(
-            ProcessSpec(executable: executable, arguments: arguments, environment: environment), timeout: .seconds(10)
-        )
-        return result.outputText
-    }
-
     public func text(_ arguments: [String], in directory: URL? = nil) async throws -> String {
         String(decoding: try await run(arguments, in: directory), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)

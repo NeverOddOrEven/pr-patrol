@@ -52,7 +52,7 @@ final class AppModel {
     var sessionConflict: SessionConflict?
     var discardingFix: FixDiscard?
     var sessionNotice: String?
-    /// PRs being rebased by PR Patrol itself, with no session.
+    /// PRs GitHub is being asked to rebase.
     var rebasing: Set<String> = []
     /// The PR someone asked to approve, until they confirm.
     var approving: String?

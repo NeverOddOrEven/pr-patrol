@@ -46,6 +46,26 @@ actor MockGitHub: GitHubClient {
     func set(reviewErrors: [GitHubError]) { self.reviewErrors = reviewErrors }
     func set(resolveError: GitHubError?) { self.resolveError = resolveError }
 
+    /// Stands in for GitHub's own rebase: given the pull request and the head it must still have, the new head.
+    var rebaser: (@Sendable (PRRef, String) async throws -> String)?
+    /// Where GitHub says a pull request's head is.
+    var headReader: (@Sendable (PRRef) async throws -> String)?
+    private(set) var rebaseRequests: [(number: Int, expectedHead: String)] = []
+
+    func set(rebaser: (@Sendable (PRRef, String) async throws -> String)?) { self.rebaser = rebaser }
+    func set(headReader: (@Sendable (PRRef) async throws -> String)?) { self.headReader = headReader }
+
+    func rebaseBranch(of pr: PRRef, expectedHead: String) async throws -> String {
+        rebaseRequests.append((pr.number, expectedHead))
+        guard let rebaser else { throw GitHubError.unsupported("No rebase was expected.") }
+        return try await rebaser(pr, expectedHead)
+    }
+
+    func headSha(of pr: PRRef) async throws -> String {
+        guard let headReader else { throw GitHubError.unsupported("No head was expected to be read.") }
+        return try await headReader(pr)
+    }
+
     func viewerLogin() -> String { viewer }
     func serverVersion() -> String? { nil }
     func rateLimit() -> RateLimit? { nil }

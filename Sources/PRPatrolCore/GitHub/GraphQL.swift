@@ -67,6 +67,18 @@ enum Queries {
     static let resolveThread = """
     mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }
     """
+    static let pullRequestHead = """
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) { pullRequest(number: $number) { id headRefOid } }
+    }
+    """
+    static let rebaseBranch = """
+    mutation($id: ID!, $head: GitObjectID!) {
+      updatePullRequestBranch(input: {pullRequestId: $id, expectedHeadOid: $head, updateMethod: REBASE}) {
+        pullRequest { headRefOid }
+      }
+    }
+    """
 }
 
 /// The shapes GitHub's GraphQL API answers with.

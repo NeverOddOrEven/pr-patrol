@@ -295,6 +295,45 @@ public actor LiveGitHubClient: GitHubClient {
         }
     }
 
+    public func rebaseBranch(of pr: PRRef, expectedHead: String) async throws -> String {
+        let node = try await pullRequestHead(pr)
+        try await spaceWrites()
+        struct Response: Decodable {
+            struct Payload: Decodable {
+                struct Head: Decodable { let headRefOid: String }
+                let pullRequest: Head?
+            }
+            let updatePullRequestBranch: Payload
+        }
+        let response: Response = try await graphQL(
+            Queries.rebaseBranch, variables: ["id": .string(node.id), "head": .string(expectedHead)]
+        )
+        return response.updatePullRequestBranch.pullRequest?.headRefOid ?? expectedHead
+    }
+
+    public func headSha(of pr: PRRef) async throws -> String {
+        try await pullRequestHead(pr).headRefOid
+    }
+
+    private func pullRequestHead(_ pr: PRRef) async throws -> (id: String, headRefOid: String) {
+        struct Response: Decodable {
+            struct Repository: Decodable {
+                struct PullRequest: Decodable {
+                    let id: String
+                    let headRefOid: String
+                }
+                let pullRequest: PullRequest?
+            }
+            let repository: Repository?
+        }
+        let response: Response = try await graphQL(
+            Queries.pullRequestHead,
+            variables: ["owner": .string(pr.repo.owner), "name": .string(pr.repo.name), "number": .int(pr.number)]
+        )
+        guard let found = response.repository?.pullRequest else { throw GitHubError.notFound("\(pr.repo.fullName)#\(pr.number)") }
+        return (found.id, found.headRefOid)
+    }
+
     // Secondary rate limits punish bursts of writes.
     private func spaceWrites() async throws {
         let clock = ContinuousClock()

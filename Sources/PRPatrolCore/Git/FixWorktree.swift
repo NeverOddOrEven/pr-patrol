@@ -246,7 +246,7 @@ extension WorktreeManager {
         FileManager.default.fileExists(atPath: worktree.appending(path: ".git").path)
     }
 
-    private func isAncestor(_ ancestor: String, of descendant: String, mirror: URL) async -> Bool {
+    func isAncestor(_ ancestor: String, of descendant: String, mirror: URL) async -> Bool {
         if ancestor == descendant { return true }
         return (try? await git.run(["--git-dir", mirror.path, "merge-base", "--is-ancestor", ancestor, descendant])) != nil
     }
