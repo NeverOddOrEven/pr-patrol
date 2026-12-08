@@ -67,12 +67,16 @@ public actor SyncEngine {
         var isNewlyEligible: Bool
     }
 
-    /// - Parameter listed: Called once the PR lists are stored, ahead of the fetches that
-    ///   fingerprinting needs (the first of which clones the repository).
-    public func poll(config: Config, listed: (@Sendable () async -> Void)? = nil) async -> [RepoPollResult] {
+    /// - Parameters:
+    ///   - only: The keys of the repositories to poll. Nil for every enabled one.
+    ///   - listed: Called once the PR lists are stored, ahead of the fetches that
+    ///     fingerprinting needs (the first of which clones the repository).
+    public func poll(
+        config: Config, only: Set<String>? = nil, listed: (@Sendable () async -> Void)? = nil
+    ) async -> [RepoPollResult] {
         var results: [RepoPollResult] = []
         var pending: [[Unfingerprinted]] = []
-        for repository in config.repositories where repository.enabled {
+        for repository in config.repositories where repository.enabled && only?.contains(RepoRef(repository).key) != false {
             if Task.isCancelled { break }
             let (result, unfingerprinted) = await list(repository, config: config)
             results.append(result)

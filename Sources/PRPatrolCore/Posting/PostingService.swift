@@ -610,6 +610,13 @@ public actor PostingService {
             record.isResolved = true
             try await state.save(record)
         }
+        // Shown resolved straight away; the next poll replaces this with what GitHub says.
+        let viewer = try await state.repo(pr.repoKey)?.viewerLogin
+        try await state.modifyPR(prKey) { record in
+            guard let index = record.detail?.threads.firstIndex(where: { $0.id == threadID }) else { return }
+            record.detail?.threads[index].isResolved = true
+            record.detail?.threads[index].resolvedBy = viewer
+        }
     }
 
     private func target(_ prKey: String) async throws -> (PRRecord, any GitHubClient) {

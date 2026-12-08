@@ -68,6 +68,16 @@ private func pr(_ number: Int, author: String = "other", head: String = "h1", la
         #expect(await harness.github.detailRequests == [[1, 3]])
     }
 
+    @Test func aPollLimitedToSomeRepositoriesLeavesTheOthersAlone() async throws {
+        var harness = try Harness()
+        harness.config.repositories.append(RepositoryConfig(name: "org/other"))
+        await harness.github.set(pullRequests: [pr(1)])
+        let results = await harness.engine.poll(config: harness.config, only: ["github.com/org/other"])
+        #expect(results.map(\.repo.fullName) == ["org/other"])
+        #expect(try await harness.store.repo("github.com/org/repo") == nil)
+        #expect(try await harness.store.repo("github.com/org/other")?.lastPollAt != nil)
+    }
+
     @Test func anEligibleBranchIsCheckedAgainstItsBaseOnceForEachHeadAndBase() async throws {
         let harness = try Harness()
         await harness.github.set(pullRequests: [pr(1), pr(2, labels: [])])
@@ -256,7 +266,7 @@ private actor Count {
 @Suite struct PollSchedulerTests {
     @Test func neverPollsWhileInhibited() async throws {
         let polls = Count()
-        let scheduler = PollScheduler(interval: { 3600 }, poll: { await polls.add(); return PollOutcome(failed: false) })
+        let scheduler = PollScheduler(interval: { 3600 }, poll: { _ in await polls.add(); return PollOutcome(failed: false) })
         await scheduler.set(.screenLocked, active: true)
         await scheduler.start()
         await scheduler.pollNow()
@@ -280,5 +290,88 @@ private actor Count {
         #expect(await polls.value == 1)
         #expect(await scheduler.current.nextPoll != nil)
         await scheduler.stop()
+    }
+
+    @Test func aScopedPollLeavesTheScheduleOfFullPollsAlone() async throws {
+        let scopes = Scopes()
+        let scheduler = PollScheduler(interval: { 3600 }, poll: { scope in await scopes.add(scope); return PollOutcome(failed: false) })
+        await scheduler.start()
+        try await until { let status = await scheduler.current; return status.lastPoll != nil && !status.isPolling }
+        let full = await scheduler.current.lastPoll
+        let next = await scheduler.current.nextPoll
+
+        await scheduler.pollNow(repositories: ["a"])
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value.count == 2 && !polling }
+        #expect(await scopes.value == [.all, .repositories(["a"])])
+        #expect(await scheduler.current.lastPoll == full)
+        #expect(await scheduler.current.nextPoll == next)
+        #expect(await scheduler.current.scope == nil)
+        await scheduler.stop()
+    }
+
+    @Test func aScopedPollAskedForWhilePollingRunsAgainAfterward() async throws {
+        let scopes = Scopes()
+        let gate = Gate()
+        let scheduler = PollScheduler(interval: { 3600 }, poll: { scope in
+            await scopes.add(scope)
+            if scope == .all { await gate.wait() }
+            return PollOutcome(failed: false)
+        })
+        await scheduler.start()
+        try await until { await scopes.value == [.all] }
+        await scheduler.pollNow(repositories: ["a"])
+        await scheduler.pollNow(repositories: ["b"])
+        await gate.open()
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value.count == 2 && !polling }
+        #expect(await scopes.value == [.all, .repositories(["a", "b"])])
+        await scheduler.stop()
+    }
+
+    @Test func aScopedPollAskedForWhileInhibitedWaitsForPollingToResume() async throws {
+        let scopes = Scopes()
+        let scheduler = PollScheduler(interval: { 3600 }, poll: { scope in await scopes.add(scope); return PollOutcome(failed: false) })
+        await scheduler.start()
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value == [.all] && !polling }
+        await scheduler.set(.screenLocked, active: true)
+        await scheduler.pollNow(repositories: ["a"])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await scopes.value == [.all])
+
+        await scheduler.set(.screenLocked, active: false)
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value.count == 2 && !polling }
+        #expect(await scopes.value == [.all, .repositories(["a"])])
+        #expect(await scheduler.current.nextPoll != nil)
+        await scheduler.stop()
+    }
+}
+
+/// Waits for a condition, failing after a few seconds rather than hanging.
+private func until(_ condition: () async -> Bool) async throws {
+    for _ in 0..<500 {
+        if await condition() { return }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    Issue.record("Timed out waiting.")
+}
+
+private actor Scopes {
+    var value: [PollScope] = []
+    func add(_ scope: PollScope) { value.append(scope) }
+}
+
+/// Holds a poll until opened.
+private actor Gate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
     }
 }

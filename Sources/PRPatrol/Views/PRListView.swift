@@ -267,6 +267,9 @@ struct PRRow: View {
                     Text("\(pr.repo)#\(String(pr.number))").font(.caption).foregroundStyle(.secondary)
                     if let stack { StackLabel(stack: stack, key: pr.key) }
                     Spacer()
+                    if model.isAwaitingSync(pr.key) {
+                        ProgressView().controlSize(.mini).help("Reading a change made from here back from GitHub.")
+                    }
                     Text(pr.createdAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -416,7 +419,7 @@ private struct PollStatusBar: View {
             HStack {
                 if status.isPolling {
                     ProgressView().controlSize(.small)
-                    Text("Polling…")
+                    Text(updating(status.scope))
                 } else if !status.inhibitors.isEmpty {
                     Text("Polling paused while the Mac is locked, inactive, or asleep.")
                 } else {
@@ -438,5 +441,11 @@ private struct PollStatusBar: View {
         }
         .font(.caption)
         .padding(8)
+    }
+
+    private func updating(_ scope: Set<String>?) -> String {
+        guard let scope else { return "Polling…" }
+        let names = model.repoRecords.filter { scope.contains($0.key) }.map(\.name).sorted()
+        return names.isEmpty ? "Updating…" : "Updating \(names.joined(separator: ", "))…"
     }
 }

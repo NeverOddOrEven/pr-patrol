@@ -11,6 +11,10 @@ final class AppModel {
     /// the ones a list shows.
     private(set) var stacks: [String: PRStack] = [:]
     private(set) var pollStatus = PollStatus()
+    /// Pull requests changed on GitHub from here and not read back since, with their repository's key and the change.
+    private(set) var awaitingSync: [String: (repository: String, change: UUID)] = [:]
+    /// Review threads on their way to being resolved on GitHub.
+    var resolvingThreads: Set<String> = []
     let library: HarnessLibrary
     var sidebar: SidebarItem = .needsAttention
     var selectedPR: String?
@@ -202,7 +206,7 @@ final class AppModel {
         let configStore = store
         let scheduler = PollScheduler(
             interval: { Double(await configStore.current.config.pollIntervalMinutes) * 60 },
-            poll: { [weak self] in await self?.performPoll() ?? PollOutcome(failed: false) }
+            poll: { [weak self] scope in await self?.performPoll(scope) ?? PollOutcome(failed: false) }
         )
         self.scheduler = scheduler
         let statuses = await scheduler.states()
@@ -233,6 +237,8 @@ final class AppModel {
         scheduler = nil
         await store.stop()
         services = nil
+        awaitingSync = [:]
+        resolvingThreads = []
         overviews = []
         stacks = [:]
         repoRecords = []
@@ -276,10 +282,34 @@ final class AppModel {
         Task { await scheduler?.pollNow() }
     }
 
-    private func performPoll() async -> PollOutcome {
+    /// Reads these pull requests' repositories back from GitHub after something here changed them there, so that the
+    /// change shows without waiting for the next poll.
+    func syncAfterChange(_ prKeys: some Sequence<String>) {
+        var repositories: Set<String> = []
+        for key in prKeys {
+            let repository = PRRef.repoKey(ofKey: key)
+            awaitingSync[key] = (repository, UUID())
+            repositories.insert(repository)
+        }
+        Task { await scheduler?.pollNow(repositories: repositories) }
+    }
+
+    /// Whether the pull request was changed on GitHub from here and hasn't been read back yet.
+    func isAwaitingSync(_ prKey: String) -> Bool {
+        awaitingSync[prKey] != nil
+    }
+
+    private func performPoll(_ scope: PollScope) async -> PollOutcome {
         guard let services else { return PollOutcome(failed: false) }
         let config = await services.configStore.current.config
-        let results = await services.engine.poll(config: config, listed: { [weak self] in await self?.reload() })
+        // Only what was waiting when the poll began: a change made during it may come after its read.
+        let covered = awaitingSync.filter { scope.keys?.contains($0.value.repository) ?? true }
+        defer {
+            for (key, waiting) in covered where awaitingSync[key]?.change == waiting.change { awaitingSync[key] = nil }
+        }
+        let results = await services.engine.poll(
+            config: config, only: scope.keys, listed: { [weak self] in await self?.reload() }
+        )
         for result in results {
             if let error = result.error {
                 await services.logger.log(.error, "Polling \(result.repo.fullName) failed: \(error)")
@@ -289,22 +319,22 @@ final class AppModel {
             }
         }
         await reload()
-        announce(results)
-        await expireRuns()
+        announce(results, full: scope == .all)
+        if scope == .all { await expireRuns() }
         return PollOutcome(
             failed: results.contains { $0.error != nil },
             rateLimit: results.compactMap(\.rateLimit).min { $0.remaining < $1.remaining }
         )
     }
 
-    private func announce(_ results: [RepoPollResult]) {
+    private func announce(_ results: [RepoPollResult], full: Bool) {
         let news = results.filter { !$0.isFirstSync }.flatMap(\.events)
         if !news.isEmpty, config.notifications.dockBounce {
             NSApp.requestUserAttention(.informationalRequest)
         }
         // The poll that catches up after an unlock or wake gets one notification, not one per repository.
-        let catchingUp = resumedAt.map { Date().timeIntervalSince($0) < 300 } ?? false
-        resumedAt = nil
+        let catchingUp = full && resumedAt.map { Date().timeIntervalSince($0) < 300 } ?? false
+        if full { resumedAt = nil }
         notifier.post(NotificationPlanner.plan(results, config: config.notifications, digest: catchingUp, muted: mutedKeys))
     }
 

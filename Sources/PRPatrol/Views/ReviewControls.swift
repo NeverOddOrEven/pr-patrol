@@ -132,7 +132,8 @@ struct ApproveButton: View {
         let sending = model.approvalsInFlight.contains(overview.id)
         Button(sending ? "Approving…" : "Approve", systemImage: "checkmark.seal") { model.approving = overview.id }
             .help(problem ?? "Approve this pull request on GitHub, as you, with the gh CLI. It asks first.")
-            .disabled(problem != nil || sending)
+            // Also until a change made from here is read back, which may be an approval that disables it for good.
+            .disabled(problem != nil || sending || model.isAwaitingSync(overview.id))
     }
 }
 

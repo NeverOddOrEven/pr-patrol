@@ -19,6 +19,9 @@ struct PRDetailView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(8)
+            if model.isAwaitingSync(overview.id) {
+                SyncStrip(paused: !model.pollStatus.inhibitors.isEmpty)
+            }
             if let notice = model.sessionNotice {
                 Banner(symbol: "info.circle", tint: .blue) {
                     Text(notice)
@@ -48,6 +51,23 @@ struct PRDetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle("\(overview.pr.repo)#\(String(overview.pr.number))")
+    }
+}
+
+/// Says the pull request was just changed on GitHub from here, and is being read back.
+private struct SyncStrip: View {
+    let paused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.mini)
+            Text(paused ? "Changed on GitHub. It will be read back when polling resumes." : "Reading the change back from GitHub…")
+            Spacer()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 }
 

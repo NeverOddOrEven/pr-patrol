@@ -28,7 +28,9 @@ extension AppModel {
             switch await posting.automatic(snapshot) {
             case .posted(let result):
                 await logger.log(.info, "\(snapshot.runID): \(result.summary)")
-                await self?.settled(snapshot.runID, note: ([result.summary] + result.warnings).joined(separator: "\n"))
+                await self?.settled(
+                    snapshot.runID, prKey: snapshot.prKey, note: ([result.summary] + result.warnings).joined(separator: "\n")
+                )
             case .held(let reason):
                 await self?.note(reason, runID: snapshot.runID)
             }
@@ -39,11 +41,13 @@ extension AppModel {
         posts[runID, default: PostingState()].note = text
     }
 
-    private func settled(_ runID: String, note text: String) async {
+    /// After posting, which changed the pull request on GitHub.
+    private func settled(_ runID: String, prKey: String, note text: String) async {
         note(text, runID: runID)
         runsRevision += 1
         await reload()
         loadPreview(runID)
+        syncAfterChange([prKey])
     }
 
     func loadPreview(_ runID: String) {
@@ -149,7 +153,7 @@ extension AppModel {
             do {
                 let result = try await posting.post(runID: runID, options: options)
                 await services?.logger.log(.info, "\(runID): \(result.summary)")
-                await settled(runID, note: ([result.summary] + result.warnings).joined(separator: "\n"))
+                await settled(runID, prKey: preview.prKey, note: ([result.summary] + result.warnings).joined(separator: "\n"))
             } catch PostingError.headMoved(let current) {
                 note(PostingError.headMoved(current: current).localizedDescription, runID: runID)
                 movedHead = MovedHead(runID: runID, prKey: preview.prKey, current: current)

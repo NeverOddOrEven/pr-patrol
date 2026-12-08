@@ -117,14 +117,17 @@ extension AppModel {
     func sendReply(_ reply: PostingService.ThreadReplyPreview) async throws {
         guard let posting = services?.posting else { return }
         try await posting.send(reply)
-        refresh()
+        syncAfterChange([reply.prKey])
     }
 
     func resolveThread(prKey: String, threadID: String) {
+        guard let posting = services?.posting, resolvingThreads.insert(threadID).inserted else { return }
         Task {
+            defer { resolvingThreads.remove(threadID) }
             do {
-                try await services?.posting.resolve(prKey: prKey, threadID: threadID)
-                refresh()
+                try await posting.resolve(prKey: prKey, threadID: threadID)
+                await reload()
+                syncAfterChange([prKey])
             } catch {
                 await fail("Couldn't resolve the thread: \(error.localizedDescription)")
             }
@@ -142,7 +145,7 @@ extension AppModel {
             do {
                 try await services.approver.approve(pr.ref, host: host)
                 // The approval is read back from GitHub, which is what takes the pull request off Ready to Approve.
-                refresh()
+                syncAfterChange([prKey])
             } catch {
                 await fail("Couldn't approve \(pr.repo)#\(pr.number): \(error.localizedDescription)")
             }

@@ -560,6 +560,8 @@ private func input(
         try await world.posting.resolve(prKey: key, threadID: "T1")
         #expect(await world.run.github.resolved == ["T1"])
         #expect(try await world.run.state.threads(prKey: key).first?.isResolved == true)
+        // The thread shows as resolved before the next poll reads it back.
+        #expect(try await world.run.state.pr(key)?.detail?.threads.first { $0.id == "T1" }?.isResolved == true)
         await #expect(throws: PostingError.self) { try await world.posting.resolve(prKey: key, threadID: "other") }
     }
 

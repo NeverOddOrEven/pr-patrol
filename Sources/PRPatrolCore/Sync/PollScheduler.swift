@@ -9,6 +9,8 @@ public struct PollStatus: Equatable, Sendable {
     public var lastPoll: Date?
     public var nextPoll: Date?
     public var isPolling = false
+    /// The repositories the poll under way is limited to, by key. Nil while every repository is polled, or none is.
+    public var scope: Set<String>?
     public var inhibitors: Set<PollInhibitor> = []
 
     public init() {}
@@ -47,21 +49,42 @@ public enum PollSchedule {
     }
 }
 
+/// What one poll covers.
+public enum PollScope: Equatable, Sendable {
+    case all
+    /// Only these repositories, by key.
+    case repositories(Set<String>)
+
+    /// Nil for every repository.
+    public var keys: Set<String>? {
+        if case .repositories(let keys) = self { keys } else { nil }
+    }
+
+    func merged(with other: PollScope?) -> PollScope {
+        guard let other else { return self }
+        return switch (self, other) {
+        case (.repositories(let mine), .repositories(let theirs)): .repositories(mine.union(theirs))
+        default: .all
+        }
+    }
+}
+
 public actor PollScheduler {
     private let interval: @Sendable () async -> TimeInterval
-    private let poll: @Sendable () async -> PollOutcome
+    private let poll: @Sendable (PollScope) async -> PollOutcome
     private let now: @Sendable () -> Date
     private var status = PollStatus()
     private var failures = 0
     private var rateLimit: RateLimit?
     private var timer: Task<Void, Never>?
     private var started = false
-    private var requested = false
+    /// Asked for while a poll was under way, or, for a scoped one, while polling was inhibited.
+    private var requested: PollScope?
     private var subscribers: [UUID: AsyncStream<PollStatus>.Continuation] = [:]
 
     public init(
         interval: @escaping @Sendable () async -> TimeInterval,
-        poll: @escaping @Sendable () async -> PollOutcome,
+        poll: @escaping @Sendable (PollScope) async -> PollOutcome,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.interval = interval
@@ -98,16 +121,36 @@ public actor PollScheduler {
     public func set(_ inhibitor: PollInhibitor, active: Bool) async {
         let changed = active ? status.inhibitors.insert(inhibitor).inserted : status.inhibitors.remove(inhibitor) != nil
         guard changed else { return }
+        if started, status.inhibitors.isEmpty, !status.isPolling, let requested {
+            await fire(requested)
+            return
+        }
         await reschedule()
     }
 
-    /// A poll on demand. Refused while polling is inhibited.
+    /// A poll of every repository, on demand. Refused while polling is inhibited.
     public func pollNow() async {
         guard status.inhibitors.isEmpty else { return }
+        await request(.all)
+    }
+
+    /// Polls these repositories soon, to show what was just changed on GitHub. The schedule of full polls stays as it
+    /// was. Asked for while polling is inhibited, it waits until polling resumes rather than being dropped.
+    public func pollNow(repositories keys: Set<String>) async {
+        guard !keys.isEmpty else { return }
+        guard started, status.inhibitors.isEmpty else {
+            requested = PollScope.repositories(keys).merged(with: requested)
+            return
+        }
+        await request(.repositories(keys))
+    }
+
+    private func request(_ scope: PollScope) async {
         if status.isPolling {
-            requested = true
+            // The poll under way may have read these repositories before the change, so they are read again after it.
+            requested = scope.merged(with: requested)
         } else {
-            await fire()
+            await fire(scope)
         }
     }
 
@@ -146,22 +189,30 @@ public actor PollScheduler {
     private func timerFired() async {
         guard !Task.isCancelled, started, status.inhibitors.isEmpty, !status.isPolling else { return }
         // Detached from this timer task, which rescheduling cancels.
-        Task { await self.fire() }
+        Task { await self.fire(.all) }
     }
 
-    private func fire() async {
+    private func fire(_ first: PollScope) async {
         guard !status.isPolling else { return }
         status.isPolling = true
         status.nextPoll = nil
-        publish()
-        repeat {
-            requested = false
-            let outcome = await poll()
-            failures = outcome.failed ? failures + 1 : 0
-            rateLimit = outcome.rateLimit
-            status.lastPoll = now()
-        } while requested && status.inhibitors.isEmpty
+        var scope: PollScope? = first.merged(with: requested)
+        while let current = scope {
+            requested = nil
+            status.scope = current.keys
+            publish()
+            let outcome = await poll(current)
+            if current == .all {
+                failures = outcome.failed ? failures + 1 : 0
+                rateLimit = outcome.rateLimit
+                status.lastPoll = now()
+            } else if let limit = outcome.rateLimit {
+                rateLimit = limit
+            }
+            scope = status.inhibitors.isEmpty ? requested : nil
+        }
         status.isPolling = false
+        status.scope = nil
         publish()
         await reschedule()
     }

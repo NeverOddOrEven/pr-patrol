@@ -47,7 +47,13 @@ extension AppModel {
                 guard let self else { return }
                 switch update {
                 case .changed:
+                    let before = activeSessions
                     activeSessions = await runs.openSessions()
+                    // A session on the branch may have pushed to it.
+                    let ended = before.filter { session in
+                        session.kind != .review && !activeSessions.contains { $0.runID == session.runID }
+                    }
+                    if !ended.isEmpty { syncAfterChange(ended.map(\.prKey)) }
                     queuedRuns = await runs.queue()
                     applySleepPolicy()
                     runsRevision += 1
@@ -171,14 +177,16 @@ extension AppModel {
                     let notice = "Rebased \(name) onto \(pr.baseRef) and pushed it: "
                         + "\(commits == 1 ? "1 commit" : "\(commits) commits"), @\(shortSHA(from)) → @\(shortSHA(to))."
                     sessionNotice = notice
+                    // Shown as updating at once: the stack above takes a while.
+                    syncAfterChange([prKey])
                     if let stack = stacks[prKey], !stack.children(of: prKey).isEmpty {
                         sessionNotice = notice + " Rebasing the pull requests stacked on it…"
                         let steps = await runs.rebaseAbove(prKey: prKey, from: from, to: to)
                         sessionNotice = [notice, StackRebaseStep.summary(steps)].filter { !$0.isEmpty }.joined(separator: " ")
+                        syncAfterChange(stack.members.map(\.key))
                     }
-                    refresh()
                 case .upToDate:
-                    refresh()
+                    syncAfterChange([prKey])
                 case .needsSession(let why):
                     sessionNotice = "\(name) couldn't be rebased automatically: \(why). Nothing was changed; a session is doing it with you."
                     startOnBranch(prKey, kind: .rebase)

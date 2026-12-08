@@ -175,7 +175,12 @@ struct ThreadsTab: View {
                 .padding(12)
                 Divider()
                 HStack(spacing: 14) {
-                    if !thread.isResolved, overview.pr.state == .open, thread.comments.first?.databaseId != nil {
+                    if model.resolvingThreads.contains(thread.id) {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("Resolving on GitHub…").foregroundStyle(.secondary)
+                        }
+                    } else if !thread.isResolved, overview.pr.state == .open, thread.comments.first?.databaseId != nil {
                         Button("Reply…", systemImage: "arrowshape.turn.up.left") { replying = ReplyTarget(threadID: thread.id) }
                         Button("Resolve…", systemImage: "checkmark.circle") { resolving = thread.id }
                     }
@@ -434,7 +439,9 @@ private struct ReplySheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                 if prepared != nil {
+                    if sending { ProgressView().controlSize(.small) }
                     Button("Edit") { prepared = nil }
+                        .disabled(sending)
                     Button("Send Reply") { send() }
                         .buttonStyle(.borderedProminent)
                         .disabled(sending)

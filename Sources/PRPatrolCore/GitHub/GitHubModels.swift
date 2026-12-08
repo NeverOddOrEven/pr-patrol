@@ -32,6 +32,11 @@ public struct PRRef: Hashable, Sendable, Codable {
 
     public var key: String { "\(repo.key)#\(number)" }
     public var label: String { "\(repo.fullName)#\(number)" }
+
+    /// The key of the repository a pull request's key names.
+    public static func repoKey(ofKey key: String) -> String {
+        key.lastIndex(of: "#").map { String(key[..<$0]) } ?? key
+    }
 }
 
 public struct PullRequestSummary: Codable, Equatable, Sendable {
