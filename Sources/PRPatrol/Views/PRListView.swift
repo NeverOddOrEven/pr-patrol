@@ -99,7 +99,7 @@ struct PRListView: View {
         model.toggleSelected([])
         let key = keys.first
         model.selectedPR = key
-        if let key { model.markSeen(key) }
+        if let key { model.markSeenAfterRest(key) }
     }
 }
 

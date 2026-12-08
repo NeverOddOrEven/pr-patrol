@@ -8,7 +8,7 @@ struct MarkdownView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let blocks = MarkdownBlock.parse(source) {
+            if let blocks = MarkdownBlock.cached(source) {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                     view(for: block)
                 }
@@ -71,6 +71,13 @@ enum MarkdownBlock {
     case divider
     case table([[AttributedString]])
     case html(String)
+
+    private static let parsed = Memo<[MarkdownBlock]?>()
+
+    /// `parse`, done once for each text: a view showing it is drawn again whenever anything near it changes.
+    static func cached(_ source: String) -> [MarkdownBlock]? {
+        parsed.value(for: source) { parse($0) }
+    }
 
     static func parse(_ source: String) -> [MarkdownBlock]? {
         let prepared = source
@@ -162,5 +169,26 @@ private extension String {
         var end = endIndex
         while end > startIndex, predicate(self[index(before: end)]) { end = index(before: end) }
         return self[..<end]
+    }
+}
+
+/// Results worked out from a text, kept for when the same text comes again. The system drops them under memory pressure.
+final class Memo<Value>: @unchecked Sendable {
+    private final class Box {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    private let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 2000
+        return cache
+    }()
+
+    func value(for key: String, _ make: (String) -> Value) -> Value {
+        if let box = cache.object(forKey: key as NSString) { return box.value }
+        let value = make(key)
+        cache.setObject(Box(value), forKey: key as NSString)
+        return value
     }
 }

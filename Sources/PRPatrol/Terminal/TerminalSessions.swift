@@ -45,7 +45,7 @@ final class TerminalSession: Identifiable {
         let transcript = transcript
         self.transcript = nil
         // The last output can still be on its way when the exit is noticed.
-        Task {
+        Task.detached {
             try? await Task.sleep(for: .milliseconds(500))
             transcript?.close()
         }

@@ -187,6 +187,9 @@ private struct OverviewTab: View {
         .task(id: overview) {
             events = (try? await model.services?.state.events(prKey: pr.key)) ?? []
             model.lookUpNames(events.compactMap(\.actor), host: pr.host)
+        }
+        // These run git, so not again when only what's unseen or a run's status changes.
+        .task(id: BriefingInputs(overview)) {
             briefing = await model.defaultBriefing(prKey: pr.key)
             push = await model.pushSummary(prKey: pr.key)
         }
@@ -195,6 +198,19 @@ private struct OverviewTab: View {
 
     private func names(_ list: [String]) -> String {
         list.isEmpty ? "None" : list.map { model.displayName($0, host: overview.pr.host) }.joined(separator: ", ")
+    }
+}
+
+/// What the briefing and the push summary are made from.
+private struct BriefingInputs: Equatable {
+    let pr: PRRecord
+    let threads: [ThreadRecord]
+    let runs: [String?]
+
+    init(_ overview: PROverview) {
+        pr = overview.pr
+        threads = overview.trackedThreads
+        runs = [overview.latestRun?.id, overview.pendingRun?.id]
     }
 }
 

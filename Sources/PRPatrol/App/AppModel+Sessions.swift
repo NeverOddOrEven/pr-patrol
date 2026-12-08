@@ -84,10 +84,13 @@ extension AppModel {
     }
 
     private func appendOutput(_ text: String, runID: String) {
-        var lines = headlessOutput[runID] ?? []
-        lines.append(text)
-        if lines.count > 500 { lines.removeFirst(lines.count - 500) }
-        headlessOutput[runID] = lines
+        if let output = headlessOutput[runID] {
+            output.append(text)
+        } else {
+            let output = RunOutput()
+            output.append(text)
+            headlessOutput[runID] = output
+        }
     }
 
     func review(

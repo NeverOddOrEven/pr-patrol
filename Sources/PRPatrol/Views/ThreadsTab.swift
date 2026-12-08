@@ -348,10 +348,14 @@ private enum PostMetrics {
 
     /// The body without what GitHub wouldn't show as text: PR Patrol's hidden markers, and the tags it sets small print in.
     static func readable(_ body: String) -> String {
-        body.replacing(/<!--.*?-->/.dotMatchesNewlines(), with: "")
-            .replacing(/<\/?sub>/, with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned.value(for: body) { body in
+            body.replacing(/<!--.*?-->/.dotMatchesNewlines(), with: "")
+                .replacing(/<\/?sub>/, with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
+
+    private static let cleaned = Memo<String>()
 
     /// The first line with anything on it, as plain text, for a thread that is folded away.
     static func firstLine(of body: String) -> String {

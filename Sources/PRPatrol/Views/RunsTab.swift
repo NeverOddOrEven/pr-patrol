@@ -5,12 +5,13 @@ struct RunsTab: View {
     @Environment(AppModel.self) private var model
     let overview: PROverview
     @State private var runs: [RunRecord] = []
+    @State private var files: [String: RunFiles] = [:]
 
     var body: some View {
         List(runs) { run in
             RunRow(
                 overview: overview, run: run, isActive: model.activeSessions.contains { $0.runID == run.id },
-                isLatest: run.id == runs.first?.id
+                isLatest: run.id == runs.first?.id, files: files[run.id] ?? RunFiles()
             )
         }
         .overlay {
@@ -18,7 +19,32 @@ struct RunsTab: View {
                 ContentUnavailableView("No runs yet", systemImage: "play.circle")
             }
         }
-        .task(id: model.runsRevision) { runs = await model.runs(prKey: overview.id) }
+        .task(id: model.runsRevision) {
+            runs = await model.runs(prKey: overview.id)
+            files = RunFiles.find(for: runs, model: model)
+        }
+    }
+}
+
+/// What a run row shows from the disk, read once each time the runs are, and not each time a row is drawn.
+private struct RunFiles {
+    var harnessEdited = false
+    var worktree: URL?
+    var directory: URL?
+
+    static func find(for runs: [RunRecord], model: AppModel) -> [String: RunFiles] {
+        var edited: [String: Bool] = [:]
+        var files: [String: RunFiles] = [:]
+        for (index, run) in runs.enumerated() {
+            let key = "\(run.harnessId) \(run.harnessSha)"
+            let harnessEdited = edited[key] ?? model.harnessChanged(since: run)
+            edited[key] = harnessEdited
+            files[run.id] = RunFiles(
+                harnessEdited: harnessEdited, worktree: index == 0 ? model.worktree(prKey: run.prKey) : nil,
+                directory: model.runDirectory(run)
+            )
+        }
+        return files
     }
 }
 
@@ -29,6 +55,7 @@ private struct RunRow: View {
     let isActive: Bool
     /// The worktree holds only the latest run's checkout.
     let isLatest: Bool
+    let files: RunFiles
     @State private var showsRecord = false
     @State private var confirmingDelete = false
 
@@ -39,7 +66,7 @@ private struct RunRow: View {
                 Tag(run.agent.rawValue)
                 Tag(run.mode.rawValue)
                 Tag(status)
-                if model.harnessChanged(since: run) { Tag("harness edited").help("The harness has been edited since this run.") }
+                if files.harnessEdited { Tag("harness edited").help("The harness has been edited since this run.") }
                 Spacer()
                 Text(run.startedAt, format: .dateTime.month().day().hour().minute())
                 if let ended = run.endedAt {
@@ -51,10 +78,10 @@ private struct RunRow: View {
             if let error = run.error {
                 Text(error).font(.caption).foregroundStyle(.red).lineLimit(4).textSelection(.enabled).help(error)
             }
-            if isLatest, let worktree = model.worktree(prKey: run.prKey) {
+            if let worktree = files.worktree {
                 FolderPath.worktree(worktree)
             }
-            if let directory = model.runDirectory(run) {
+            if let directory = files.directory {
                 FolderPath(
                     title: "Run files", url: directory,
                     explanation: "What this run was given and produced, with secrets removed: the prompt, context, "

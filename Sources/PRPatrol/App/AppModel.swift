@@ -24,6 +24,7 @@ final class AppModel {
     /// The thread an Activity entry pointed at, for the Threads tab to scroll to.
     var focusedThread: String?
     @ObservationIgnored var restTask: Task<Void, Never>?
+    @ObservationIgnored private var savesInFlight = 0
     /// The PRs a clicked notification was about, listed in the sidebar until dismissed.
     var notificationKeys: [String] = []
     /// When polling last resumed after the screen unlocked or the Mac woke.
@@ -46,7 +47,7 @@ final class AppModel {
     var findings: [String: FindingsSnapshot] = [:]
     /// Findings banners someone dismissed, by run, with the findings shown then; new findings bring the banner back.
     var dismissedFindingsBanners: [String: FindingsDocument] = [:]
-    var headlessOutput: [String: [String]] = [:]
+    var headlessOutput: [String: RunOutput] = [:]
     /// Bumped whenever run records may have changed.
     var runsRevision = 0
     var sessionConflict: SessionConflict?
@@ -141,14 +142,17 @@ final class AppModel {
         subscriptions.append(Task { [weak self] in
             for await state in states {
                 guard let self, state != applied else { continue }
+                let previous = applied
                 applied = state
-                configState = state
+                // A state an earlier save left would put back what a control has since changed; the last save to
+                // land brings what is shown up to date.
+                if savesInFlight == 0 { configState = state }
                 prepareNotifications()
                 applySleepPolicy()
                 await report(state)
                 await scheduler?.reschedule()
                 await reload()
-                await detectTools()
+                if state.config.agents != previous.config.agents { await detectTools() }
             }
         })
     }
@@ -366,21 +370,19 @@ final class AppModel {
         guard let services else { return }
         do {
             let watched = Set(config.repositories.filter(\.enabled).map { RepoRef($0).key })
-            overviews = try await services.state.overviews().map { overview in
-                guard overview.pr.eligible, !watched.contains(overview.pr.repoKey) else { return overview }
-                // No poll will update or close it, so as stored it would wait in Your Move for good.
-                var unwatched = overview
-                unwatched.pr.eligible = false
-                unwatched.pr.exclusion = "its repository isn't watched"
-                return unwatched
+            let stored = try await services.state.overviews()
+            // Off the main actor: it grows with every pull request and comment known.
+            let read = await Task.detached { Self.prepare(stored, watched: watched) }.value
+            // Assigned only when changed, as each assignment redraws every view that reads it.
+            if read.overviews != overviews {
+                overviews = read.overviews
+                if read.stacks != stacks { stacks = read.stacks }
             }
-            stacks = [:]
-            for stack in PRStacks.find(in: overviews.map(\.pr)) {
-                for member in stack.members { stacks[member.key] = stack }
-            }
-            repoRecords = try await services.state.repos()
-            for (host, logins) in loginsShown() { lookUpNames(logins, host: host) }
-            usedCopilotModels = Set(try await services.state.allRuns().filter { $0.agent == .copilot }.compactMap(\.modelRequested))
+            for (host, logins) in read.logins { lookUpNames(logins, host: host) }
+            let repos = try await services.state.repos()
+            if repos != repoRecords { repoRecords = repos }
+            let models = try await services.state.modelsRequested(by: .copilot)
+            if models != usedCopilotModels { usedCopilotModels = models }
         } catch {
             await fail("Couldn't read the state database: \(error.localizedDescription)")
         }
@@ -399,6 +401,14 @@ final class AppModel {
 
     var selectedOverview: PROverview? {
         overviews.first { $0.id == selectedPR }
+    }
+
+    /// How many pull requests a sidebar item lists, whatever the search. Unsorted and unsearched, so the sidebar
+    /// doesn't redraw as someone types.
+    func count(in item: SidebarItem) -> Int {
+        let now = Date()
+        let sessions = Set(activeSessions.map(\.prKey))
+        return overviews.count { item.filter.includes($0, hasSession: sessions.contains($0.id), now: now) }
     }
 
     func overviews(in item: SidebarItem, keepingSelection: Bool = true) -> [PROverview] {
@@ -446,6 +456,7 @@ final class AppModel {
     // MARK: Configuration
 
     func update(_ change: @escaping @Sendable (inout Config) -> Void) {
+        savesInFlight += 1
         Task {
             do {
                 try await store.update(change)
@@ -453,6 +464,12 @@ final class AppModel {
                 // Drops the value a control showed ahead of the save.
                 configState = await store.current
                 await fail(error.localizedDescription)
+            }
+            savesInFlight -= 1
+            if savesInFlight == 0 {
+                let current = await store.current
+                // Another save may have begun meanwhile.
+                if savesInFlight == 0, current != configState { configState = current }
             }
         }
     }
@@ -593,8 +610,26 @@ extension AppModel {
         return name == login ? login : "\(name) (@\(login))"
     }
 
+    private nonisolated static func prepare(
+        _ stored: [PROverview], watched: Set<String>
+    ) -> (overviews: [PROverview], stacks: [String: PRStack], logins: [String: Set<String>]) {
+        let overviews = stored.map { overview in
+            guard overview.pr.eligible, !watched.contains(overview.pr.repoKey) else { return overview }
+            // No poll will update or close it, so as stored it would wait in Your Move for good.
+            var unwatched = overview
+            unwatched.pr.eligible = false
+            unwatched.pr.exclusion = "its repository isn't watched"
+            return unwatched
+        }
+        var stacks: [String: PRStack] = [:]
+        for stack in PRStacks.find(in: overviews.map(\.pr)) {
+            for member in stack.members { stacks[member.key] = stack }
+        }
+        return (overviews, stacks, loginsShown(overviews))
+    }
+
     /// The people each host's pull requests show, by host.
-    private func loginsShown() -> [String: Set<String>] {
+    private nonisolated static func loginsShown(_ overviews: [PROverview]) -> [String: Set<String>] {
         var logins: [String: Set<String>] = [:]
         for pr in overviews.map(\.pr) {
             var people = [pr.author]

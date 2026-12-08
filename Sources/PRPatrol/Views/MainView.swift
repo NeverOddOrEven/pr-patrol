@@ -343,7 +343,7 @@ private struct Sidebar: View {
 
     private func row(_ item: SidebarItem) -> some View {
         Label(item.title, systemImage: item.symbol)
-            .badge([.history, .done, .harnesses].contains(item) ? 0 : model.overviews(in: item, keepingSelection: false).count)
+            .badge([.history, .done, .harnesses].contains(item) ? 0 : model.count(in: item))
             .tag(item)
     }
 }

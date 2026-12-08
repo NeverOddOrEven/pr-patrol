@@ -517,6 +517,16 @@ public actor StateStore {
         try database.read { try RunRecord.filter(Column("prKey") == prKey).order(Column("startedAt").desc).fetchAll($0) }
     }
 
+    /// Every model a run of `agent` asked for.
+    public func modelsRequested(by agent: AgentKind) throws -> Set<String> {
+        try database.read { db in
+            Set(try String.fetchAll(
+                db, sql: "SELECT DISTINCT modelRequested FROM runs WHERE agent = ? AND modelRequested IS NOT NULL",
+                arguments: [agent.rawValue]
+            ))
+        }
+    }
+
     public func allRuns() throws -> [RunRecord] {
         try database.read { try RunRecord.order(Column("startedAt").desc).fetchAll($0) }
     }

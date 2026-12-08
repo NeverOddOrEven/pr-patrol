@@ -104,8 +104,8 @@ struct TerminalTab: View {
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array((model.headlessOutput[session.runID] ?? []).enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.callout.monospaced()).textSelection(.enabled)
+                    ForEach(model.headlessOutput[session.runID]?.lines ?? []) { line in
+                        Text(line.text).font(.callout.monospaced()).textSelection(.enabled)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

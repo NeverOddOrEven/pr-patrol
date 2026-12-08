@@ -11,6 +11,7 @@ struct FindingsTab: View {
     @State private var sortByConfidence = false
     @State private var selected: String?
     @State private var dismissing: DismissRequest?
+    @State private var context = RowContext()
 
     private struct DismissRequest: Identifiable {
         var runID: String
@@ -44,6 +45,8 @@ struct FindingsTab: View {
             }
         }
         .task(id: model.runsRevision) {
+            // The worktree may have changed with the runs.
+            context.editorFiles = [:]
             runs = await model.runs(prKey: overview.id)
             for run in runs.prefix(10) { await model.loadFindings(runID: run.id) }
             if let run { records = await model.findingRecords(runID: run.id) }
@@ -162,6 +165,7 @@ struct FindingsTab: View {
             (model.dismissals[run.prKey] ?? []).map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first }
         )
         let pr = overview.pr
+        let recordsByFinding = Dictionary(grouping: records, by: \.findingId)
 
         func row(_ finding: ReviewFinding) -> some View {
             let item = planned[finding.id]
@@ -169,8 +173,8 @@ struct FindingsTab: View {
             let line = item?.line ?? finding.line
             return FindingRow(
                 finding: finding, planned: item,
-                record: records.first { $0.findingId == finding.id && (item == nil || $0.fingerprint == item?.fingerprint) },
-                excerpt: preview.flatMap { FindingContext.excerpt(for: finding, anchor: item?.anchor, in: $0.input.diff) },
+                record: recordsByFinding[finding.id]?.first { item == nil || $0.fingerprint == item?.fingerprint },
+                excerpt: preview.flatMap { context.excerpt(for: finding, anchor: item?.anchor, in: $0) },
                 confidence: Confidence(finding.confidence),
                 isSelected: selected == finding.id,
                 selection: held ? selection(run.id, finding: original, included: !triage.excludedFindings.contains(finding.id)) : nil,
@@ -178,7 +182,7 @@ struct FindingsTab: View {
                 dismiss: held && item != nil ? { dismissing = DismissRequest(runID: run.id, findings: [item].compactMap { $0 }) } : nil,
                 undo: item.flatMap { dismissals[$0.fingerprint]?.id }.map { id in { model.undoDismissal(run.id, id: id) } },
                 onGitHub: finding.side == .right ? { model.openOnGitHub(finding, line: line, pr: pr, sha: run.headSha) } : nil,
-                inEditor: model.editorFile(path: finding.path, pr: pr) != nil
+                inEditor: context.inEditor(finding.path) { model.editorFile(path: $0, pr: pr) != nil }
                     ? { model.openInEditor(path: finding.path, pr: pr, runID: run.id) } : nil
             )
             .tag(finding.id)
@@ -301,6 +305,37 @@ struct FindingsTab: View {
                 Text(resolution.evidence).textSelection(.enabled)
             }
         }
+    }
+}
+
+/// What each row shows that takes work to find out, kept between redraws: a row is drawn again whenever the
+/// selection or any choice changes.
+private final class RowContext {
+    private struct Excerpt {
+        let finding: ReviewFinding
+        let anchor: PRPatrolCore.Anchor?
+        let heads: [String]
+        let excerpt: HunkExcerpt?
+    }
+
+    private var excerpts: [String: Excerpt] = [:]
+    var editorFiles: [String: Bool] = [:]
+
+    func excerpt(for finding: ReviewFinding, anchor: PRPatrolCore.Anchor?, in preview: PostingPreview) -> HunkExcerpt? {
+        let heads = [preview.runID, preview.reviewedHead, preview.currentHead]
+        if let kept = excerpts[finding.id], kept.finding == finding, kept.anchor == anchor, kept.heads == heads {
+            return kept.excerpt
+        }
+        let excerpt = FindingContext.excerpt(for: finding, anchor: anchor, in: preview.input.diff)
+        excerpts[finding.id] = Excerpt(finding: finding, anchor: anchor, heads: heads, excerpt: excerpt)
+        return excerpt
+    }
+
+    func inEditor(_ path: String, check: (String) -> Bool) -> Bool {
+        if let known = editorFiles[path] { return known }
+        let found = check(path)
+        editorFiles[path] = found
+        return found
     }
 }
 

@@ -23,6 +23,18 @@ import Testing
         return run
     }
 
+    @Test func modelsRequestedAreOnlyThatAgentsAndOnlyTheOnesNamed() async throws {
+        let state = try await world()
+        for (id, agent, model) in [("a", AgentKind.copilot, "gpt-5"), ("b", .copilot, "gpt-5"), ("c", .copilot, nil), ("d", .claude, "opus")] {
+            var record = run(id, at: 1, status: .posted)
+            record.agent = agent
+            record.modelRequested = model
+            try await state.save(record)
+        }
+        #expect(try await state.modelsRequested(by: .copilot) == ["gpt-5"])
+        #expect(try await state.modelsRequested(by: .grok).isEmpty)
+    }
+
     @Test func findingsWaitUntilALaterRunIsDealtWith() {
         let waiting = run("a", at: 1, status: .findingsReady)
         let failed = run("b", at: 2, status: .failed)

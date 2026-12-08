@@ -118,8 +118,13 @@ public struct RunArtifacts: Sendable {
 
 /// Appends session output to a file, redacting as it goes.
 public final class TranscriptWriter: @unchecked Sendable {
-    // Guards every mutable property below.
+    // Guards `incoming` and `draining`. Everything else is touched only on `queue`.
     private let lock = NSLock()
+    private var incoming = Data()
+    private var draining = false
+    /// Redacting takes several passes over what is held, which mustn't happen on the thread that hands output over:
+    /// for a terminal, the main thread. Chunks that arrive while one drain waits are redacted together.
+    private let queue = DispatchQueue(label: "PRPatrol.TranscriptWriter", qos: .utility)
     private var handle: FileHandle?
     private var held = Data()
     private let redactor: Redactor
@@ -139,13 +144,26 @@ public final class TranscriptWriter: @unchecked Sendable {
     }
 
     public func append(_ data: Data) {
-        lock.withLock {
-            guard handle != nil else { return }
-            held.append(data)
-            guard held.count > Self.overlap, let end = cut() else { return }
-            try? handle?.write(contentsOf: redactor.redact(Data(held[...end])))
-            held = Data(held[held.index(after: end)...])
+        let schedule = lock.withLock {
+            incoming.append(data)
+            defer { draining = true }
+            return !draining
         }
+        if schedule { queue.async { self.drain() } }
+    }
+
+    /// On `queue`.
+    private func drain() {
+        let data = lock.withLock {
+            draining = false
+            defer { incoming = Data() }
+            return incoming
+        }
+        guard handle != nil, !data.isEmpty else { return }
+        held.append(data)
+        guard held.count > Self.overlap, let end = cut() else { return }
+        try? handle?.write(contentsOf: redactor.redact(Data(held[...end])))
+        held = Data(held[held.index(after: end)...])
     }
 
     /// The last byte to write now: a line end, or failing that a space or control character, so
@@ -163,8 +181,10 @@ public final class TranscriptWriter: @unchecked Sendable {
         return held.count > Self.longestWord ? held.index(held.endIndex, offsetBy: -Self.overlap - 1) : nil
     }
 
+    /// Writes what is still held and closes the file, after everything appended before it.
     public func close() {
-        lock.withLock {
+        queue.sync {
+            drain()
             try? handle?.write(contentsOf: redactor.redact(held))
             try? handle?.close()
             handle = nil
