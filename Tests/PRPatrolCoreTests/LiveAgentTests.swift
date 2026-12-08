@@ -7,6 +7,7 @@ private let environment = ProcessInfo.processInfo.environment
 /// Runs a real agent headless on a pull request in a sandbox repository through the same coordinator the app uses,
 /// then plans (never sends) what would be posted. GitHub is only read. Needs `PRPATROL_LIVE_SANDBOX_REPO` ending in
 /// `-sandbox`, `PRPATROL_LIVE_PR`, and `PRPATROL_LIVE_AGENT_KIND` of `claude`, `cursor` or `copilot`.
+/// `PRPATROL_LIVE_BINARY` optionally names the agent's binary, such as a wrapper that tries other permission flags.
 @Suite(.enabled(if: (environment["PRPATROL_LIVE_SANDBOX_REPO"] ?? "").hasSuffix("-sandbox") && environment["PRPATROL_LIVE_AGENT_KIND"] != nil))
 struct LiveAgentTests {
     @Test func aRealAgentReviewsASandboxPullRequestWithoutPosting() async throws {
@@ -26,6 +27,7 @@ struct LiveAgentTests {
             $0.agents.defaultAgent = kind
             $0.agents[kind].orchestrator.model = model
             $0.agents[kind].timeoutMinutes = 10
+            if let binary = environment["PRPATROL_LIVE_BINARY"] { $0.agents[kind].binary = binary }
         }
         let harnesses = HarnessStore(paths: paths)
         try harnesses.create(HarnessTemplate.singleReviewer.harness(id: "single", name: "Single reviewer"))

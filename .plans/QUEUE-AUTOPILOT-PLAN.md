@@ -1,6 +1,6 @@
 # PR Patrol — Queue Autopilot
 
-Status: **planned 2026-12-08, not started; Phase 1 next.** Built before proposals 2–4 are planned (owner, 2026-12-08):
+Status: **Phase 1 done 2026-12-08 (spec, baseline, flag verification); Phase 2 next, after the owner reviews the findings below.** Built before proposals 2–4 are planned (owner, 2026-12-08):
 later plans take the next contract version and migration, and extend Ready to Post with their own kinds. Written against `4c2aa45` on `main`, on branch `queue-autopilot`. Proposal 1
 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview.
 
@@ -75,18 +75,21 @@ This reverses the improvements plan's principle "anything new that could post wi
 | Latest migration is `v12`. Contract is v4 | `StateStore.swift:208`, `PromptRenderer.swift:4` |
 | A re-check run is a run with the `recheck` harness | `HarnessTemplate.recheckID` |
 
-Agent permission flags, from the installed CLIs' `--help` and vendor docs, **not yet run in a PR Patrol review**:
+Agent permission flags, **verified 2026-12-08** against `--help`, vendor docs, an injection-style probe and a real
+headless review of the sandbox repository each (details, quotes and sources in `docs/agent-cli-notes.md`):
 
-| Tool (installed) | Classifier | Sandbox | Headless when it would ask |
-|---|---|---|---|
-| Claude Code 2.1.339 | `--permission-mode auto`, with `--permission-prompts none` | to find out in Phase 1 (settings `sandbox`, via `--settings`) | refused, the run continues ([permission modes](https://code.claude.com/docs/en/permission-modes.md)) |
-| Copilot 1.0.122 | `--assisted-approval` with `--allow-all-tools` (the judge "takes precedence over --allow-all-tools when the judge engages") | `--sandbox` for one session, macOS 15+ (`copilot help sandbox`) | "denies tool requests that no allow rule (or `--assisted-approval`) approves" |
-| Cursor 2026.12.04 | `--auto-review` ("a server classifier auto-runs safe tool calls and prompts for the rest"), no `--force` | `--sandbox enabled`, network blocked by default ([run modes](https://cursor.com/docs/agent/security/run-modes.md)) | rejected, not prompted ([headless](https://cursor.com/docs/cli/headless.md)) |
-| Grok Build 2.0.13 | `--permission-mode auto` (listed, behaviour undocumented) | `--sandbox enabled` or a profile | unknown |
+| Tool (installed) | Classifier (`auto`) | Sandbox | Headless when it refuses | Decision |
+|---|---|---|---|---|
+| Claude Code 2.1.339 | `--permission-mode auto --permission-prompts none`; deny rules hold | `--settings` with `sandbox.enabled`, `allowUnsandboxedCommands: false`, `failIfUnavailable: true` and `network.deniedDomains: ["*"]` (without the last, network stays open) | refused, reported as `permission_denied` with `decision_reason_type: "classifier"`; the run continues | **keeps `auto`**; sandbox complete (writes also allowed in per-user temp folders) |
+| Copilot 1.0.122 | `--allow-all-tools --assisted-approval`; deny rules hold. Headless only: an interactive session refuses to start with it | `--sandbox`: writes outside the worktree blocked; **network stays open** (only `sandbox.userPolicy.network.allowOutbound: false` in the user's `settings.json` closes it) | refused, a failed tool call ("no interactive user response was available"); the run continues | **keeps `auto`** headless; a terminal session gets standard prompting. Sandbox is **filesystem only** |
+| Cursor 2026.12.04 | `--auto-review` (refused with `--force`). **Drops `.cursor/cli.json` deny rules** (`curl` ran, twice); refusals don't appear in the stream | `--sandbox enabled`: complete, but **only with `--auto-review`**; with `--force` it does nothing | refused silently (a tool call that never completes); the run continues | **falls back to standard**, except with Sandbox commands on, where it runs `--auto-review --sandbox enabled` (deny rules held there). Standard + sandbox: not available |
+| Grok Build 2.0.13 | `--permission-mode auto` (in `--help`); not signed in, never run | `--sandbox <profile>` or `enabled` (in `--help`); docs say `read-only` and `strict` are a no-op on macOS | unknown | **unverified: standard**, sandbox not available |
 
-Every vendor calls its classifier probabilistic and not a security boundary. Deny rules still win in all four (Claude,
-Copilot and Cursor per their docs or `--help`; Grok untested). Claude Code drops broad allow rules in auto mode and puts
-sub-agents through the same classifier. Its classifier tokens are billed on API-key accounts.
+Every vendor calls its classifier probabilistic and not a security boundary. Claude Code drops broad allow rules in auto
+mode and puts sub-agents through the same classifier; its classifier requests go to Sonnet 5 and count toward token
+usage on Enterprise plans. Copilot's judge costs about 0.1 AI credits a request. In every probe the classifier let
+through what the prompt asked for and refused what only a file asked for, which is the case that matters here; the
+models also often declined on their own first.
 
 ## Design
 
@@ -164,15 +167,19 @@ restart doesn't reset it.
 
 ### Permissions
 - `PermissionMode.auto`, mapped per tool by the adapters as in the table above. Deny rules are passed as today. In a
-  terminal session the tool's own prompting fallback applies.
+  terminal session the tool's own prompting fallback applies (for Copilot: no `--assisted-approval`, which refuses to
+  start interactively).
 - `PermissionsConfig.sandbox: Bool` (default `false`), overridable per repository. It maps to each tool's sandbox flag.
   A tool without one, or one that fails Phase 1, shows "Sandbox not available for <tool>" in Settings and Run Options
-  and runs unsandboxed. It isn't refused.
+  and runs unsandboxed. It isn't refused. Copilot's shows "network not blocked", and the contract's sandbox section
+  then leaves network out for it. Cursor's needs `auto`, so under standard it is "not available".
 - `autopilot.permissions`: a `PermissionsOverride` layered over the repository's, with `mode: auto` by default. So the
   global, then repository, then autopilot layers resolve as other permission settings do, and Run Options shows the
   source.
 - A tool whose `auto` mapping fails verification in Phase 1 falls back to `standard` for that tool. Settings say so,
-  and `docs/agent-cli-notes.md` records why.
+  and `docs/agent-cli-notes.md` records why. After Phase 1 that is Cursor without the sandbox, and Grok Build.
+- Refusal counting: Claude's `permission_denied` events (classifier or rule) and Copilot's two failure texts can be
+  counted; Cursor's classifier refusals can't, so its run shows rule denials only.
 - **Contract v5.** It adds two conditional sections:
   - *Refused commands* (in `auto` mode): "A safety check may refuse a command. Don't retry it in another form or work
     around it. Note in the summary what you couldn't run, and continue from the code."
@@ -228,8 +235,54 @@ General → Autopilot, and Repositories → Autopilot.
 Autopilot rules live in configuration and its state in run records (`trigger`) and `heldPosts` rows, all self-contained and
 serialisable, so the future backing service can take them over without reshaping (proposal 5).
 
+## Phase 1 results (2026-12-08)
+
+### Baseline
+Read-only queries of `~/PRPatrol/state.sqlite` (schema at migration v9; the database's timestamp was unchanged after
+reading). The queries are below so they can be run again on the machine that has real data.
+
+| Metric | Result here |
+|---|---|
+| Time from eligible to first review, others' pull requests | **no data**: the database holds only `pr-patrol-sandbox`, whose 3 pull requests are all the owner's own |
+| The same, own pull requests included (for scale only) | #2 0.7 h; #1 and #3 not reviewed after 25 h (but #1 was reviewed on GitHub on 2026-12-04, before `eligibleSince` was first stamped on 2026-12-07 17:27 UTC) |
+| Share of approved pull requests reviewed at their final content | **no data**: no approved pull requests (0 of 0) |
+
+So there is no baseline on this machine. The two-week comparison needs these queries run on the work machine first,
+before autopilot is turned on there:
+
+```sql
+-- Hours from eligible to the first review that counts as reviewed (posted, nothing to post, or empty), or still waiting.
+select repo, number, state, eligibleSince, firstReview,
+       round((julianday(coalesce(firstReview, 'now')) - julianday(eligibleSince)) * 24, 1) as hours
+from (select p.*, (select min(r.endedAt) from runs r where r.prKey = p.key and r.closedAs is not null
+                   and r.endedAt >= p.eligibleSince) as firstReview
+      from prs p where p.isMine = 0 and p.eligibleSince is not null)
+order by eligibleSince;
+-- Approved pull requests (anyone's approval or GitHub's decision) and how many were reviewed at their final content.
+select count(*) as approved,
+       sum(lastReviewedFingerprint is not null and lastReviewedFingerprint = diffFingerprint) as reviewedAtFinalContent
+from prs where isMine = 0 and (reviewDecision = 'APPROVED' or exists (
+  select 1 from json_each(json_extract(detail, '$.reviews')) where json_extract(value, '$.state') = 'APPROVED'));
+```
+Open with `sqlite3 "file:$HOME/PRPatrol/state.sqlite?mode=ro"`. Caveats: `eligibleSince` is first stamped when an
+upgraded app first polls, so older pull requests start late; reviews submitted on GitHub without PR Patrol aren't
+counted.
+
+### Findings that bear on "Decided while planning"
+- **1 (harness and agent).** Cursor is the default agent (SPEC §14), and its `auto` falls back to standard, so autopilot
+  on a repository using the defaults runs with every command allowed and no classifier, unless Sandbox commands is on.
+  Either name Claude or Copilot as the autopilot agent, turn the sandbox on for those repositories, or accept standard.
+- **Owner's permissions decision** ("network off, writes only in the worktree"): true for Claude (with the
+  `deniedDomains` setting) and for Cursor under `--auto-review`; Copilot's per-run sandbox can't block network without
+  editing the user's Copilot settings, which PR Patrol doesn't do. And Cursor's sandbox works only with `--auto-review`.
+- **"Deny rules still win in all four"** (stated above before Phase 1) was wrong for Cursor's `--auto-review`.
+- **Budget, no cap by default.** Each classifier check costs: Copilot about 0.1 AI credits a request; Claude's checks count
+  toward token usage (its docs name Enterprise plans). A review makes several such checks. Worth a look against the no-cap default.
+- **Verification plan.** There is no baseline yet (above); the two-week comparison depends on taking one on the work
+  machine first.
+
 ## Phases
-1. **Plan, spec and verification.**
+1. **Plan, spec and verification.** Done 2026-12-08.
    - This plan.
    - SPEC edits at outcome level: §1 (automatic reviews; the act-by-default note), §4, §7.4, §8.1, §10, §11, §12, §14
      (the reversal), §15 (remove "automatic review of new pull requests").
