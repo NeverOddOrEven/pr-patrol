@@ -8,7 +8,6 @@ struct FindingsTab: View {
     @State private var records: [FindingRecord] = []
     @State private var minimum = Severity.nit
     @State private var editing: Editing?
-    @State private var confirmingReplies: String?
     @State private var sortByConfidence = false
     @State private var selected: String?
     @State private var dismissing: DismissRequest?
@@ -58,17 +57,6 @@ struct FindingsTab: View {
             FindingEditor(finding: editing.shown) { edited in
                 model.triage(editing.runID, about: editing.original) { $0.edits[edited.id] = edited }
             }
-        }
-        .confirmationDialog(
-            "Reply to and resolve the fixed threads?",
-            isPresented: .init(get: { confirmingReplies != nil }, set: { if !$0 { confirmingReplies = nil } }),
-            presenting: confirmingReplies
-        ) { runID in
-            Button("Send Replies") { model.sendReplies(runID) }
-            Button("Cancel", role: .cancel) {}
-        } message: { runID in
-            let moved = model.posts[runID]?.preview?.headMoved == true
-            Text("Others see them as soon as they're sent." + (moved ? " The pull request has moved since this review." : ""))
         }
         .sheet(item: $dismissing) { request in
             DismissSheet(count: request.findings.count) { reason in
@@ -123,9 +111,11 @@ struct FindingsTab: View {
                         .help("Close these findings without sending anything. The pull request counts as reviewed.")
                 }
                 if let preview, run.postMode == .pending, preview.plan.review == nil, !preview.plan.replies.isEmpty {
-                    Button("Send Replies…") { confirmingReplies = run.id }
+                    Button("Send Replies") { model.sendReplies(run.id) }
                         .disabled(state?.isBusy == true)
-                        .help("Submit your pending review first.")
+                        .help("Reply to and resolve the fixed threads on GitHub now; others see them as soon as they're sent. "
+                            + "Submit your pending review first."
+                            + (preview.headMoved ? " The pull request has moved since this review." : ""))
                 } else {
                     Button(run.postMode == .triage ? "Post Selected" : run.postMode == .pending ? "Create Pending Review" : "Post") {
                         model.post(run.id)

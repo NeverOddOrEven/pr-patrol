@@ -131,10 +131,13 @@ struct ApproveButton: View {
         let problem = Self.problem(for: overview)
         let sending = model.approvalsInFlight.contains(overview.id)
         let approved = Approval.isApprovedByMe(overview)
+        let reservations = Approval.reservations(overview) + (Approval.stackNote(overview).map { [$0] } ?? [])
         Button(sending ? "Approving…" : approved ? "Approved" : "Approve", systemImage: approved ? "checkmark.seal.fill" : "checkmark.seal") {
-            model.approving = overview.id
+            model.approve(overview.id)
         }
-            .help(problem ?? "Approve this pull request on GitHub, as you, with the gh CLI. It asks first.")
+            .help(problem ?? "Approve this pull request on GitHub now, as you, with the gh CLI, at whatever commit is its head "
+                + "on GitHub. Others see it straight away."
+                + (reservations.isEmpty ? "" : " Still open: \(reservations.joined(separator: "; "))."))
             // Also until a change made from here is read back, which may be an approval that disables it for good.
             .disabled(problem != nil || sending || model.isAwaitingSync(overview.id))
     }

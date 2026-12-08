@@ -134,7 +134,7 @@ extension AppModel {
         }
     }
 
-    /// Approves the PR on GitHub with the gh CLI, as the user. Called once they have confirmed.
+    /// Approves the PR on GitHub with the gh CLI, as the user.
     func approve(_ prKey: String) {
         guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr,
               let host = config.github.hosts.first(where: { $0.host.caseInsensitiveCompare(pr.host) == .orderedSame }),

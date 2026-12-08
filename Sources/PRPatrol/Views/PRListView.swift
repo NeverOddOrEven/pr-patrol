@@ -215,7 +215,7 @@ struct PRMenu: View {
             Divider()
         }
         if !overview.pr.isMine, overview.pr.state == .open {
-            Button("Approve…") { model.approving = overview.id }
+            Button("Approve") { model.approve(overview.id) }
                 .disabled(ApproveButton.problem(for: overview) != nil || model.approvalsInFlight.contains(overview.id))
             Divider()
         }

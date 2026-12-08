@@ -7,7 +7,6 @@ struct ThreadsTab: View {
     @Environment(AppModel.self) private var model
     let overview: PROverview
     @State private var replying: ReplyTarget?
-    @State private var resolving: String?
     /// Threads opened or closed by hand. Left alone, an open thread shows its posts and a resolved one doesn't.
     @State private var toggled: Set<String> = []
 
@@ -85,16 +84,6 @@ struct ThreadsTab: View {
             if let thread = overview.pr.detail?.threads.first(where: { $0.id == target.threadID }) {
                 ReplySheet(prKey: overview.id, thread: thread)
             }
-        }
-        .confirmationDialog(
-            "Resolve this thread on GitHub?",
-            isPresented: .init(get: { resolving != nil }, set: { if !$0 { resolving = nil } }),
-            presenting: resolving
-        ) { id in
-            Button("Resolve Thread") { model.resolveThread(prKey: overview.id, threadID: id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Others on the pull request see it as resolved straight away.")
         }
     }
 
@@ -190,7 +179,8 @@ struct ThreadsTab: View {
                         }
                     } else if !thread.isResolved, overview.pr.state == .open, thread.comments.first?.databaseId != nil {
                         Button("Reply…", systemImage: "arrowshape.turn.up.left") { replying = ReplyTarget(threadID: thread.id) }
-                        Button("Resolve…", systemImage: "checkmark.circle") { resolving = thread.id }
+                        Button("Resolve", systemImage: "checkmark.circle") { model.resolveThread(prKey: overview.id, threadID: thread.id) }
+                            .help("Resolve this thread on GitHub. Others on the pull request see it as resolved straight away.")
                     }
                     Spacer()
                     Button("Open on GitHub", systemImage: "safari") {

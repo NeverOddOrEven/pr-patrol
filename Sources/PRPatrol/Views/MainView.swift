@@ -219,20 +219,6 @@ struct MainView: View {
             Text("Nothing is sent to GitHub. The pull request counts as reviewed until it changes. Not raising them again lasts for this pull request, and a finding returns if the code it quotes changes.")
         }
         .confirmationDialog(
-            "Approve this pull request on GitHub?",
-            isPresented: .init(get: { model.approving != nil }, set: { if !$0 { model.approving = nil } }),
-            presenting: model.approving.flatMap { key in model.overviews.first { $0.id == key } }
-        ) { overview in
-            Button("Approve") { model.approve(overview.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { overview in
-            let reservations = Approval.reservations(overview) + (Approval.stackNote(overview).map { [$0] } ?? [])
-            let name = "\(overview.pr.repo)#\(overview.pr.number), \u{201C}\(overview.pr.title)\u{201D}"
-            Text(reservations.isEmpty
-                ? "\(name) is approved as you, with the gh CLI, at whatever commit is its head on GitHub now. Others see it straight away."
-                : "\(name) is approved as you, with the gh CLI, at whatever commit is its head on GitHub now. Others see it straight away.\n\nBefore you do: \(reservations.joined(separator: "; ")).")
-        }
-        .confirmationDialog(
             "End this session?",
             isPresented: .init(get: { model.endingSession != nil }, set: { if !$0 { model.endingSession = nil } }),
             presenting: model.endingSession

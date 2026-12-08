@@ -54,8 +54,6 @@ final class AppModel {
     var sessionNotice: String?
     /// PRs GitHub is being asked to rebase.
     var rebasing: Set<String> = []
-    /// The PR someone asked to approve, until they confirm.
-    var approving: String?
     /// PRs whose approval is on its way to GitHub.
     var approvalsInFlight: Set<String> = []
     let notifier = Notifier()
