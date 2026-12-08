@@ -251,6 +251,13 @@ private func pr(_ number: Int, author: String = "other", head: String = "h1", la
         #expect(next(last: 0, failures: 20) == 3600)
     }
 
+    @Test func aFailedReadBackIsTriedAgainSoonAndThenLessOften() {
+        #expect(PollSchedule.retryDelay(attempt: 1) == 5)
+        #expect(PollSchedule.retryDelay(attempt: 2) == 15)
+        #expect(PollSchedule.retryDelay(attempt: 3) == 45)
+        #expect(PollSchedule.retryDelay(attempt: 40) == 300)
+    }
+
     @Test func waitsOutALowRateLimit() {
         let reset = now.addingTimeInterval(3000)
         #expect(next(last: 0, limit: RateLimit(remaining: 10, resetAt: reset, cost: 1)) == 3000)
@@ -343,6 +350,70 @@ private actor Count {
         #expect(await scheduler.current.nextPoll != nil)
         await scheduler.stop()
     }
+}
+
+extension PollSchedulerTests {
+    @Test func aRepositoryThatCouldNotBeReadBackIsPolledAgainUntilItIs() async throws {
+        let scopes = Scopes()
+        let delays = Delays()
+        let scheduler = PollScheduler(
+            interval: { 3600 },
+            poll: { scope in
+                await scopes.add(scope)
+                // The first two reads of "a" fail.
+                let polled = await scopes.value.count
+                let failed = scope != .all && polled <= 3
+                return PollOutcome(failed: failed, retry: failed ? ["a"] : [])
+            },
+            retryDelay: { attempt in delays.add(attempt); return 0.02 }
+        )
+        await scheduler.start()
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value == [.all] && !polling }
+        let next = await scheduler.current.nextPoll
+
+        await scheduler.pollNow(repositories: ["a", "b"])
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value.count == 4 && !polling }
+        // Only the repository that failed is read again, and once it is read nothing more is asked for.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await scopes.value == [.all, .repositories(["a", "b"]), .repositories(["a"]), .repositories(["a"])])
+        #expect(delays.value == [1, 2])
+        #expect(await scheduler.current.nextPoll == next)
+        await scheduler.stop()
+    }
+
+    @Test func aRetryWaitsForPollingToResume() async throws {
+        let scopes = Scopes()
+        let scheduler = PollScheduler(
+            interval: { 3600 },
+            poll: { scope in
+                await scopes.add(scope)
+                let polled = await scopes.value.count
+                let failed = scope != .all && polled == 2
+                return PollOutcome(failed: failed, retry: failed ? ["a"] : [])
+            },
+            retryDelay: { _ in 0.05 }
+        )
+        await scheduler.start()
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value == [.all] && !polling }
+        await scheduler.pollNow(repositories: ["a"])
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value.count == 2 && !polling }
+        await scheduler.set(.screenLocked, active: true)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await scopes.value.count == 2)
+
+        await scheduler.set(.screenLocked, active: false)
+        try await until { let polling = await scheduler.current.isPolling; return await scopes.value.count == 3 && !polling }
+        #expect(await scopes.value.last == .repositories(["a"]))
+        await scheduler.stop()
+    }
+}
+
+private final class Delays: @unchecked Sendable {
+    // Guards `attempts`.
+    private let lock = NSLock()
+    private var attempts: [Int] = []
+    func add(_ attempt: Int) { lock.withLock { attempts.append(attempt) } }
+    var value: [Int] { lock.withLock { attempts } }
 }
 
 /// Waits for a condition, failing after a few seconds rather than hanging.

@@ -80,6 +80,26 @@ private func overview(
         #expect(Approval.isReady(overview(reviews: [review("someone", "APPROVED")])))
     }
 
+    @Test func anApprovalIsMarkedAsMineOnSomeoneElsesAndAsTheReviewersOnMyOwn() {
+        #expect(Approval.mark(overview()) == nil)
+        #expect(Approval.mark(overview(reviews: [review("someone", "APPROVED")])) == nil)
+        let both = overview(reviews: [review("Me", "APPROVED"), review("someone", "APPROVED")])
+        #expect(Approval.mark(both) == ApprovalMark(byMe: true, others: ["someone"]))
+        #expect(Approval.mark(overview(reviews: [review("me", "APPROVED"), review("me", "DISMISSED", minutes: 5)])) == nil)
+        #expect(Approval.mark(overview(state: .merged, reviews: [review("me", "APPROVED")])) == nil)
+
+        let approved = [review("a", "APPROVED"), review("b", "APPROVED", minutes: 1)]
+        #expect(Approval.mark(overview(mine: true, reviews: approved)) == ApprovalMark(byMe: false, others: ["a", "b"]))
+        #expect(Approval.mark(overview(mine: true, reviews: approved + [review("c", "CHANGES_REQUESTED")])) == nil)
+        #expect(Approval.mark(overview(mine: true)) == nil)
+        // Where the branch requires reviews, GitHub says whether it has enough of them.
+        var required = overview(mine: true, reviews: approved)
+        required.pr.reviewDecision = "REVIEW_REQUIRED"
+        #expect(Approval.mark(required) == nil)
+        required.pr.reviewDecision = "APPROVED"
+        #expect(Approval.mark(required) == ApprovalMark(byMe: false, others: ["a", "b"]))
+    }
+
     @Test func myOwnClosedIneligibleAndUnreadPullRequestsAreNeverReady() {
         #expect(!Approval.isReady(overview(mine: true)))
         #expect(!Approval.isReady(overview(state: .merged)))

@@ -19,10 +19,13 @@ public struct PollStatus: Equatable, Sendable {
 public struct PollOutcome: Sendable {
     public var failed: Bool
     public var rateLimit: RateLimit?
+    /// Repositories, by key, that were changed from here and couldn't be read back, to poll again shortly.
+    public var retry: Set<String>
 
-    public init(failed: Bool, rateLimit: RateLimit? = nil) {
+    public init(failed: Bool, rateLimit: RateLimit? = nil, retry: Set<String> = []) {
         self.failed = failed
         self.rateLimit = rateLimit
+        self.retry = retry
     }
 }
 
@@ -46,6 +49,12 @@ public enum PollSchedule {
             due = rateLimit.resetAt.addingTimeInterval(jitter * 30)
         }
         return due
+    }
+
+    /// How long to wait before reading a repository back again, by how many reads in a row have failed: five seconds,
+    /// then three times longer each time, up to five minutes.
+    public static func retryDelay(attempt: Int) -> TimeInterval {
+        min(5 * pow(3, Double(max(attempt, 1) - 1)), 300)
     }
 }
 
@@ -73,6 +82,7 @@ public actor PollScheduler {
     private let interval: @Sendable () async -> TimeInterval
     private let poll: @Sendable (PollScope) async -> PollOutcome
     private let now: @Sendable () -> Date
+    private let retryDelay: @Sendable (Int) -> TimeInterval
     private var status = PollStatus()
     private var failures = 0
     private var rateLimit: RateLimit?
@@ -80,16 +90,22 @@ public actor PollScheduler {
     private var started = false
     /// Asked for while a poll was under way, or, for a scoped one, while polling was inhibited.
     private var requested: PollScope?
+    /// Repositories whose last poll asked for another, which is on its way.
+    private var retryKeys: Set<String> = []
+    private var retries = 0
+    private var retryTimer: Task<Void, Never>?
     private var subscribers: [UUID: AsyncStream<PollStatus>.Continuation] = [:]
 
     public init(
         interval: @escaping @Sendable () async -> TimeInterval,
         poll: @escaping @Sendable (PollScope) async -> PollOutcome,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        retryDelay: @escaping @Sendable (Int) -> TimeInterval = PollSchedule.retryDelay
     ) {
         self.interval = interval
         self.poll = poll
         self.now = now
+        self.retryDelay = retryDelay
     }
 
     public var current: PollStatus { status }
@@ -114,6 +130,10 @@ public actor PollScheduler {
         started = false
         timer?.cancel()
         timer = nil
+        retryTimer?.cancel()
+        retryTimer = nil
+        retryKeys = []
+        retries = 0
         for continuation in subscribers.values { continuation.finish() }
         subscribers = [:]
     }
@@ -209,12 +229,51 @@ public actor PollScheduler {
             } else if let limit = outcome.rateLimit {
                 rateLimit = limit
             }
+            scheduleRetry(of: outcome.retry, after: current)
             scope = status.inhibitors.isEmpty ? requested : nil
         }
         status.isPolling = false
         status.scope = nil
         publish()
         await reschedule()
+    }
+
+    /// Polls the repositories a poll asked to have polled again, waiting longer after each one that asks again.
+    private func scheduleRetry(of keys: Set<String>, after scope: PollScope) {
+        // What the poll covered and didn't ask for again is read.
+        if let covered = scope.keys { retryKeys.subtract(covered) } else { retryKeys = [] }
+        retryKeys.formUnion(keys)
+        guard !keys.isEmpty else {
+            // A poll of other repositories leaves a retry that is waiting as it was.
+            if retryKeys.isEmpty {
+                retries = 0
+                retryTimer?.cancel()
+                retryTimer = nil
+            }
+            return
+        }
+        retries += 1
+        var wait = retryDelay(retries)
+        if let rateLimit, rateLimit.remaining < PollSchedule.lowBudget {
+            wait = max(wait, rateLimit.resetAt.timeIntervalSince(now()))
+        }
+        retryTimer?.cancel()
+        retryTimer = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(wait))
+            } catch {
+                return
+            }
+            await self?.retryFired()
+        }
+    }
+
+    private func retryFired() async {
+        guard !Task.isCancelled, started, !retryKeys.isEmpty else { return }
+        let keys = retryKeys
+        // Detached from this timer task, which the poll cancels when it ends. While polling is inhibited it waits
+        // for it to resume, as any poll of a few repositories does.
+        Task { await self.pollNow(repositories: keys) }
     }
 
     private func publish() {

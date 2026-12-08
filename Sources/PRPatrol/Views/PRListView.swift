@@ -268,7 +268,11 @@ struct PRRow: View {
                     if let stack { StackLabel(stack: stack, key: pr.key) }
                     Spacer()
                     if model.isAwaitingSync(pr.key) {
-                        ProgressView().controlSize(.mini).help("Reading a change made from here back from GitHub.")
+                        ProgressView().controlSize(.mini).help(
+                            model.isRetryingSync(pr.key)
+                                ? "A change made from here couldn't be read back from GitHub. Trying again."
+                                : "Reading a change made from here back from GitHub."
+                        )
                     }
                     Text(pr.createdAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.caption).foregroundStyle(.secondary)
@@ -295,6 +299,7 @@ struct PRRow: View {
                 }
                 HStack(spacing: 10) {
                     ChipView(chip: .of(overview, sessionOpen: sessionOpen))
+                    if let mark = Approval.mark(overview) { ApprovedBadge(mark: mark, host: pr.host) }
                     BranchStatusBadge(pr: pr)
                     if activity.newReplies > 0 {
                         Label("\(activity.newReplies)", systemImage: "bubble.left").help("Unseen replies and feedback")

@@ -11,8 +11,9 @@ final class AppModel {
     /// the ones a list shows.
     private(set) var stacks: [String: PRStack] = [:]
     private(set) var pollStatus = PollStatus()
-    /// Pull requests changed on GitHub from here and not read back since, with their repository's key and the change.
-    private(set) var awaitingSync: [String: (repository: String, change: UUID)] = [:]
+    /// Pull requests changed on GitHub from here and not read back since, with their repository's key, the change, and
+    /// whether a read has failed since, in which case another is on its way.
+    private(set) var awaitingSync: [String: (repository: String, change: UUID, failed: Bool)] = [:]
     /// Review threads on their way to being resolved on GitHub.
     var resolvingThreads: Set<String> = []
     let library: HarnessLibrary
@@ -288,7 +289,7 @@ final class AppModel {
         var repositories: Set<String> = []
         for key in prKeys {
             let repository = PRRef.repoKey(ofKey: key)
-            awaitingSync[key] = (repository, UUID())
+            awaitingSync[key] = (repository, UUID(), false)
             repositories.insert(repository)
         }
         Task { await scheduler?.pollNow(repositories: repositories) }
@@ -299,14 +300,16 @@ final class AppModel {
         awaitingSync[prKey] != nil
     }
 
+    /// Whether reading the pull request back has failed, and is being tried again.
+    func isRetryingSync(_ prKey: String) -> Bool {
+        awaitingSync[prKey]?.failed == true
+    }
+
     private func performPoll(_ scope: PollScope) async -> PollOutcome {
         guard let services else { return PollOutcome(failed: false) }
         let config = await services.configStore.current.config
         // Only what was waiting when the poll began: a change made during it may come after its read.
         let covered = awaitingSync.filter { scope.keys?.contains($0.value.repository) ?? true }
-        defer {
-            for (key, waiting) in covered where awaitingSync[key]?.change == waiting.change { awaitingSync[key] = nil }
-        }
         let results = await services.engine.poll(
             config: config, only: scope.keys, listed: { [weak self] in await self?.reload() }
         )
@@ -319,11 +322,23 @@ final class AppModel {
             }
         }
         await reload()
+        // A change in a repository that couldn't be read stays waiting, and the repository is read again shortly.
+        let unread = Set(results.filter { $0.error != nil }.map(\.repo.key))
+        var retry: Set<String> = []
+        for (key, waiting) in covered where awaitingSync[key]?.change == waiting.change {
+            if unread.contains(waiting.repository) {
+                awaitingSync[key]?.failed = true
+                retry.insert(waiting.repository)
+            } else {
+                awaitingSync[key] = nil
+            }
+        }
         announce(results, full: scope == .all)
         if scope == .all { await expireRuns() }
         return PollOutcome(
             failed: results.contains { $0.error != nil },
-            rateLimit: results.compactMap(\.rateLimit).min { $0.remaining < $1.remaining }
+            rateLimit: results.compactMap(\.rateLimit).min { $0.remaining < $1.remaining },
+            retry: retry
         )
     }
 

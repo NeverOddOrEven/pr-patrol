@@ -47,6 +47,21 @@ public enum Approval {
 
     public static func isApprovedByMe(_ overview: PROverview) -> Bool { mine(overview).verdict == "APPROVED" }
 
+    /// The approval to show on an open pull request: mine on someone else's, its reviewers' on my own. Nil without one.
+    public static func mark(_ overview: PROverview) -> ApprovalMark? {
+        let pr = overview.pr
+        guard pr.state == .open else { return nil }
+        let standing = ReviewStanding(pr)
+        guard pr.isMine else {
+            guard isApprovedByMe(overview), let viewer = overview.viewer else { return nil }
+            return ApprovalMark(byMe: true, others: standing.approvals.filter { $0.caseInsensitiveCompare(viewer) != .orderedSame })
+        }
+        // GitHub decides where the branch requires reviews, which one approval may not satisfy. Elsewhere it is
+        // approved once someone has approved it and nobody asks for changes.
+        let approved = pr.reviewDecision.map { $0 == "APPROVED" } ?? (!standing.approvals.isEmpty && standing.changesRequested.isEmpty)
+        return approved ? ApprovalMark(byMe: false, others: standing.approvals) : nil
+    }
+
     /// Whether I could approve it at all: open, someone else's, and not approved by me already.
     public static func isPossible(_ overview: PROverview) -> Bool {
         overview.pr.state == .open && !overview.pr.isMine && !isApprovedByMe(overview)
@@ -89,6 +104,14 @@ public enum Approval {
         // Without the discussion there is no telling what is open.
         overview.pr.eligible && overview.pr.detail != nil && isPossible(overview) && reservations(overview).isEmpty
     }
+}
+
+/// An approval a pull request has, for showing wherever the pull request is.
+public struct ApprovalMark: Equatable, Sendable {
+    /// Mine, on someone else's pull request. Otherwise the pull request is mine and its reviewers approved it.
+    public var byMe: Bool
+    /// The logins of everyone else whose latest verdict is an approval.
+    public var others: [String]
 }
 
 public enum PRChip: Equatable, Sendable {

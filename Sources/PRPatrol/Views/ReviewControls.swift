@@ -130,10 +130,33 @@ struct ApproveButton: View {
     var body: some View {
         let problem = Self.problem(for: overview)
         let sending = model.approvalsInFlight.contains(overview.id)
-        Button(sending ? "Approving…" : "Approve", systemImage: "checkmark.seal") { model.approving = overview.id }
+        let approved = Approval.isApprovedByMe(overview)
+        Button(sending ? "Approving…" : approved ? "Approved" : "Approve", systemImage: approved ? "checkmark.seal.fill" : "checkmark.seal") {
+            model.approving = overview.id
+        }
             .help(problem ?? "Approve this pull request on GitHub, as you, with the gh CLI. It asks first.")
             // Also until a change made from here is read back, which may be an approval that disables it for good.
             .disabled(problem != nil || sending || model.isAwaitingSync(overview.id))
+    }
+}
+
+/// Marks a pull request as approved: by the user when it is someone else's, by its reviewers when it is the user's.
+struct ApprovedBadge: View {
+    @Environment(AppModel.self) private var model
+    let mark: ApprovalMark
+    let host: String
+    /// Says whose approval it is in the label and not only in the tooltip, where there is room.
+    var named = false
+
+    var body: some View {
+        let others = mark.others.map { model.displayName($0, host: host) }.joined(separator: ", ")
+        let label = mark.byMe ? "Approved by you" : others.isEmpty ? "Approved" : "Approved by \(others)"
+        let help = mark.byMe
+            ? "You approved this pull request" + (others.isEmpty ? "." : ", as did \(others).")
+            : others.isEmpty ? "GitHub counts this pull request as approved." : "Approved by \(others)."
+        Label(named ? label : "Approved", systemImage: "checkmark.seal.fill")
+            .foregroundStyle(.green)
+            .help(help)
     }
 }
 

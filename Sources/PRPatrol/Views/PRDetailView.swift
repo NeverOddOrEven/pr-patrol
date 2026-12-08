@@ -20,7 +20,7 @@ struct PRDetailView: View {
             .labelsHidden()
             .padding(8)
             if model.isAwaitingSync(overview.id) {
-                SyncStrip(paused: !model.pollStatus.inhibitors.isEmpty)
+                SyncStrip(paused: !model.pollStatus.inhibitors.isEmpty, retrying: model.isRetryingSync(overview.id))
             }
             if let notice = model.sessionNotice {
                 Banner(symbol: "info.circle", tint: .blue) {
@@ -57,11 +57,17 @@ struct PRDetailView: View {
 /// Says the pull request was just changed on GitHub from here, and is being read back.
 private struct SyncStrip: View {
     let paused: Bool
+    /// A read has failed, and another follows.
+    let retrying: Bool
 
     var body: some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.mini)
-            Text(paused ? "Changed on GitHub. It will be read back when polling resumes." : "Reading the change back from GitHub…")
+            Text(
+                paused ? "Changed on GitHub. It will be read back when polling resumes."
+                    : retrying ? "Couldn't read the change back from GitHub. Trying again…"
+                    : "Reading the change back from GitHub…"
+            )
             Spacer()
         }
         .font(.caption)
@@ -88,7 +94,12 @@ private struct OverviewTab: View {
                 LabeledContent("Branch", value: "\(pr.headRef) → \(pr.baseRef)")
                 if pr.state == .open { LabeledContent("Base") { BaseLine(pr: pr) } }
                 LabeledContent("Head", value: shortSHA(pr.headSha))
-                LabeledContent("Status") { ChipView(chip: .of(overview, sessionOpen: model.hasSession(pr.key))) }
+                LabeledContent("Status") {
+                    HStack(spacing: 10) {
+                        ChipView(chip: .of(overview, sessionOpen: model.hasSession(pr.key)))
+                        if let mark = Approval.mark(overview) { ApprovedBadge(mark: mark, host: pr.host, named: true) }
+                    }
+                }
                 HStack {
                     ReviewButton(pr: pr)
                     FixFeedbackButton(pr: pr)
