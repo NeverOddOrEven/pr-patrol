@@ -202,7 +202,7 @@ public enum SessionKind: Sendable {
     case blank
     /// Rebases the pull request's branch onto its base branch and pushes it, without asking first.
     case rebase
-    /// Rebuilds the user's own pull request as a stack, as its brief proposed (SPEC §7.5).
+    /// Rebuilds the user's own pull request as a stack, as its brief proposed (SPEC §7.4).
     case split
 
     static let fixPrefix = "fix-"

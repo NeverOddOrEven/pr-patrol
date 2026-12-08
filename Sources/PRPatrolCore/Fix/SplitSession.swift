@@ -1,6 +1,6 @@
 import Foundation
 
-/// Split into Stack (SPEC §7.5): a session on the user's own pull request that rebuilds it as a stack of smaller ones,
+/// Split into Stack (SPEC §7.4): a session on the user's own pull request that rebuilds it as a stack of smaller ones,
 /// as its brief proposed, and the checks on what it leaves behind.
 public enum SplitSession {
     public static let promptPath = ".prpatrol/split.md"

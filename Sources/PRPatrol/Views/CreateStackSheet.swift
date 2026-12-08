@@ -1,7 +1,7 @@
 import PRPatrolCore
 import SwiftUI
 
-/// Shows the pull requests a Split into Stack session's branches make, and creates them on Create (SPEC §7.5).
+/// Shows the pull requests a Split into Stack session's branches make, and creates them on Create (SPEC §7.4).
 struct CreateStackSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -99,7 +99,9 @@ private struct PartEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Part \(part.index)").bold()
-                Text(isOriginal ? "#\(String(result.number)), updated" : created.map { "#\(String($0)), created" } ?? "New pull request")
+                Text(isOriginal
+                    ? "#\(String(result.number)), \(done ? "updated" : "to be updated")"
+                    : created.map { "#\(String($0)), created" } ?? "New pull request")
                     .foregroundStyle(.secondary)
                 if !isOriginal, result.isDraft { Tag("draft") }
                 Spacer()

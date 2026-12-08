@@ -68,7 +68,7 @@ struct FixFeedbackButton: View {
     }
 }
 
-/// Opens the session that carries out the brief's proposed split of the user's own pull request (SPEC §7.5).
+/// Opens the session that carries out the brief's proposed split of the user's own pull request (SPEC §7.4).
 struct SplitIntoStackButton: View {
     @Environment(AppModel.self) private var model
     let pr: PRRecord

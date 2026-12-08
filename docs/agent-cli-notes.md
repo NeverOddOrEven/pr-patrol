@@ -3,7 +3,7 @@
 What PR Patrol relies on in each CLI, and how sure of it we are (SPEC §7.4). All of an
 agent's flags live in its adapter under `Sources/PRPatrolCore/Agents/`.
 
-Last checked 2026-12-08 (GitHub writes for Change Brief: creating and editing pull requests and conversation comments, below; `auto` and sandbox flags of Claude Code, Copilot and `cursor-agent`, in probes and headless reviews; below); 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
+Last checked 2026-12-08 (Claude Code 2.1.339's two questions before an interactive session, from a Split into Stack session in the app, below; GitHub writes for Change Brief: creating and editing pull requests and conversation comments, below; `auto` and sandbox flags of Claude Code, Copilot and `cursor-agent`, in probes and headless reviews; below); 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
 
 | Agent | Status |
 |---|---|
@@ -247,7 +247,18 @@ it names the permission needed instead.
 - **Interactive sessions in a folder Claude hasn't seen show a workspace trust question**,
   even with permissions bypassed, and the highlighted default is "No, exit". Each PR's
   worktree is a new folder the first time. PR Patrol doesn't answer it or edit Claude's
-  settings.
+  settings. In 2.1.339 (2026-12-08, a Split into Stack session in the app) the question
+  names the repository the folder belongs to, for PR Patrol's worktrees the bare mirror
+  (`mirrors/<owner>/<repo>.git`), and "Yes" trusts that whole repository: it is recorded
+  as `hasTrustDialogAccepted` on the mirror's path in `~/.claude.json`, so later worktrees
+  of the same repository don't ask. The two answers aren't numbered: "No, exit" comes
+  first, so Down and Return answer yes, and typing `1` does nothing.
+- **`--dangerously-skip-permissions` in an interactive session shows a Bypass Permissions
+  warning** after the trust question, also defaulting to "No, exit", until it has been
+  accepted once. Accepting writes `skipDangerousModePermissionPrompt: true` to the user's
+  `~/.claude/settings.json` (seen 2026-12-08 on 2.1.339), which silences it for every
+  session run that way, not just PR Patrol's. Headless runs (`-p`) show neither question.
+  PR Patrol doesn't answer it.
 - **Your user-level settings apply to review sessions**, including hooks and MCP servers, and
   MCP tools are usable with permissions bypassed. To leave MCP servers out, set
   `agents.claude.extraArgs: ["--strict-mcp-config"]` (listed in `--help`; its effect here

@@ -484,7 +484,7 @@ public actor RunCoordinator {
     }
 
     /// Opens a session that rebuilds the user's own pull request as a stack, as the brief of its current content
-    /// proposed (SPEC §7.5). Refused, with the reason, when the split can't be made.
+    /// proposed (SPEC §7.4). Refused, with the reason, when the split can't be made.
     public func startSplit(prKey: String, overrides: SettingsOverride = SettingsOverride()) async throws -> TerminalLaunch {
         try await startOnBranch(prKey: prKey, kind: .split, overrides: overrides)
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Split into Stack around its session (SPEC §7.5): whether it can start, and what the session left.
+/// Split into Stack around its session (SPEC §7.4): whether it can start, and what the session left.
 public actor StackSplitter {
     private let paths: AppPaths
     private let state: StateStore

@@ -1,8 +1,8 @@
 # PR Patrol — Change Brief
 
-Status: **Phases 1–7 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
+Status: **Built 2026-12-08: Phases 1–8 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
 contract v6, the Brief in Overview; the Ready to Post foundation and posting the brief; split proposals; the Split into
-Stack session and its checks; Create Stack); Phase 8 next.**
+Stack session and its checks; Create Stack; README, spec check and a run of the app on the sandbox).**
 Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. Written against `8e6d639` on `main`, on branch
 `change-brief-plan`; rebased onto `941f2ff` for the build. Queue Autopilot (proposal 1) had landed only its Phase 1 by
 then (`deb5785`, `941f2ff`: SPEC, baseline and verified agent flags, no code), so its contract v5, migration v13,
@@ -534,7 +534,48 @@ can't be tried live from this account.
 - What Create has done is kept in `.prpatrol/split-created.json` beside `split.json`, so Retry and a sheet opened again
   carry on from there. One Create runs at a time per pull request.
 - Not in the plan: until everything is created, the original's Brief offers "Create Stack…" to open the sheet again,
-  since a sheet closed by mistake, or a quit, would otherwise lose it. SPEC §7.5 says so.
+  since a sheet closed by mistake, or a quit, would otherwise lose it. SPEC §7.4 says so.
+
+## Phase 8 results (2026-12-08)
+The app, built from this branch, ran on a scratch home (`-prpatrolHome`, migrations v12, v14 and v16 applied) against
+the sandbox repository, with Claude Code 2.1.339, headless reviews in `triage` post mode, and driven through macOS
+accessibility scripting (screenshots were refused in this session, so what was seen is what accessibility exposes).
+
+Exercised by running the app:
+- **A big pull request whose description claims what the code doesn't do** (#5, 270 lines). A headless review with
+  `deep-review` wrote a valid brief: both false claims (negative quantities rejected, one transaction) not found, the
+  claim about tests partial, five map groups, three unclaimed changes, three verify-yourself places, one question, and
+  no split. Overview showed the Brief in SPEC's order; the list row read "2 claims not found"; the Findings tab
+  had no "From the brief" section, as it is the account's own pull request.
+- **No split from the shipped harness.** The agent judged #5's two concerns not worth splitting, which the contract
+  allows ("Size alone isn't a reason"). A second review with a harness that states a one-concern-per-pull-request rule
+  proposed two parts, and the list row read "2 claims not found · split proposed".
+- **Split into Stack through Create.** The button showed on #5 with its checks passed. The first session ended at
+  Claude Code's trust question (Return picks "No, exit"), and the app said "…ended without writing split.json, so
+  nothing was created. It pushed no new branches." In the second, Claude Code also asked to accept Bypass Permissions
+  mode, which the owner answered. The agent opened with the parts and one question at a time with its
+  recommendation, found the description's false claims itself and kept them out of the new descriptions, rebuilt
+  `bulk-import-pricing` as the importer and `bulk-import-pricing-part-2` as pricing, passed the `git diff --quiet`
+  check and each part's tests, wrote `split.json`, and pushed both with the contract's lease commands. Ending the
+  session (⌘., then End Session) opened Create Stack with both parts and no warnings. Create opened #6 on
+  `bulk-import-pricing` ("…Part 2 of 2, split from #5.") and updated #5's title and description ("…Part 1 of 2. The
+  rest of the stack: #6 (part 2)."). The notice read "Created #6 and updated #5.", the next poll showed #5 as a stack
+  of 2, the Brief read "Brief of 258f912 · changed since", and Split into Stack was disabled with "The brief of its
+  current content proposes no split."
+- Found and fixed: the sheet labelled part 1 "#5, updated" before anything was updated; it now says "to be updated"
+  until Create has done it.
+
+Not exercised by running the app, and why:
+- Posting brief sections and split proposals from Ready to Post: both are for other people's pull requests only, and
+  every sandbox pull request is this account's own. Covered by tests (`BriefPostingServiceTests`, `SplitProposalTests`,
+  `HeldPostsTests`), and the comment endpoint by Phase 1's request on the sandbox.
+- Create's warnings and second click, a failure and Retry, and Create Stack… after a closed sheet: covered by tests
+  only. The verify-yourself mark: SwiftUI's disclosure didn't open through accessibility actions or synthesized clicks.
+- Briefs from Cursor, Copilot and Grok Build.
+
+Left on the sandbox: #5 retitled "Bulk CSV import of items" and rebuilt as part 1, and #6 "Pricing rules: bulk discount
+tiers and tax rounding" on it, both open. Claude Code's `~/.claude.json` now trusts the scratch home's sandbox mirror
+path, and the owner's `~/.claude/settings.json` has `skipDangerousModePermissionPrompt: true` from their answer.
 
 ## Phases
 1. **Plan, spec and verification.** Done 2026-12-08.
@@ -569,7 +610,7 @@ can't be tried live from this account.
    contract v5, `split.json`, and the checks at the end.
 7. **Create Stack.** Done 2026-12-08. `createPullRequest` and `updatePullRequest`, the sheet, creation bottom up, failure and Retry,
    and the poll.
-8. **README, spec check, full test run, build, and a run of the app** against the sandbox repository:
+8. **README, spec check, full test run, build, and a run of the app** against the sandbox repository. Done 2026-12-08:
    - A big pull request with a description that claims a change it doesn't make.
    - A split proposal posted from Ready to Post.
    - A Split into Stack session on one of the owner's own sandbox pull requests, through Create.
