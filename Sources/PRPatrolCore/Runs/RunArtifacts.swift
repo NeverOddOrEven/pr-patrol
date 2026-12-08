@@ -118,6 +118,10 @@ public struct RunArtifacts: Sendable {
 
     public var findingsData: Data? { try? SafeDirectory(directory).read("findings.json", limit: FindingsDocument.sizeLimit) }
     public var briefData: Data? { try? SafeDirectory(directory).read("brief.json", limit: BriefDocument.sizeLimit) }
+    /// The diff the run's agent was given, which its brief's lines refer to.
+    public var diff: UnifiedDiff? {
+        (try? SafeDirectory(directory).read("context/diff.patch", limit: Self.fileLimit))?.map(UnifiedDiff.parse)
+    }
 }
 
 /// Appends session output to a file, redacting as it goes.

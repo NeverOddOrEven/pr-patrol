@@ -88,6 +88,7 @@ private struct OverviewTab: View {
     var body: some View {
         let pr = overview.pr
         Form {
+            BriefSection(overview: overview)
             Section {
                 Text(pr.title).font(.title2).textSelection(.enabled)
                 LabeledContent("Author", value: model.identity(pr.author, host: pr.host))

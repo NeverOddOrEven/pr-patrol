@@ -47,6 +47,8 @@ final class AppModel {
     var findings: [String: FindingsSnapshot] = [:]
     /// The latest Change Brief of each run that sent one while the app was open, by run.
     var briefs: [String: BriefSnapshot] = [:]
+    /// The verify-yourself items opened in each run's brief.
+    var briefSeen: [String: Set<String>] = [:]
     /// Findings banners someone dismissed, by run, with the findings shown then; new findings bring the banner back.
     var dismissedFindingsBanners: [String: FindingsDocument] = [:]
     var headlessOutput: [String: RunOutput] = [:]

@@ -17,6 +17,10 @@ public struct PROverview: Equatable, Sendable, Identifiable {
     public var viewer: String?
     /// Findings on it that a pull request stacked above deals with, active or lost.
     public var deferrals: [StackDeferralRecord] = []
+    /// The newest run that wrote a Change Brief, valid or not.
+    public var briefRun: RunRecord?
+    /// The newest run that isn't a re-check, which is the one that would have written a brief.
+    public var newestReview: RunRecord?
 
     public var id: String { pr.key }
 
@@ -465,6 +469,8 @@ public actor StateStore {
                     viewer: viewers[$0.repoKey] ?? nil
                 )
                 overview.deferrals = deferrals[$0.key] ?? []
+                overview.briefRun = runs[$0.key]?.last { $0.briefState == .valid || $0.briefState == .invalid }
+                overview.newestReview = runs[$0.key]?.last { $0.harnessId != HarnessTemplate.recheckID }
                 return overview
             }
         }
@@ -571,6 +577,23 @@ public actor StateStore {
             try db.execute(sql: "DELETE FROM findings WHERE runId = ? AND status != 'posted'", arguments: [id])
             try db.execute(sql: "DELETE FROM triage WHERE runId = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM briefViews WHERE runId = ?", arguments: [id])
+        }
+    }
+
+    // MARK: Brief
+
+    /// Marks a verify-yourself item of a run's brief as opened. The first time counts.
+    public func markBriefItemSeen(runID: String, itemID: String, at date: Date) throws {
+        try database.write { db in
+            if try BriefViewRecord.fetchOne(db, key: ["runId": runID, "itemId": itemID]) == nil {
+                try BriefViewRecord(runId: runID, itemId: itemID, seenAt: date).insert(db)
+            }
+        }
+    }
+
+    public func briefItemsSeen(runID: String) throws -> Set<String> {
+        try database.read { db in
+            Set(try BriefViewRecord.filter(Column("runId") == runID).fetchAll(db).map(\.itemId))
         }
     }
 

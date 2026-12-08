@@ -305,3 +305,112 @@ private var group: [String: Any] { ["id": "G1", "title": "Importer", "order": 1,
         #expect(stored.briefState == .invalid && stored.claimsNotFound == nil)
     }
 }
+
+@Suite struct BriefStandingTests {
+    private let ref = PRRef(repo: RepoRef(host: "github.com", owner: "org", name: "repo"), number: 7)
+    private let start = Date(timeIntervalSince1970: 1_000_000)
+
+    private func world(head: String = "h2", fingerprint: String? = "f2") async throws -> StateStore {
+        let state = try StateStore()
+        var pr = PRRecord(
+            ref: ref, summary: PullRequestSummary(number: 7, title: "t", author: "other", headOid: head, baseRefName: "main"),
+            eligibility: Eligibility(isMine: false, exclusion: nil)
+        )
+        pr.diffFingerprint = fingerprint
+        try await state.save(pr)
+        return state
+    }
+
+    private func run(
+        _ id: String, minute: Double, status: RunStatus = .findingsReady, harness: String = "deep", brief: Bool? = true,
+        state: BriefState? = nil, head: String = "h2", fingerprint: String? = "f2", notFound: Int? = nil, split: Bool? = nil
+    ) -> RunRecord {
+        var run = RunRecord(
+            id: id, prKey: ref.key, harnessId: harness, agent: .claude, mode: .headless, status: status,
+            startedAt: start.addingTimeInterval(minute * 60), headSha: head
+        )
+        run.brief = brief
+        run.briefState = state
+        run.fingerprint = fingerprint
+        run.claimsNotFound = notFound
+        run.splitProposed = split
+        return run
+    }
+
+    private func standing(_ state: StateStore) async throws -> BriefStanding {
+        BriefStanding(try #require(try await state.overviews().first))
+    }
+
+    @Test func withNoReviewThereIsNothingToShowAndReviewIsOffered() async throws {
+        let standing = try await standing(try await world())
+        #expect(standing.run == nil && !standing.writing && standing.newestWroteNone && standing.current == nil)
+    }
+
+    @Test func aReviewUnderWaySaysItIsWritingUntilItsBriefArrives() async throws {
+        let state = try await world()
+        try await state.save(run("a", minute: 1, status: .running, state: BriefState.none))
+        var standing = try await standing(state)
+        #expect(standing.writing && !standing.newestWroteNone && standing.run == nil)
+
+        _ = try await state.modifyRun("a") { $0.briefState = .valid }
+        standing = try await self.standing(state)
+        #expect(!standing.writing && standing.running && standing.run?.id == "a")
+    }
+
+    @Test func theNewestBriefIsShownAndOnlyACurrentValidOneSignals() async throws {
+        let state = try await world()
+        try await state.save(run("old", minute: 1, state: .valid, notFound: 5))
+        try await state.save(run("new", minute: 2, state: .valid, notFound: 2, split: true))
+        try await state.save(run("recheck", minute: 3, harness: HarnessTemplate.recheckID, brief: false))
+        var standing = try await standing(state)
+        #expect(standing.run?.id == "new")
+        // A re-check after it neither replaces it nor counts as a review that wrote none.
+        #expect(!standing.newestWroteNone && !standing.stale)
+        #expect(standing.rowLine == "2 claims not found · split proposed")
+
+        try await state.save(run("off", minute: 4, brief: false))
+        standing = try await self.standing(state)
+        #expect(standing.run?.id == "new" && standing.newestWroteNone)
+
+        try await state.save(run("bad", minute: 5, state: .invalid))
+        standing = try await self.standing(state)
+        #expect(standing.run?.id == "bad" && standing.current == nil && standing.rowLine == nil)
+    }
+
+    @Test func aRebaseLeavesTheBriefCurrentButNewContentMakesItStale() async throws {
+        let rebased = try await world(head: "h3", fingerprint: "f2")
+        try await rebased.save(run("a", minute: 1, state: .valid, head: "h2", fingerprint: "f2", notFound: 1))
+        #expect(try await standing(rebased).current?.id == "a")
+        #expect(try await standing(rebased).rowLine == "1 claim not found")
+
+        let changed = try await world(head: "h3", fingerprint: "f3")
+        try await changed.save(run("a", minute: 1, state: .valid, head: "h2", fingerprint: "f2", notFound: 1))
+        let standing = try await standing(changed)
+        #expect(standing.stale && standing.current == nil && standing.rowLine == nil && standing.run?.id == "a")
+
+        // Without fingerprints, the head decides.
+        let unknown = try await world(head: "h3", fingerprint: nil)
+        try await unknown.save(run("a", minute: 1, state: .valid, head: "h2", fingerprint: nil))
+        #expect(try await self.standing(unknown).stale)
+    }
+
+    @Test func approveNamesTheVerifyItemsNotOpenedYet() throws {
+        let document = BriefDocument(overview: "o", verify: [
+            BriefVerify(id: "V1", what: "a", why: .security), BriefVerify(id: "V2", what: "b", why: .migration),
+            BriefVerify(id: "V4", what: "c", why: .concurrency),
+        ])
+        #expect(BriefStanding.notYetLookedAt(document, seen: ["V1"]) == "Not yet looked at: V2 (migration), V4 (concurrency)")
+        #expect(BriefStanding.notYetLookedAt(document, seen: ["V1", "V2", "V4"]) == nil)
+    }
+
+    @Test func seenMarksSurviveAndGoWithTheirRun() async throws {
+        let state = try await world()
+        try await state.save(run("a", minute: 1, state: .valid))
+        try await state.markBriefItemSeen(runID: "a", itemID: "V2", at: start)
+        try await state.markBriefItemSeen(runID: "a", itemID: "V2", at: start.addingTimeInterval(60))
+        try await state.markBriefItemSeen(runID: "a", itemID: "V1", at: start)
+        #expect(try await state.briefItemsSeen(runID: "a") == ["V1", "V2"])
+        try await state.deleteRun("a")
+        #expect(try await state.briefItemsSeen(runID: "a").isEmpty)
+    }
+}

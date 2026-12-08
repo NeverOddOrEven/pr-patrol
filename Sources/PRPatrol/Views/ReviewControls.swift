@@ -132,14 +132,17 @@ struct ApproveButton: View {
         let sending = model.approvalsInFlight.contains(overview.id)
         let approved = Approval.isApprovedByMe(overview)
         let reservations = Approval.reservations(overview) + (Approval.stackNote(overview).map { [$0] } ?? [])
+        let brief = BriefStanding(overview).current
         Button(sending ? "Approving…" : approved ? "Approved" : "Approve", systemImage: approved ? "checkmark.seal.fill" : "checkmark.seal") {
             model.approve(overview.id)
         }
             .help(problem ?? "Approve this pull request on GitHub now, as you, with the gh CLI, at whatever commit is its head "
                 + "on GitHub. Others see it straight away."
-                + (reservations.isEmpty ? "" : " Still open: \(reservations.joined(separator: "; "))."))
+                + (reservations.isEmpty ? "" : " Still open: \(reservations.joined(separator: "; ")).")
+                + (model.notYetLookedAt(overview).map { " \($0)." } ?? ""))
             // Also until a change made from here is read back, which may be an approval that disables it for good.
             .disabled(problem != nil || sending || model.isAwaitingSync(overview.id))
+            .task(id: brief?.id) { if let brief { await model.loadBrief(runID: brief.id) } }
     }
 }
 
@@ -198,6 +201,24 @@ struct BranchStatusBadge: View {
                 Label("\(status.behind) behind", systemImage: "arrow.trianglehead.branch")
                     .foregroundStyle(.orange)
                     .help(help)
+            }
+        }
+    }
+}
+
+/// Says a session's brief can't be used, and offers to ask the agent to fix it.
+struct BriefProblemBanner: View {
+    @Environment(AppModel.self) private var model
+    let snapshot: BriefSnapshot
+
+    var body: some View {
+        if let problem = snapshot.problem {
+            Banner(symbol: "exclamationmark.triangle.fill", tint: .yellow) {
+                Text("brief.json can't be used yet.").bold()
+                Text(problem).font(.callout).textSelection(.enabled)
+            } actions: {
+                Button("Ask the Agent to Fix It…") { model.askToFix(snapshot) }
+                    .help("Shows exactly what would be sent to the agent. Nothing is typed until you confirm.")
             }
         }
     }

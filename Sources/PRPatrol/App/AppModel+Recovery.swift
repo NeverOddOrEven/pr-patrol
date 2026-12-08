@@ -5,6 +5,7 @@ struct FixItRequest: Identifiable {
     var runID: String
     var prKey: String
     var text: String
+    var file = AgentFile.findings
     var id: String { runID }
 }
 
@@ -47,6 +48,13 @@ extension AppModel {
     func askToFix(_ snapshot: FindingsSnapshot) {
         guard let problem = snapshot.problem else { return }
         fixItRequest = FixItRequest(runID: snapshot.runID, prKey: snapshot.prKey, text: FixRequest.message(problem: problem))
+    }
+
+    func askToFix(_ snapshot: BriefSnapshot) {
+        guard let problem = snapshot.problem else { return }
+        fixItRequest = FixItRequest(
+            runID: snapshot.runID, prKey: snapshot.prKey, text: FixRequest.message(problem: problem, file: .brief), file: .brief
+        )
     }
 
     func hasLiveSession(runID: String) -> Bool {

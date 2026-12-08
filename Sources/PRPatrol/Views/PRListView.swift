@@ -316,6 +316,10 @@ struct PRRow: View {
                 if let reason = attention.headline {
                     Text(reason).font(.caption).foregroundStyle(attention.group == .yourMove ? Color.accentColor : .secondary)
                 }
+                if let brief = BriefStanding(overview).rowLine {
+                    Label(brief, systemImage: "doc.text.magnifyingglass").font(.caption).foregroundStyle(.orange)
+                        .help("From the Change Brief of its current content.")
+                }
                 HStack(spacing: 8) {
                     if let summary = pr.diffSummary { Text(summary.sizeLine) }
                     if case .notReviewed(let since?) = attention.reasons.first {

@@ -16,7 +16,7 @@ struct FixItSheet: View {
                     .frame(minHeight: 80, maxHeight: 200)
                     .padding(6)
                     .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
-                Text("It is typed as a single line and sent with Return, as if you had written it. The agent may then rewrite findings.json.")
+                Text("It is typed as a single line and sent with Return, as if you had written it. The agent may then rewrite \(request.file.rawValue).")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Text("Continue the run in a terminal first, then ask again from the banner.").foregroundStyle(.secondary)

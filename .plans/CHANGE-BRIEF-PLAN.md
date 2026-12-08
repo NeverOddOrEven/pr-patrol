@@ -1,7 +1,7 @@
 # PR Patrol — Change Brief
 
-Status: **Phases 1–2 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file
-and contract v6); Phase 3 next.**
+Status: **Phases 1–3 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
+contract v6 and the Brief in Overview); Phase 4 next.**
 Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. Written against `8e6d639` on `main`, on branch
 `change-brief-plan`; rebased onto `941f2ff` for the build. Queue Autopilot (proposal 1) had landed only its Phase 1 by
 then (`deb5785`, `941f2ff`: SPEC, baseline and verified agent flags, no code), so its contract v5, migration v13,
@@ -453,6 +453,18 @@ can't be tried live from this account.
 - The fake agent writes a brief when the prompt asks for one (`badbrief` writes an invalid one; `fallback` puts it
   in the final message).
 
+## Phase 3 results (2026-12-08)
+- Which brief is shown, whether it is stale, the row line and Approve's note are worked out in the core
+  (`BriefStanding`), from two run records each overview now carries: the newest run that wrote a brief, and the
+  newest that isn't a re-check. Without fingerprints, a different head counts as changed.
+- Excerpts come from the diff the run's agent was given (`context/diff.patch` in the run's folder, captured before
+  launch), so they match the brief's lines even after the pull request moves and while the review runs.
+- The Brief is always first in Overview. With none, it says so and offers Review.
+- A bad brief shows its reason in the Brief with "Ask the Agent to Fix It", and as a banner in the Terminal tab, as
+  findings do. The request names `brief.json` and the Change Brief format.
+- Approve's note is in its tooltip in Overview. The row menu's Approve has no tooltip to carry it (menu items show
+  none), as with its other notes.
+
 ## Phases
 1. **Plan, spec and verification.** Done 2026-12-08.
    - Confirm the numbers (How to start the build).
@@ -470,7 +482,7 @@ can't be tried live from this account.
    - the Run Options switch
    - the watcher, the headless fallback and artifact copying
    - migration v14 with the run summary columns
-3. **Brief interface.**
+3. **Brief interface.** Done 2026-12-08.
    - Overview's Brief: excerpts, the "Not in the agent's map" group, staleness, the running and empty states.
    - Seen marks.
    - Approve's tooltip.

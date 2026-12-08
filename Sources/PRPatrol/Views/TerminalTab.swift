@@ -26,8 +26,9 @@ struct TerminalTab: View {
                     }
                 }
             }
-            if let runID = terminal?.runID ?? session?.runID ?? latest?.id, let snapshot = model.findings[runID] {
-                FindingsBanner(snapshot: snapshot)
+            if let runID = terminal?.runID ?? session?.runID ?? latest?.id {
+                if let snapshot = model.findings[runID] { FindingsBanner(snapshot: snapshot) }
+                if let brief = model.briefs[runID] { BriefProblemBanner(snapshot: brief) }
             }
             if let terminal {
                 toolbar(terminal)

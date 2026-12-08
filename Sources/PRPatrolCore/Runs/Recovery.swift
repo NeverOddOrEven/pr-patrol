@@ -13,18 +13,26 @@ public struct HeadDrift: Equatable, Sendable {
 }
 
 /// What PR Patrol would tell a live agent when `findings.json` can't be used.
+/// A file the agent writes for PR Patrol to read.
+public enum AgentFile: String, Sendable {
+    case findings = "findings.json"
+    case brief = "brief.json"
+
+    var format: String { self == .findings ? "findings format" : "Change Brief format" }
+}
+
 public enum FixRequest {
     public static let limit = 1_200
 
     /// One line of plain text, so that sending it to a terminal can't be taken for several inputs.
     /// The problem is PR Patrol's own validation message, but it can quote what the agent wrote, so it is cleaned anyway.
-    public static func message(problem: String) -> String {
+    public static func message(problem: String, file: AgentFile = .findings) -> String {
         let flat = String(String.UnicodeScalarView(problem.unicodeScalars.map {
             $0.properties.generalCategory == .control || $0.properties.generalCategory == .format ? " " : $0
         }))
         let collapsed = flat.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
         let shortened = collapsed.count > limit ? String(collapsed.prefix(limit)) + "…" : collapsed
-        return "PR Patrol couldn't use .prpatrol/findings.json: \(shortened) Please fix the file so it follows the findings format in the instructions, then write it again."
+        return "PR Patrol couldn't use .prpatrol/\(file.rawValue): \(shortened) Please fix the file so it follows the \(file.format) in the instructions, then write it again."
     }
 }
 

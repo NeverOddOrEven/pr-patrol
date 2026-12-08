@@ -42,6 +42,12 @@ private func pr(head: String, state: PullRequestState = .open) -> PRRecord {
         #expect(text.contains(".prpatrol/findings.json"))
     }
 
+    @Test func aBadBriefNamesItsOwnFileAndFormat() {
+        let text = FixRequest.message(problem: "overview is empty.", file: .brief)
+        #expect(text.contains(".prpatrol/brief.json: overview is empty."))
+        #expect(text.contains("Change Brief format"))
+    }
+
     @Test func aLongProblemIsCut() {
         let text = FixRequest.message(problem: String(repeating: "x", count: 5_000))
         #expect(text.count < FixRequest.limit + 300)

@@ -539,7 +539,7 @@ private struct PayloadSheet: View {
 
 
 /// A few lines of diff, as plain text. The lines are the pull request's own, so nothing here is interpreted.
-private struct ExcerptView: View {
+struct ExcerptView: View {
     let excerpt: HunkExcerpt
 
     var body: some View {
