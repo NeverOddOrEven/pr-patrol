@@ -5,6 +5,8 @@ import Foundation
 public enum SplitSession {
     public static let promptPath = ".prpatrol/split.md"
     public static let resultPath = ".prpatrol/split.json"
+    /// What Create has done so far, so that Retry, or the sheet opened again, carries on from there.
+    static let createdPath = ".prpatrol/split-created.json"
     static let proposalPath = ".prpatrol/context/split-proposal.json"
     /// The most parts a split may have.
     public static let maxParts = 10
@@ -206,6 +208,41 @@ public struct SplitResult: Equatable, Sendable {
     public var warnings: [String]
     /// Why nothing can be created yet, such as a part that isn't on GitHub.
     public var blocked: String?
+    /// The pull requests already created, by branch.
+    public var created: [String: Int] = [:]
+    /// Whether the original's title and description were updated.
+    public var originalUpdated = false
+
+    public var isDone: Bool { originalUpdated && parts.dropFirst().allSatisfy { created[$0.branch] != nil } }
+
+    /// GitHub's limit on a description.
+    static let bodyLimit = 65_536
+
+    /// A description with what PR Patrol adds to it.
+    static func body(_ description: String, trailer: String, part: Int) throws -> String {
+        let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = text.isEmpty ? trailer : "\(text)\n\n---\n\n\(trailer)"
+        guard body.count <= bodyLimit else { throw RunError("Part \(part)'s description is too long for GitHub. Shorten it and try again.") }
+        return body
+    }
+
+    /// "The rest of the stack: #12 (part 2) and #13 (part 3)."
+    var restOfStack: String {
+        let items = parts.dropFirst().compactMap { part in created[part.branch].map { "#\($0) (part \(part.index))" } }
+        guard let last = items.last else { return "" }
+        let list = items.count == 1 ? last : items.dropLast().joined(separator: ", ") + " and " + last
+        return " The rest of the stack: \(list)."
+    }
+}
+
+extension SplitResult: Identifiable {
+    public var id: String { prKey }
+}
+
+/// `split-created.json`.
+struct SplitProgress: Codable, Equatable {
+    var created: [String: Int] = [:]
+    var originalUpdated = false
 }
 
 /// How a Split into Stack session ended.

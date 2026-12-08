@@ -12,6 +12,14 @@ struct BriefSection: View {
         let pr = overview.pr
         let snapshot = standing.run.flatMap { model.briefs[$0.id] }
         Section {
+            if pr.isMine, model.splitPending[pr.key] == true {
+                HStack {
+                    Label("A split of this pull request has pull requests still to create.", systemImage: "square.stack.3d.up")
+                    Spacer()
+                    Button("Create Stack…") { Task { await model.openCreateStack(pr.key) } }
+                        .disabled(model.activeSession(pr.key) != nil)
+                }
+            }
             if standing.writing {
                 Label { Text("Writing the brief…") } icon: { ProgressView().controlSize(.small) }
                     .foregroundStyle(.secondary)
@@ -69,6 +77,9 @@ struct BriefSection: View {
             guard let run = standing.run else { diff = nil; return }
             await model.loadBrief(runID: run.id)
             diff = await model.briefDiff(run)
+        }
+        .task(id: "\(pr.key) \(pr.headSha) \(model.activeSession(pr.key) != nil)") {
+            if pr.isMine { await model.loadSplitPending(pr.key) }
         }
     }
 }

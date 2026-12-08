@@ -247,6 +247,16 @@ public struct PostedComment: Codable, Equatable, Sendable {
     }
 }
 
+public struct CreatedPullRequest: Codable, Equatable, Sendable {
+    public var number: Int
+    public var url: String
+
+    public init(number: Int, url: String) {
+        self.number = number
+        self.url = url
+    }
+}
+
 public struct CreatedReview: Codable, Equatable, Sendable {
     public var databaseId: Int
     public var url: String

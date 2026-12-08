@@ -734,8 +734,9 @@ public actor RunCoordinator {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             try worktree.write(try encoder.encode(context), to: SplitSession.proposalPath)
-            // An earlier session's file describes another split.
+            // An earlier session's files describe another split.
             try? worktree.remove(SplitSession.resultPath)
+            try? worktree.remove(SplitSession.createdPath)
             try await dependencies.mirrors.pinSplitStart(pr.ref, sha: prepared.fetched.headSha)
             parameters.proposedParts = split.split.parts.count
         }

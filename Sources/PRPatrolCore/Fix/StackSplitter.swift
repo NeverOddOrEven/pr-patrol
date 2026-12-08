@@ -7,6 +7,8 @@ public actor StackSplitter {
     private let config: ConfigStore
     private let clients: any GitHubClientProviding
     private let mirrors: MirrorManager
+    /// Pull requests whose stack is being created. A second Create meanwhile would open the same parts twice.
+    private var creating: Set<String> = []
 
     public init(paths: AppPaths, state: StateStore, config: ConfigStore, clients: any GitHubClientProviding, mirrors: MirrorManager) {
         self.paths = paths
@@ -56,6 +58,68 @@ public actor StackSplitter {
         let start: String
         if let startHead { start = startHead } else { start = try await mirrors.splitStart(pr.ref) }
         let check = try await mirrors.checkSplit(pr.ref, host: host, branches: file.parts.map(\.branch), start: start)
-        return .ready(SplitResult.make(file: file, check: check, pr: pr, startHead: start))
+        var result = SplitResult.make(file: file, check: check, pr: pr, startHead: start)
+        let progress = self.progress(pr)
+        result.created = progress.created.filter { created in result.parts.contains { $0.branch == created.key } }
+        result.originalUpdated = progress.originalUpdated
+        return .ready(result)
+    }
+
+    private func progress(_ pr: PRRecord) -> SplitProgress {
+        let data = (try? SafeDirectory(paths.fixWorktree(for: pr.ref)).read(SplitSession.createdPath, limit: 100_000)) ?? nil
+        return data.flatMap { try? JSONDecoder().decode(SplitProgress.self, from: $0) } ?? SplitProgress()
+    }
+
+    /// Whether a split's session left pull requests still to create, so the sheet can be opened again.
+    public func pending(prKey: String) async -> Bool {
+        guard let pr = try? await state.pr(prKey), pr.isMine, pr.state == .open,
+              let data = (try? SafeDirectory(paths.fixWorktree(for: pr.ref)).read(SplitSession.resultPath, limit: SplitFile.sizeLimit)) ?? nil,
+              let file = try? SplitFile.parse(data, original: pr.headRef)
+        else { return false }
+        let progress = progress(pr)
+        return !(progress.originalUpdated && file.parts.dropFirst().allSatisfy { progress.created[$0.branch] != nil })
+    }
+
+    /// Creates the stack from the bottom up: each new pull request on the one below, then the original's new title and
+    /// description. Stops at the first failure, with GitHub's words; what was created stays, and a later call with the
+    /// returned result carries on. Nothing is closed or deleted.
+    public func create(_ split: SplitResult) async -> (result: SplitResult, failure: String?) {
+        var split = split
+        guard creating.insert(split.prKey).inserted else { return (split, "The stack is already being created.") }
+        defer { creating.remove(split.prKey) }
+        do {
+            if let blocked = split.blocked { throw RunError(blocked) }
+            if split.parts.first?.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                throw RunError("#\(split.number) needs a title.")
+            }
+            let (pr, host) = try await target(split.prKey)
+            guard pr.isMine, pr.state == .open else { throw RunError("#\(pr.number) is no longer your open pull request.") }
+            let client = await clients.client(for: host)
+            let worktree = SafeDirectory(paths.fixWorktree(for: pr.ref))
+            func save() {
+                let progress = SplitProgress(created: split.created, originalUpdated: split.originalUpdated)
+                if let data = try? JSONEncoder().encode(progress) { try? worktree.write(data, to: SplitSession.createdPath) }
+            }
+            let count = split.parts.count
+            for part in split.parts.dropFirst() where split.created[part.branch] == nil {
+                let body = try SplitResult.body(part.description, trailer: "Part \(part.index) of \(count), split from #\(split.number).", part: part.index)
+                let created = try await client.createPullRequest(
+                    head: part.branch, base: split.parts[part.index - 2].branch, title: part.title, body: body, draft: pr.isDraft,
+                    in: pr.ref.repo
+                )
+                split.created[part.branch] = created.number
+                save()
+            }
+            if !split.originalUpdated {
+                let original = split.parts[0]
+                let body = try SplitResult.body(original.description, trailer: "Part 1 of \(count).\(split.restOfStack)", part: 1)
+                try await client.updatePullRequest(pr.ref, title: original.title, body: body)
+                split.originalUpdated = true
+                save()
+            }
+            return (split, nil)
+        } catch {
+            return (split, error.localizedDescription)
+        }
     }
 }

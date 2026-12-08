@@ -18,6 +18,11 @@ actor MockGitHub: GitHubClient {
     private(set) var replies: [(comment: Int, body: String)] = []
     private(set) var issueComments: [(number: Int, body: String)] = []
     var issueCommentError: GitHubError?
+    private(set) var createdPullRequests: [(head: String, base: String, title: String, body: String, draft: Bool)] = []
+    private(set) var updatedPullRequests: [(number: Int, title: String, body: String)] = []
+    /// Thrown by the pull request creations, in turn, one each.
+    var createErrors: [GitHubError?] = []
+    func set(createErrors: [GitHubError?]) { self.createErrors = createErrors }
     func set(issueCommentError: GitHubError?) { self.issueCommentError = issueCommentError }
     private(set) var resolved: [String] = []
     private(set) var detailRequests: [[Int]] = []
@@ -116,6 +121,17 @@ actor MockGitHub: GitHubClient {
         if let issueCommentError { throw issueCommentError }
         issueComments.append((pr.number, body))
         return PostedComment(databaseId: 7000 + issueComments.count, nodeID: "IC\(issueComments.count)", body: body)
+    }
+
+    func createPullRequest(head: String, base: String, title: String, body: String, draft: Bool, in repo: RepoRef) throws -> CreatedPullRequest {
+        if !createErrors.isEmpty, let error = createErrors.removeFirst() { throw error }
+        createdPullRequests.append((head, base, title, body, draft))
+        let number = 100 + createdPullRequests.count
+        return CreatedPullRequest(number: number, url: "https://github.com/\(repo.fullName)/pull/\(number)")
+    }
+
+    func updatePullRequest(_ pr: PRRef, title: String, body: String) {
+        updatedPullRequests.append((pr.number, title, body))
     }
 
     func reply(toComment commentID: Int, body: String, on pr: PRRef) -> PostedComment {

@@ -299,6 +299,34 @@ public actor LiveGitHubClient: GitHubClient {
         return comment.posted
     }
 
+    public func createPullRequest(
+        head: String, base: String, title: String, body: String, draft: Bool, in repo: RepoRef
+    ) async throws -> CreatedPullRequest {
+        try await spaceWrites()
+        struct Request: Encodable {
+            let head: String
+            let base: String
+            let title: String
+            let body: String
+            let draft: Bool
+        }
+        struct Response: Decodable {
+            let number: Int
+            let html_url: String?
+        }
+        let response: Response = try await rest(
+            "POST", "repos/\(repo.owner)/\(repo.name)/pulls",
+            body: try JSONEncoder().encode(Request(head: head, base: base, title: title, body: body, draft: draft))
+        )
+        return CreatedPullRequest(number: response.number, url: response.html_url ?? "")
+    }
+
+    public func updatePullRequest(_ pr: PRRef, title: String, body: String) async throws {
+        try await spaceWrites()
+        struct Response: Decodable { let number: Int }
+        let _: Response = try await rest("PATCH", path(pr), body: try JSONEncoder().encode(["title": title, "body": body]))
+    }
+
     public func resolveThread(id: String) async throws {
         try await spaceWrites()
         struct Response: Decodable {

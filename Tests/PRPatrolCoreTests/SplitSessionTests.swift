@@ -231,6 +231,87 @@ private let sha2 = String(repeating: "2", count: 40)
         #expect(result.warnings.contains { $0.hasPrefix("The top part's code isn't the original's") && $0.contains("a.txt") })
     }
 
+    private func ready(_ world: World) async throws -> SplitResult {
+        let launch = try await world.run.coordinator.startSplit(prKey: world.run.key())
+        let (first, second) = try await world.pushParts()
+        try world.write([("feature", first), ("feature-part-2", second)])
+        await world.run.coordinator.terminalEnded(runID: launch.runID, exitStatus: 0)
+        guard case .ready(let result) = try await world.splitter.ended(prKey: world.run.key()) else { throw RunError("not ready") }
+        return result
+    }
+
+    @Test func createOpensEachPartOnTheOneBelowThenUpdatesTheOriginal() async throws {
+        let world = try await World()
+        var result = try await ready(world)
+        #expect(await world.splitter.pending(prKey: world.run.key()))
+        result.parts[0].title = "Part one"
+        result.parts[1].description = "Edited."
+        let (done, failure) = await world.splitter.create(result)
+        #expect(failure == nil)
+        let created = await world.run.github.createdPullRequests
+        #expect(created.count == 1)
+        #expect(created.first?.head == "feature-part-2" && created.first?.base == "feature" && created.first?.draft == false)
+        #expect(created.first?.body == "Edited.\n\n---\n\nPart 2 of 2, split from #1.")
+        let updated = await world.run.github.updatedPullRequests
+        #expect(updated.map(\.number) == [1] && updated.first?.title == "Part one")
+        #expect(updated.first?.body == "d\n\n---\n\nPart 1 of 2. The rest of the stack: #101 (part 2).")
+        #expect(done.isDone && done.created == ["feature-part-2": 101])
+        #expect(!(await world.splitter.pending(prKey: world.run.key())))
+        // Opened again, it knows what was made.
+        guard case .ready(let again) = try await world.splitter.ended(prKey: world.run.key()) else { throw RunError("not ready") }
+        #expect(again.isDone)
+    }
+
+    @Test func aFailureStopsCreationWithGitHubsWordsAndRetryCarriesOn() async throws {
+        let world = try await World()
+        let result = try await ready(world)
+        await world.run.github.set(createErrors: [.validationFailed("A pull request already exists for org:feature-part-2.")])
+        let (stopped, failure) = await world.splitter.create(result)
+        #expect(failure?.contains("A pull request already exists") == true)
+        #expect(stopped.created.isEmpty && !stopped.originalUpdated)
+        #expect(await world.run.github.updatedPullRequests.isEmpty)
+        #expect(await world.splitter.pending(prKey: world.run.key()))
+
+        let (done, retried) = await world.splitter.create(stopped)
+        #expect(retried == nil && done.isDone)
+        #expect(await world.run.github.createdPullRequests.count == 1)
+    }
+
+    @Test func aPartCreatedBeforeAFailureIsntCreatedAgain() async throws {
+        let world = try await World()
+        let part = { (index: Int, branch: String) in
+            SplitResult.Part(index: index, branch: branch, head: sha1, title: "T\(index)", description: "")
+        }
+        let result = SplitResult(
+            prKey: world.run.key(), number: 1, baseRef: "main", isDraft: false, startHead: sha1,
+            parts: [part(1, "feature"), part(2, "feature-part-2"), part(3, "feature-part-3")], warnings: [], blocked: nil
+        )
+        await world.run.github.set(createErrors: [nil, .validationFailed("Validation Failed")])
+        let (stopped, failure) = await world.splitter.create(result)
+        #expect(failure != nil && stopped.created == ["feature-part-2": 101])
+        let (done, _) = await world.splitter.create(stopped)
+        #expect(done.created == ["feature-part-2": 101, "feature-part-3": 102])
+        let created = await world.run.github.createdPullRequests
+        #expect(created.map(\.head) == ["feature-part-2", "feature-part-3"])
+        #expect(created.map(\.base) == ["feature", "feature-part-2"])
+        #expect(created.last?.body == "Part 3 of 3, split from #1.")
+        #expect(await world.run.github.updatedPullRequests.first?.body == "Part 1 of 3. The rest of the stack: #101 (part 2) and #102 (part 3).")
+    }
+
+    @Test func nothingIsCreatedForABlockedSplitOrSomeoneElsesPullRequest() async throws {
+        let world = try await World()
+        var result = try await ready(world)
+        result.blocked = "`feature-part-2` isn't on GitHub."
+        #expect(await world.splitter.create(result).failure == "`feature-part-2` isn't on GitHub.")
+        result.blocked = nil
+        result.parts[0].title = " "
+        #expect(await world.splitter.create(result).failure == "#1 needs a title.")
+        result.parts[0].title = "T"
+        try await world.run.state.modifyPR(world.run.key()) { $0.isMine = false }
+        #expect(await world.splitter.create(result).failure == "#1 is no longer your open pull request.")
+        #expect(await world.run.github.createdPullRequests.isEmpty)
+    }
+
     @Test func withoutTheFileItSaysWhatWasPushedAndABadFileSaysWhy() async throws {
         let world = try await World()
         let launch = try await world.run.coordinator.startSplit(prKey: world.run.key())

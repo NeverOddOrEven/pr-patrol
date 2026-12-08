@@ -170,6 +170,25 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         #expect(comment["start_side"] as? String == "RIGHT")
     }
 
+    @Test func aPullRequestIsCreatedAndEditedAsGitHubDocumentsIt() async throws {
+        let transport = StubTransport([
+            (201, [:], #"{"number":12,"html_url":"https://github.com/o/r/pull/12"}"#),
+            (200, [:], #"{"number":5}"#),
+        ])
+        let live = client(transport)
+        let created = try await live.createPullRequest(head: "f-part-2", base: "f", title: "T", body: "B", draft: true, in: repo)
+        #expect(created == CreatedPullRequest(number: 12, url: "https://github.com/o/r/pull/12"))
+        try await live.updatePullRequest(PRRef(repo: repo, number: 5), title: "New", body: "Body")
+        let requests = await transport.requests
+        #expect(requests.map(\.httpMethod) == ["POST", "PATCH"])
+        #expect(requests.map { $0.url?.absoluteString } == ["https://api.github.com/repos/o/r/pulls", "https://api.github.com/repos/o/r/pulls/5"])
+        let create = try #require(try JSONSerialization.jsonObject(with: requests[0].httpBody!) as? [String: Any])
+        #expect(create["head"] as? String == "f-part-2" && create["base"] as? String == "f" && create["draft"] as? Bool == true)
+        #expect(create["title"] as? String == "T" && create["body"] as? String == "B")
+        let edit = try #require(try JSONSerialization.jsonObject(with: requests[1].httpBody!) as? [String: String])
+        #expect(edit == ["title": "New", "body": "Body"])
+    }
+
     @Test func aConversationCommentGoesToTheIssuesEndpoint() async throws {
         let transport = StubTransport([(201, [:], #"{"id":9,"node_id":"IC_9","body":"hello","html_url":"u"}"#)])
         let posted = try await client(transport).createIssueComment("hello", on: PRRef(repo: repo, number: 5))

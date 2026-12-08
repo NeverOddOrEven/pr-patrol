@@ -93,6 +93,8 @@ final class AppModel {
     var stackFixRequest: StackFixRequest?
     /// A split whose session has ended, with its pull requests to create.
     var splitReady: SplitResult?
+    /// Pull requests whose split has pull requests still to create, by key.
+    var splitPending: [String: Bool] = [:]
     var queuedRuns: [QueuedRun] = []
     /// Pull requests found to have a pending review of mine when a review started.
     var pendingReviewWarnings: Set<String> = []

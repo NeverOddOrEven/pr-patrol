@@ -1,8 +1,8 @@
 # PR Patrol — Change Brief
 
-Status: **Phases 1–6 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
+Status: **Phases 1–7 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
 contract v6, the Brief in Overview; the Ready to Post foundation and posting the brief; split proposals; the Split into
-Stack session and its checks); Phase 7 next.**
+Stack session and its checks; Create Stack); Phase 8 next.**
 Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. Written against `8e6d639` on `main`, on branch
 `change-brief-plan`; rebased onto `941f2ff` for the build. Queue Autopilot (proposal 1) had landed only its Phase 1 by
 then (`deb5785`, `941f2ff`: SPEC, baseline and verified agent flags, no code), so its contract v5, migration v13,
@@ -522,6 +522,20 @@ can't be tried live from this account.
   the file, a part not built on the one below, and a top part whose code differs from the original's are warnings.
 - Until Phase 7's sheet, a split ready to create was only a notice.
 
+## Phase 7 results (2026-12-08)
+- The requests are the shapes Phase 1 tried on the sandbox: `POST …/pulls` with `head`, `base`, `title`, `body` and
+  `draft`, and `PATCH …/pulls/{N}` with `title` and `body`.
+- A new pull request's description ends "---", then "Part k of n, split from #N." The original's ends "Part 1 of n. The
+  rest of the stack: #12 (part 2) and #13 (part 3)." The draft state is the original's when Create is clicked.
+- The sheet lets the user edit the original's title and every description. A new pull request's title is shown as the
+  session wrote it, as SPEC has it. What is already created can't be edited.
+- With warnings, the button reads "Create…" and then "Create Anyway". A part that isn't on GitHub disables it, and
+  "Check Again" runs the checks again.
+- What Create has done is kept in `.prpatrol/split-created.json` beside `split.json`, so Retry and a sheet opened again
+  carry on from there. One Create runs at a time per pull request.
+- Not in the plan: until everything is created, the original's Brief offers "Create Stack…" to open the sheet again,
+  since a sheet closed by mistake, or a quit, would otherwise lose it. SPEC §7.5 says so.
+
 ## Phases
 1. **Plan, spec and verification.** Done 2026-12-08.
    - Confirm the numbers (How to start the build).
@@ -553,7 +567,7 @@ can't be tried live from this account.
 5. **Split proposals.** Done 2026-12-08. The `splitProposal` kind, the comment, `createIssueComment`, and its life cycle.
 6. **Split into Stack session.** Done 2026-12-08. The session kind and its preconditions, branch names, the prompt and branch-session
    contract v5, `split.json`, and the checks at the end.
-7. **Create Stack.** `createPullRequest` and `updatePullRequest`, the sheet, creation bottom up, failure and Retry,
+7. **Create Stack.** Done 2026-12-08. `createPullRequest` and `updatePullRequest`, the sheet, creation bottom up, failure and Retry,
    and the poll.
 8. **README, spec check, full test run, build, and a run of the app** against the sandbox repository:
    - A big pull request with a description that claims a change it doesn't make.
