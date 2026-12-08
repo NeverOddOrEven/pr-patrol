@@ -86,7 +86,7 @@
 - **Constraint on #1–#4 meanwhile:** keep their new state (autopilot rules, Ready to Post queue, house standards, reply drafts) in self-contained, serialisable records, so it can move to the service later without reshaping.
 
 ### Owner request: PR Patrol supplies a harness's opening and closing (S)
-*Added by the owner on 2026-12-08, prompted by `docs/example-prompts/copilot-reviewer.md`. Every custom harness repeats the same opening section and the same last line. Both are PR Patrol's business, not the harness author's.*
+*Added by the owner on 2026-12-08, prompted by a custom harness of theirs built from "Deep review". Every custom harness repeats the same opening section and the same last line. Both are PR Patrol's business, not the harness author's.*
 
 **Today.** The prompt is the harness body, then `---`, then the contract (`PromptRenderer.render`). Every shipped template hard-codes its own opening and closing in its body (`HarnessTemplate.swift`), so a harness copied from "Deep review" carries both.
 
@@ -117,7 +117,6 @@ So the prompt becomes header + body + footer + `---` + contract.
   Both read-only editors are greyed: muted text on a secondary background. Each is labelled "Supplied by PR Patrol · not editable". Text stays selectable for copying. Find/Replace acts on the body only.
   - `CodeEditor` gains an `isEditable` flag.
 - **Existing harnesses on disk** may already repeat the header or footer, such as your custom one and a seeded "Deep review". The rule is a whitespace-normalised match: a body that starts with the header or ends with the footer gets a banner in the editor, "This harness repeats text PR Patrol now supplies", with **Remove**. Remove strips the match into the draft for you to save. Nothing is rewritten on disk without that click. Until then, the repeated text is merely duplicated in the prompt. The same check runs on pasted and imported harnesses.
-- **The example** `docs/example-prompts/copilot-reviewer.md` drops its opening section and last line, showing the new shape.
 - **SPEC.md §7.1–7.2:** a harness is the middle of the prompt, and PR Patrol supplies the opening, the closing line and the contract. The editor shows all three, read-only around the body.
 - **Tests** (`HarnessTests.swift`, `StackReviewTests.swift`):
   - Prompt order.
