@@ -150,7 +150,15 @@ struct ThreadsTab: View {
             .background(.quaternary.opacity(0.35))
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.15)) { toggled.formSymmetricDifference([thread.id]) }
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    if focused {
+                        // Focus alone keeps a thread open, so folding it away takes dropping the focus as well.
+                        model.focusedThread = nil
+                        if thread.isResolved { toggled.remove(thread.id) } else { toggled.insert(thread.id) }
+                    } else {
+                        toggled.formSymmetricDifference([thread.id])
+                    }
+                }
             }
             .help(expanded ? "Click to fold this thread away." : "Click to read this thread.")
             Divider()

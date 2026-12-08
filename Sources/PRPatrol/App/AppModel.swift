@@ -333,7 +333,9 @@ final class AppModel {
             NSApp.requestUserAttention(.informationalRequest)
         }
         // The poll that catches up after an unlock or wake gets one notification, not one per repository.
-        let catchingUp = full && resumedAt.map { Date().timeIntervalSince($0) < 300 } ?? false
+        // A poll of a few repositories that waited for polling to resume is catching up as well, and leaves the full
+        // one that follows to end it.
+        let catchingUp = resumedAt.map { Date().timeIntervalSince($0) < 300 } ?? false
         if full { resumedAt = nil }
         notifier.post(NotificationPlanner.plan(results, config: config.notifications, digest: catchingUp, muted: mutedKeys))
     }

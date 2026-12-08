@@ -21,17 +21,18 @@ public struct LaterInStack: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        // Agents write pull requests as "#14" as often as 14.
-        if let number = try? values.decode(Int.self, forKey: .number) {
-            self.number = number
-        } else {
-            let text = try values.decode(String.self, forKey: .number).trimmingCharacters(in: .whitespaces)
-            guard let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) else {
-                throw DecodingError.dataCorruptedError(forKey: .number, in: values, debugDescription: "\"\(text)\" isn't a pull request number")
-            }
-            self.number = number
-        }
+        number = try Self.number(in: values, forKey: .number)
         evidence = try values.decodeIfPresent(String.self, forKey: .evidence) ?? ""
+    }
+
+    /// Agents write pull requests as "#14" as often as 14.
+    static func number<Key: CodingKey>(in values: KeyedDecodingContainer<Key>, forKey key: Key) throws -> Int {
+        if let number = try? values.decode(Int.self, forKey: key) { return number }
+        let text = try values.decode(String.self, forKey: key).trimmingCharacters(in: .whitespaces)
+        guard let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "\"\(text)\" isn't a pull request number")
+        }
+        return number
     }
 }
 
@@ -124,6 +125,15 @@ public struct ThreadResolution: Codable, Equatable, Sendable {
         self.status = status
         self.evidence = evidence
         self.number = number
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        threadId = try values.decode(String.self, forKey: .threadId)
+        status = try values.decode(Status.self, forKey: .status)
+        evidence = try values.decode(String.self, forKey: .evidence)
+        let named = values.contains(.number) && (try? values.decodeNil(forKey: .number)) != true
+        number = named ? try LaterInStack.number(in: values, forKey: .number) : nil
     }
 }
 

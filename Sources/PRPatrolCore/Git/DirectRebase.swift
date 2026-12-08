@@ -26,7 +26,8 @@ public struct GitIdentity: Equatable, Sendable {
     static func parse(_ output: String) -> GitIdentity {
         var values: [String: String] = [:]
         for entry in output.split(separator: "\0") {
-            let parts = entry.split(separator: "\n", maxSplits: 1).map(String.init)
+            // A setting with an empty value ends in the newline; only one with no value at all means true.
+            let parts = entry.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             values[parts[0].lowercased()] = parts.count > 1 ? parts[1] : "true"
         }
         let name = values["user.name"]?.trimmingCharacters(in: .whitespaces) ?? ""

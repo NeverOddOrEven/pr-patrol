@@ -179,9 +179,20 @@ enum StackFix {
         let patch = try await git.run(
             ["--git-dir", mirror.path, "--literal-pathspecs", "diff"] + DiffFingerprint.options + ["-U0", base, head, "--", path]
         )
-        let changed = String(decoding: patch, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { ($0.hasPrefix("+") && !$0.hasPrefix("+++")) || ($0.hasPrefix("-") && !$0.hasPrefix("---")) }
-            .joined(separator: "\n")
+        // Told from a file's `---` and `+++` header by where it is, not by how it starts: a removed line of `-- text`
+        // starts the same way.
+        var inHunk = false
+        var lines: [Substring] = []
+        for line in String(decoding: patch, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("@@") {
+                inHunk = true
+            } else if line.hasPrefix("diff --git ") {
+                inHunk = false
+            } else if inHunk, line.hasPrefix("+") || line.hasPrefix("-") {
+                lines.append(line)
+            }
+        }
+        let changed = lines.joined(separator: "\n")
         return SHA256.hash(data: Data(changed.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }

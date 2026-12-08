@@ -14,6 +14,9 @@ import Testing
         // git lists a setting given with no value by its name alone, and reads it as true.
         #expect(GitIdentity.parse("commit.gpgsign\0").signsCommits)
         #expect(!GitIdentity.parse("commit.gpgsign\nfalse\0").signsCommits)
+        // One given an empty value is listed with the newline, and isn't true.
+        #expect(!GitIdentity.parse("commit.gpgsign\n\0").signsCommits)
+        #expect(GitIdentity.parse("user.name\n\0user.email\ne@x.invalid\0").committer == nil)
     }
 }
 

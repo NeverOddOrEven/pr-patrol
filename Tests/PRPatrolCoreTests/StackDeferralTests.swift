@@ -219,4 +219,26 @@ private struct World {
         try await stackSecond("A\nB\nc\ne\n")
         #expect(try await digest() != first)
     }
+
+    @Test func aChangedLineThatLooksLikeAFileHeaderCounts() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["q.sql": "select 1;\n"])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: ["q.sql": "select 1;\n-- one\n-- two\n"])
+        func digest(removing text: String) async throws -> String {
+            try await remote.run("checkout", "--quiet", "-B", "pr-2", "pr-1")
+            try await remote.write(["q.sql": text])
+            try await remote.commit("PR 2")
+            try await remote.publish(2)
+            try await remote.run("checkout", "--quiet", "main")
+            let unknown = String(repeating: "0", count: 40)
+            return try await remote.mirrors.pathDigest(
+                for: PRRef(repo: remote.repo, number: 2), host: remote.host, baseRef: "pr-1",
+                baseSha: unknown, headSha: unknown, path: "q.sql"
+            )
+        }
+        // Removed, each shows in the diff as a line of three dashes and its text.
+        let one = try await digest(removing: "select 1;\n-- two\n")
+        #expect(try await digest(removing: "select 1;\n-- one\n") != one)
+    }
 }

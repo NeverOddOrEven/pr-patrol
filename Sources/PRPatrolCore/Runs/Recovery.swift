@@ -55,18 +55,26 @@ public struct BatchReview: Equatable, Sendable {
     public var harnessID: String?
     public var agent: AgentKind?
     public var postMode: PostMode
+    /// Whether each review is told about its PR's stack; nil follows the repository.
+    public var stackAware: Bool?
 
-    public init(prKeys: [String], harnessID: String? = nil, agent: AgentKind? = nil, postMode: PostMode = .triage) {
+    public init(
+        prKeys: [String], harnessID: String? = nil, agent: AgentKind? = nil, postMode: PostMode = .triage, stackAware: Bool? = nil
+    ) {
         var seen = Set<String>()
         self.prKeys = prKeys.filter { seen.insert($0).inserted }
         self.harnessID = harnessID
         self.agent = agent
         self.postMode = postMode
+        self.stackAware = stackAware
     }
 
     public var requests: [RunRequest] {
         prKeys.map {
-            RunRequest(prKey: $0, harnessID: harnessID, overrides: SettingsOverride(agent: agent, mode: .headless, postMode: postMode))
+            RunRequest(
+                prKey: $0, harnessID: harnessID, overrides: SettingsOverride(agent: agent, mode: .headless, postMode: postMode),
+                stackAware: stackAware
+            )
         }
     }
 }

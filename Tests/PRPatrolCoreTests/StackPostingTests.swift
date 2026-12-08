@@ -63,12 +63,16 @@ private func input(
            "consequence": "c", "recommendation": "r", "category": "correctness", "laterInStack": {"number": "#14", "evidence": "e"}},
           {"id": "F2", "path": "a", "line": 1, "quote": "q", "severity": "high", "finding": "f", "problem": "p",
            "consequence": "c", "recommendation": "r", "category": "correctness", "laterInStack": null}
-        ], "resolutions": [{"threadId": "T", "status": "fixed_later", "number": 14, "evidence": "e"}]}
+        ], "resolutions": [
+          {"threadId": "T", "status": "fixed_later", "number": 14, "evidence": "e"},
+          {"threadId": "U", "status": "fixed_later", "number": "#15", "evidence": "e"},
+          {"threadId": "V", "status": "fixed", "number": null, "evidence": "e"}
+        ]}
         """.utf8))
         #expect(document.findings[0].laterInStack == LaterInStack(number: 14, evidence: "e"))
         #expect(document.findings[1].laterInStack == nil)
         #expect(document.resolutions[0].status == .fixedLater)
-        #expect(document.resolutions[0].number == 14)
+        #expect(document.resolutions.map(\.number) == [14, 15, nil])
     }
 
     @Test func fixedLaterNeedsANumber() {

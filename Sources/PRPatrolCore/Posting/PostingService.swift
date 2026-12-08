@@ -509,12 +509,15 @@ public actor PostingService {
             if let head = holder?.headSha, let base = holder?.mergeBase {
                 digest = try? await mirrors.pathDigest(in: pr.ref.repo, from: base, to: head, path: path)
             }
+            let laterKey = PRRef(repo: pr.ref.repo, number: number).key
+            // Without a digest the first push to it counts as a change, which takes knowing where it is now: with
+            // no head either, the next poll would take the fix for lost though nothing was pushed.
+            var head = holder?.headSha
+            if head == nil { head = (try? await state.pr(laterKey))?.headSha }
             return StackDeferralRecord(
                 prKey: pr.key, repoKey: pr.repoKey, fingerprint: fingerprint, path: path, severity: severity,
                 runId: gathered.run.id, findingId: findingID, threadId: threadID,
-                laterKey: PRRef(repo: pr.ref.repo, number: number).key, laterNumber: number,
-                // Without a digest the first push to it counts as a change.
-                laterHeadSha: digest == nil ? nil : holder?.headSha, laterDigest: digest, createdAt: now()
+                laterKey: laterKey, laterNumber: number, laterHeadSha: head, laterDigest: digest, createdAt: now()
             )
         }
         if reviewID != nil {

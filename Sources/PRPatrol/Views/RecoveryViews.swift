@@ -116,7 +116,9 @@ struct BatchSheet: View {
                 Button(request.prKeys.count == 1 ? "Review" : "Review \(request.prKeys.count)") {
                     dismiss()
                     model.reviewBatch(BatchReview(
-                        prKeys: request.prKeys, harnessID: harnessID.isEmpty ? nil : harnessID, agent: agent, postMode: postMode
+                        prKeys: request.prKeys, harnessID: harnessID.isEmpty ? nil : harnessID, agent: agent, postMode: postMode,
+                        // Review Stack says each review is shown the stack, whatever the repository's own setting.
+                        stackAware: request.isStack ? true : nil
                     ))
                 }
             }
