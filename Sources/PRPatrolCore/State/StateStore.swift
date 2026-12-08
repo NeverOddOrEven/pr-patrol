@@ -640,7 +640,16 @@ public actor StateStore {
         }
     }
 
-    /// Settles every waiting item of a kind on a pull request, as when a later one replaces them.
+    /// Marks an item posted, whatever settled it while it was being posted: it went to GitHub all the same.
+    public func markHeldPostPosted(id: Int64, at date: Date) throws {
+        try database.write { db in
+            try db.execute(
+                sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE id = ? AND status != ?",
+                arguments: [HeldPostStatus.posted.rawValue, date, id, HeldPostStatus.posted.rawValue]
+            )
+        }
+    }
+
     /// Settles every waiting item on the pull request, of any kind: it closed, so none can go.
     public func settleHeldPosts(prKey: String, as status: HeldPostStatus, at date: Date) throws {
         try database.write { db in
@@ -651,6 +660,7 @@ public actor StateStore {
         }
     }
 
+    /// Settles every waiting item of a kind on a pull request, as when a later one replaces them.
     public func settleHeldPosts(prKey: String, kind: HeldPostKind, as status: HeldPostStatus, at date: Date) throws {
         try database.write { db in
             try db.execute(

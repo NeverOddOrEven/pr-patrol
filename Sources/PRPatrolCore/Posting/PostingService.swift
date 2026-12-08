@@ -419,6 +419,7 @@ public actor PostingService {
         if review != nil || !replies.isEmpty { try write(payload: sending, to: gathered.artifacts) }
         if let review {
             let created: CreatedReview
+            var brief = plan.brief
             do {
                 created = try await gathered.client.createReview(review, on: gathered.pr.ref)
                 result.inline = plan.inlineCount
@@ -432,10 +433,15 @@ public actor PostingService {
                 result.warnings.append("GitHub rejected the inline comments (\(message)); they are in the review body instead.")
                 findings = PostingPlanner.movedToBody(findings, from: plan.fallback!)
                 result.inBody = findings.count { if case .body = $0.placement { true } else { false } }
-                result.fromBrief = PostingPlanner.markingOmitted(plan.brief, from: plan.fallback!, runID: gathered.run.id).count(where: \.isSent)
+                brief = PostingPlanner.markingOmitted(plan.brief, from: plan.fallback!, runID: gathered.run.id)
+                result.fromBrief = brief.count(where: \.isSent)
             }
             let omitted = findings.count { $0.placement == .skipped(.noRoom) }
             if omitted > 0 { result.warnings.append("Some findings (\(omitted)) didn't fit in this review. Post again to send them.") }
+            let briefOmitted = brief.count { $0.skipped == .noRoom }
+            if briefOmitted > 0 {
+                result.warnings.append("Some brief entries (\(briefOmitted)) didn't fit in this review. Post again to send them.")
+            }
             result.reviewID = created.databaseId
             result.reviewURL = created.url
             result.isPending = review.event == nil

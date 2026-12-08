@@ -152,7 +152,8 @@ public actor HeldPosts {
         defer { posting.remove(id) }
         let (record, handler) = try await find(id)
         try await handler.post(record, allowMovedHead: allowMovedHead)
-        try await state.settleHeldPost(id: id, as: .posted, at: now())
+        // A review ending meanwhile may have superseded it; a later one then knows it was posted.
+        try await state.markHeldPostPosted(id: id, at: now())
     }
 
     /// Posts each waiting item whose head check passes, and leaves the others for the user.

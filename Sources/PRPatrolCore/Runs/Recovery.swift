@@ -12,7 +12,6 @@ public struct HeadDrift: Equatable, Sendable {
     }
 }
 
-/// What PR Patrol would tell a live agent when `findings.json` can't be used.
 /// A file the agent writes for PR Patrol to read.
 public enum AgentFile: String, Sendable {
     case findings = "findings.json"
@@ -21,6 +20,7 @@ public enum AgentFile: String, Sendable {
     var format: String { self == .findings ? "findings format" : "Change Brief format" }
 }
 
+/// What PR Patrol would tell a live agent when a file it wrote can't be used.
 public enum FixRequest {
     public static let limit = 1_200
 

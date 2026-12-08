@@ -1169,7 +1169,15 @@ public actor RunCoordinator {
         let document = sessions[prKey]?.findings?.document
         // A run that came back with nothing to say has nothing waiting for anyone.
         // Claims not found and questions for the author on someone else's are something to say.
-        let briefEntries = pr?.isMine == false && sessions[prKey]?.brief?.document.map { !BriefPosting.entries($0).isEmpty } == true
+        // Ones already in the user's reviews, as the last poll saw them, aren't: the posting would leave them out.
+        var briefEntries = false
+        if let pr, !pr.isMine, let brief = sessions[prKey]?.brief?.document {
+            let viewer = (try? await state.repo(pr.repoKey))?.viewerLogin
+            let posted = BriefPosting.posted(in: (pr.detail?.reviews ?? []).filter { review in
+                viewer.map { review.author.caseInsensitiveCompare($0) == .orderedSame } ?? false
+            }.map(\.body))
+            briefEntries = BriefPosting.entries(brief).contains { !posted.contains($0.fingerprint) }
+        }
         let nothingToSay = status == .findingsReady && document?.findings.isEmpty == true && document?.resolutions.isEmpty == true
             && !briefEntries
         let updated = try? await state.modifyRun(session.runID) { run in

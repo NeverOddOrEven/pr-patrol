@@ -51,7 +51,6 @@ public protocol GitHubClient: Sendable {
     func createIssueComment(_ body: String, on pr: PRRef) async throws -> PostedComment
     /// Opens a pull request from `head`, a branch of `repo` itself, into `base`.
     func createPullRequest(head: String, base: String, title: String, body: String, draft: Bool, in repo: RepoRef) async throws -> CreatedPullRequest
-    /// Replaces the pull request's title and description.
     func updatePullRequest(_ pr: PRRef, title: String, body: String) async throws
 
     /// The profile name of each login that has one, keyed by the login as GitHub spells it. A login that is gone,

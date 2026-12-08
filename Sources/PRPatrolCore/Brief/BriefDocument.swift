@@ -285,7 +285,6 @@ public struct BriefDocument: Codable, Equatable, Sendable {
         split = try values.decodeIfPresent(BriefSplit.self, forKey: .split)
     }
 
-    /// The map in reading order.
     public var readingOrder: [BriefGroup] { map.sorted { $0.order < $1.order } }
 
     public func group(_ id: String) -> BriefGroup? { map.first { $0.id == id } }
@@ -418,6 +417,7 @@ public enum BriefParser {
             text(split.reason, "split.reason")
             text(split.prompt, "split.prompt")
             if split.parts.count < 2 { problems.append("split: a split needs two parts or more.") }
+            if split.parts.count > SplitSession.maxParts { problems.append("split: a split has at most \(SplitSession.maxParts) parts.") }
             let groups = Set(document.map.map(\.id))
             var placed: [String: Int] = [:]
             for (index, part) in split.parts.enumerated() {
@@ -427,8 +427,10 @@ public enum BriefParser {
                 for group in part.groups {
                     if !groups.contains(group) {
                         problems.append("\(label): \(group) isn't a group in map.")
-                    } else if let other = placed[group], other != index {
-                        problems.append("\(label): \(group) is in split.parts[\(other)] too; a group goes in one part.")
+                    } else if let other = placed[group] {
+                        problems.append(other == index
+                            ? "\(label): \(group) is listed twice."
+                            : "\(label): \(group) is in split.parts[\(other)] too; a group goes in one part.")
                     } else {
                         placed[group] = index
                     }
