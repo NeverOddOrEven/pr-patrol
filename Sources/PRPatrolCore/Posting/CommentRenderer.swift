@@ -134,6 +134,22 @@ public enum CommentRenderer {
         capped(clean(question.question), tail: marker.text, limit: bodyLimit / 3)
     }
 
+    /// A conversation comment proposing a split into a stack (SPEC §8.5).
+    public static func splitProposal(_ split: BriefSplit, footer: String?, marker: Marker) -> String {
+        let parts = split.parts.enumerated().map { index, part in
+            let summary = oneLine(part.summary)
+            return "\(index + 1). **\(oneLine(part.title))**" + (summary.isEmpty ? "" : ": \(summary)")
+        }
+        let head = capped(
+            ["### Suggested split into a stack", clean(split.reason), parts.joined(separator: "\n")].joined(separator: "\n\n"),
+            tail: "", limit: bodyLimit / 3
+        )
+        // Capped here, so the whole-body cap below never has to cut through the fence.
+        let prompt = capped(split.prompt.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), tail: "", limit: bodyLimit / 2)
+        let block = "<details>\n<summary>For your agent</summary>\n\n\(fenced(prompt, info: "text"))\n\n</details>"
+        return capped("\(head)\n\n\(block)", tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n"))
+    }
+
     private static func oneLine(_ text: String) -> String {
         clean(text).split(whereSeparator: \.isNewline).joined(separator: " ")
     }

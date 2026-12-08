@@ -641,6 +641,16 @@ public actor StateStore {
     }
 
     /// Settles every waiting item of a kind on a pull request, as when a later one replaces them.
+    /// Settles every waiting item on the pull request, of any kind: it closed, so none can go.
+    public func settleHeldPosts(prKey: String, as status: HeldPostStatus, at date: Date) throws {
+        try database.write { db in
+            try db.execute(
+                sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE prKey = ? AND status = ?",
+                arguments: [status.rawValue, date, prKey, HeldPostStatus.waiting.rawValue]
+            )
+        }
+    }
+
     public func settleHeldPosts(prKey: String, kind: HeldPostKind, as status: HeldPostStatus, at date: Date) throws {
         try database.write { db in
             try db.execute(

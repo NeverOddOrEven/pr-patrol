@@ -6,9 +6,13 @@ import Testing
 private actor FakeKind: HeldPostKindHandler {
     nonisolated let kind = HeldPostKind.splitProposal
     let movedHeads: Set<String>
+    let delay: Duration?
     var posted: [Int64] = []
 
-    init(movedHeads: Set<String> = []) { self.movedHeads = movedHeads }
+    init(movedHeads: Set<String> = [], delay: Duration? = nil) {
+        self.movedHeads = movedHeads
+        self.delay = delay
+    }
 
     nonisolated func rowText(_ item: HeldPostRecord) async -> String { "Item \(item.headSha)" }
 
@@ -19,6 +23,7 @@ private actor FakeKind: HeldPostKindHandler {
     func post(_ item: HeldPostRecord, allowMovedHead: Bool) async throws {
         if movedHeads.contains(item.headSha), !allowMovedHead { throw HeldPostError("It moved.", moved: true) }
         if item.headSha == "broken" { throw HeldPostError("GitHub said no.") }
+        if let delay { try await Task.sleep(for: delay) }
         posted.append(item.id ?? 0)
     }
 }
@@ -85,6 +90,18 @@ private actor FakeKind: HeldPostKindHandler {
         try await state.deleteRun("r2")
         #expect(try await queue.waiting().isEmpty)
         #expect(try await state.heldPosts(prKey: "k", kind: .splitProposal).map(\.status) == [.superseded, .closed])
+    }
+
+    @Test func anItemBeingPostedIsntPostedAgainMeanwhile() async throws {
+        let state = try StateStore()
+        let kind = FakeKind(delay: .milliseconds(300))
+        let queue = HeldPosts(state: state, handlers: [kind])
+        let id = try #require(try await hold(state, head: "a").id)
+        async let first: Void = queue.post(id: id)
+        try await Task.sleep(for: .milliseconds(100))
+        await #expect(throws: HeldPostError.self) { try await queue.post(id: id) }
+        try await first
+        #expect(await kind.posted == [id])
     }
 
     @Test func anItemOfAKindNotKnownHereIsNotListed() async throws {

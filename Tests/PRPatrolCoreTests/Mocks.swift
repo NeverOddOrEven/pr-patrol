@@ -16,6 +16,9 @@ actor MockGitHub: GitHubClient {
 
     private(set) var reviews: [ReviewRequest] = []
     private(set) var replies: [(comment: Int, body: String)] = []
+    private(set) var issueComments: [(number: Int, body: String)] = []
+    var issueCommentError: GitHubError?
+    func set(issueCommentError: GitHubError?) { self.issueCommentError = issueCommentError }
     private(set) var resolved: [String] = []
     private(set) var detailRequests: [[Int]] = []
     var names: [String: String] = [:]
@@ -107,6 +110,12 @@ actor MockGitHub: GitHubClient {
         (reviews[reviewID - 1001].comments).enumerated().map {
             PostedComment(databaseId: reviewID * 100 + $0.offset, nodeID: "C\($0.offset)", body: $0.element.body)
         }
+    }
+
+    func createIssueComment(_ body: String, on pr: PRRef) throws -> PostedComment {
+        if let issueCommentError { throw issueCommentError }
+        issueComments.append((pr.number, body))
+        return PostedComment(databaseId: 7000 + issueComments.count, nodeID: "IC\(issueComments.count)", body: body)
     }
 
     func reply(toComment commentID: Int, body: String, on pr: PRRef) -> PostedComment {

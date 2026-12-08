@@ -240,6 +240,7 @@ public actor SyncEngine {
                 // My own merging or closing isn't news.
                 let isNews = followed && detail.closedBy?.caseInsensitiveCompare(viewer) != .orderedSame
                 try await store.commit(pr: closed, threads: [], seen: [], events: isNews ? [event] : [], at: now())
+                try await store.settleHeldPosts(prKey: previous.key, as: .closed, at: now())
                 if isNews {
                     result.events.append(PolledEvent(pr: previous.ref, title: previous.title, event: event))
                 }

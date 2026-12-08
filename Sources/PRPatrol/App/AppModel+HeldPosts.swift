@@ -33,6 +33,7 @@ extension AppModel {
             do {
                 try await services?.heldPosts.post(id: item.id, allowMovedHead: allowMovedHead)
                 heldNotice = "Posted: \(item.text)."
+                syncAfterChange([item.record.prKey])
             } catch {
                 await fail("Couldn't post it: \(error.localizedDescription)")
             }
@@ -47,7 +48,9 @@ extension AppModel {
             guard let services else { return }
             postingAllHeld = true
             defer { postingAllHeld = false }
+            let prKeys = heldItems.map(\.record.prKey)
             heldNotice = await services.heldPosts.postAll().summary
+            syncAfterChange(prKeys)
             await loadHeldPosts()
             await reload()
         }

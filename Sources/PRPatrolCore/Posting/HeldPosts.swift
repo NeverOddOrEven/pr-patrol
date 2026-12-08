@@ -123,6 +123,8 @@ public actor HeldPosts {
     private let state: StateStore
     private var handlers: [HeldPostKind: any HeldPostKindHandler] = [:]
     private let now: @Sendable () -> Date
+    /// Items being posted. A second Post meanwhile would send it twice.
+    private var posting: Set<Int64> = []
 
     public init(state: StateStore, handlers: [any HeldPostKindHandler] = [], now: @escaping @Sendable () -> Date = Date.init) {
         self.state = state
@@ -146,6 +148,8 @@ public actor HeldPosts {
     }
 
     public func post(id: Int64, allowMovedHead: Bool = false) async throws {
+        guard posting.insert(id).inserted else { throw HeldPostError("It is already being posted.") }
+        defer { posting.remove(id) }
         let (record, handler) = try await find(id)
         try await handler.post(record, allowMovedHead: allowMovedHead)
         try await state.settleHeldPost(id: id, as: .posted, at: now())

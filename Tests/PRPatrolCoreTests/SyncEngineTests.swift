@@ -185,6 +185,9 @@ private func pr(_ number: Int, author: String = "other", head: String = "h1", la
         let harness = try Harness()
         await harness.github.set(pullRequests: [pr(1)])
         await harness.poll()
+        let held = try await harness.store.insert(HeldPostRecord(
+            prKey: "github.com/org/repo#1", kind: .splitProposal, runId: nil, reason: .askFirst, headSha: "h", createdAt: Date()
+        ))
         await harness.github.set(pullRequests: [])
         await harness.github.set(detail: PullRequestDetail(number: 1, state: .merged))
         #expect(await harness.poll().events.map(\.event.type) == [.merged])
@@ -192,6 +195,8 @@ private func pr(_ number: Int, author: String = "other", head: String = "h1", la
         let stored = try await harness.store.pr("github.com/org/repo#1")
         #expect(stored?.state == .merged)
         #expect(stored?.closedAt != nil)
+        // Nothing waits to go to a pull request that is no longer open.
+        #expect(try await harness.store.heldPost(id: held.id ?? 0)?.status == .closed)
         #expect(await harness.poll().events.isEmpty)
     }
 

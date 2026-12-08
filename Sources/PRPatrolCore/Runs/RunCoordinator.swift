@@ -1165,6 +1165,10 @@ public actor RunCoordinator {
                 }
             }
         }
+        if let run = updated, let pr {
+            let brief = sessions[prKey]?.brief?.document
+            try? await SplitProposals.runEnded(run, pr: pr, brief: brief, state: state, paths: dependencies.paths, at: endedAt)
+        }
         if nothingToSay, updated?.closedAs == nil {
             _ = try? await state.markReviewed(runID: session.runID, closedAs: .noFindings, status: .finished)
             if let head = updated?.headSha, let pr = try? await state.pr(session.prKey) {

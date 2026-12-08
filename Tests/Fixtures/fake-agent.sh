@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stands in for an agent CLI in tests. Behaves like `claude`: interactive unless given -p.
-# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, briefonly (no findings, a claim not found), fallback,
-# none, invalid, badbrief, slow, error.
+# `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, briefonly (no findings, a claim not found), split,
+# splitsame, splitother, fallback, none, invalid, badbrief, slow, error.
 set -eu
 
 case "${1:-}" in
@@ -42,7 +42,19 @@ missing="{\"id\":\"C2\",\"claim\":\"Adds tests\",\"source\":\"description\",\"st
 claims="$implemented,$missing"
 # A clean review's brief has nothing to post either.
 [ "$mode" = clean ] && claims="$implemented"
-brief="{\"schemaVersion\":1,\"overview\":\"Changes $file.\",\"claims\":[$claims],\"unclaimed\":[],\"map\":[{\"id\":\"G1\",\"title\":\"The change\",\"order\":1,\"skimmable\":false,\"note\":\"n\",\"locations\":[{\"path\":\"$file\"}]}],\"verify\":[],\"questions\":[],\"split\":null}"
+map="{\"id\":\"G1\",\"title\":\"The change\",\"order\":1,\"skimmable\":false,\"note\":\"n\",\"locations\":[{\"path\":\"$file\"}]}"
+split=null
+# `split` proposes a split; `splitsame` the same instruction in other case and wrapping; `splitother` another one.
+case "$mode" in
+split | splitsame | splitother)
+    prompt="Split this into two pull requests: the parser first, then its callers."
+    [ "$mode" = splitsame ] && prompt="split this into two pull requests:  the parser first,\\nthen its callers."
+    [ "$mode" = splitother ] && prompt="Split this into three pull requests."
+    map="$map,{\"id\":\"G2\",\"title\":\"The callers\",\"order\":2,\"skimmable\":false,\"note\":\"n\",\"locations\":[{\"path\":\"$file\"}]}"
+    split="{\"reason\":\"Two changes that review better apart.\",\"parts\":[{\"title\":\"The parser\",\"groups\":[\"G1\"],\"summary\":\"Parses it.\"},{\"title\":\"The callers\",\"groups\":[\"G2\"],\"summary\":\"Call it.\"}],\"prompt\":\"$prompt\"}"
+    ;;
+esac
+brief="{\"schemaVersion\":1,\"overview\":\"Changes $file.\",\"claims\":[$claims],\"unclaimed\":[],\"map\":[$map],\"verify\":[],\"questions\":[],\"split\":$split}"
 
 write_findings() {
     printf '%s' "$1" > .prpatrol/findings.tmp
@@ -75,7 +87,7 @@ emit "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"mo
 emit "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Reviewing\"}]}}"
 result="Done."
 case "$mode" in
-ok | badbrief) write_findings "$findings" ;;
+ok | badbrief | split | splitsame | splitother) write_findings "$findings" ;;
 clean | briefonly) write_findings '{"schemaVersion":1,"summary":"Nothing to report.","findings":[],"resolutions":[]}' ;;
 fallback)
     escaped=${findings//\\/\\\\}

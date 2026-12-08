@@ -47,6 +47,8 @@ public protocol GitHubClient: Sendable {
     func comments(inReview reviewID: Int, on pr: PRRef) async throws -> [PostedComment]
     func reply(toComment commentID: Int, body: String, on pr: PRRef) async throws -> PostedComment
     func resolveThread(id: String) async throws
+    /// A comment in the pull request's conversation, not on its code.
+    func createIssueComment(_ body: String, on pr: PRRef) async throws -> PostedComment
 
     /// The profile name of each login that has one, keyed by the login as GitHub spells it. A login that is gone,
     /// or isn't a user's, is left out.

@@ -40,7 +40,9 @@ struct Services {
         ))
         self.runs = runs
         posting = PostingService(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
-        heldPosts = HeldPosts(state: state)
+        heldPosts = HeldPosts(state: state, handlers: [
+            SplitProposals(paths: paths, state: state, config: configStore, clients: clients),
+        ])
         afterPush = AfterPush(state: state, mirrors: mirrors)
         approver = PullRequestApprover(shell: shell, tokens: tokens)
         janitor = Janitor(

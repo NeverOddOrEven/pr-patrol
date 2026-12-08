@@ -290,6 +290,15 @@ public actor LiveGitHubClient: GitHubClient {
         return comment.posted
     }
 
+    public func createIssueComment(_ body: String, on pr: PRRef) async throws -> PostedComment {
+        try await spaceWrites()
+        let comment: RESTComment = try await rest(
+            "POST", "repos/\(pr.repo.owner)/\(pr.repo.name)/issues/\(pr.number)/comments",
+            body: try JSONEncoder().encode(["body": body])
+        )
+        return comment.posted
+    }
+
     public func resolveThread(id: String) async throws {
         try await spaceWrites()
         struct Response: Decodable {

@@ -169,6 +169,17 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         #expect(comment["start_line"] as? Int == 2)
         #expect(comment["start_side"] as? String == "RIGHT")
     }
+
+    @Test func aConversationCommentGoesToTheIssuesEndpoint() async throws {
+        let transport = StubTransport([(201, [:], #"{"id":9,"node_id":"IC_9","body":"hello","html_url":"u"}"#)])
+        let posted = try await client(transport).createIssueComment("hello", on: PRRef(repo: repo, number: 5))
+        #expect(posted == PostedComment(databaseId: 9, nodeID: "IC_9", body: "hello"))
+        let sent = try #require(await transport.requests.first)
+        #expect(sent.httpMethod == "POST")
+        #expect(sent.url?.absoluteString == "https://api.github.com/repos/o/r/issues/5/comments")
+        let json = try #require(try JSONSerialization.jsonObject(with: sent.httpBody!) as? [String: String])
+        #expect(json == ["body": "hello"])
+    }
 }
 
 @Suite struct ProcessRunnerTests {

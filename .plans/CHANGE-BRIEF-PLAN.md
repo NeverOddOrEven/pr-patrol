@@ -1,7 +1,8 @@
 # PR Patrol — Change Brief
 
-Status: **Phases 1–4 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
-contract v6, the Brief in Overview; the Ready to Post foundation and posting the brief); Phase 5 next.**
+Status: **Phases 1–5 done 2026-12-08 (spec, numbers, GitHub writes verified on the sandbox, baseline; the brief file,
+contract v6, the Brief in Overview; the Ready to Post foundation and posting the brief; split proposals); Phase 6
+next.**
 Proposal 2 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. Written against `8e6d639` on `main`, on branch
 `change-brief-plan`; rebased onto `941f2ff` for the build. Queue Autopilot (proposal 1) had landed only its Phase 1 by
 then (`deb5785`, `941f2ff`: SPEC, baseline and verified agent flags, no code), so its contract v5, migration v13,
@@ -491,6 +492,20 @@ can't be tried live from this account.
 - The mentions and links safeguards aren't built (they are Queue Autopilot's). The brief's sections go through
   `CommentRenderer` and get them when they land.
 
+## Phase 5 results (2026-12-08)
+- The comment numbers the parts, "1. **Title**: summary", without their map groups, whose ids mean nothing to the
+  author. The instruction is fenced as `text` and capped on its own, so the body's overall cap never cuts its fence.
+- The life cycle runs as every run ends, headless or in a terminal. A missing or invalid brief leaves proposals alone.
+  A new proposal supersedes the waiting one even when it repeats the last one posted, and then no new item is made.
+- "The same as the last one posted" is read from the posted item's run folder, since `heldPosts` is Queue Autopilot's
+  schema and gained no column. If that run was deleted, a new item is made.
+- The head check is the Brief's staleness rule: the run's fingerprint against the pull request's, else the heads.
+- Post refuses a pull request that isn't open, and the user's own.
+- Two additions to the foundation, for every kind: an item is posted once at a time (a double click, or Post during
+  Post All, could otherwise send it twice), and a pull request closing or merging closes its waiting items. SPEC §11
+  says the second.
+- After posting, the app polls the item's repository, as after Approve.
+
 ## Phases
 1. **Plan, spec and verification.** Done 2026-12-08.
    - Confirm the numbers (How to start the build).
@@ -519,7 +534,7 @@ can't be tried live from this account.
    - Body-only reviews, and counting them as reviewed.
    - Own pull requests excluded.
    - "From the brief" in the Findings tab, and Preview.
-5. **Split proposals.** The `splitProposal` kind, the comment, `createIssueComment`, and its life cycle.
+5. **Split proposals.** Done 2026-12-08. The `splitProposal` kind, the comment, `createIssueComment`, and its life cycle.
 6. **Split into Stack session.** The session kind and its preconditions, branch names, the prompt and branch-session
    contract v5, `split.json`, and the checks at the end.
 7. **Create Stack.** `createPullRequest` and `updatePullRequest`, the sheet, creation bottom up, failure and Retry,
