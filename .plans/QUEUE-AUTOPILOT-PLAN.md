@@ -1,6 +1,7 @@
 # PR Patrol — Queue Autopilot
 
-Status: **planned 2026-12-08, not started.** Written against `4c2aa45` on `main`, on branch `queue-autopilot`. Proposal 1
+Status: **planned 2026-12-08, not started; Phase 1 next.** Built before proposals 2–4 are planned (owner, 2026-12-08):
+later plans take the next contract version and migration, and extend Ready to Post with their own kinds. Written against `4c2aa45` on `main`, on branch `queue-autopilot`. Proposal 1
 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview.
 
 ## The ask
@@ -128,10 +129,31 @@ restart doesn't reset it.
 - `PostingService.automatic` gains the gate. A run triggered by autopilot (or sweep) whose repository has
   `autopilot.gate` on returns `.held(.gate)` instead of posting. The confidence floor marks findings below it as excluded
   in the run's triage, posts the rest, and leaves the run held for those.
-- **Ready to Post** sidebar entry under Your Move: every run held by the gate, the floor or a moved head, with the
-  reason. Each row has Post (the existing preview path), and the list has **Post All**, which posts each held run whose
-  head hasn't moved. One whose head has moved is left for the owner and says so.
-- Re-check replies and resolutions follow the same post-or-gate rule (`sendReplies` as today for `comment`).
+- **Ready to Post holds generic items, not only runs**, so that proposal 4's drafted replies and post-fix-session
+  resolutions can wait in the same queue later without a second design.
+  - **Record.** A `heldPosts` table (migration v13), one row per thing waiting for the owner's click:
+    - `id`, `prKey`
+    - `kind`: only `review` this round. Proposal 4 adds `reply` and `resolution`.
+    - `runId` (optional; a reply draft may come from elsewhere)
+    - `reason`: `gate`, `confidenceFloor` or `headMoved`
+    - the head it was made against
+    - `status`: `waiting`, `posted`, `closed` or `superseded`
+    - created and settled times
+    
+    The run keeps its own status. The row only says it is waiting and why.
+  - **Kinds.** Each kind supplies three things through one small protocol in `PRPatrolCore/Posting/HeldPosts.swift`:
+    - its row text
+    - its preview
+    - its post action, with a head check
+    
+    For `review` these are the existing preview and post paths. A new kind adds a conformance, not a new queue or view.
+  - **Sidebar.** A Ready to Post entry under Your Move lists every waiting item with its reason. Each row has Post,
+    which goes through the kind's preview. The list has **Post All**, which posts every waiting item whose head check
+    passes. An item whose head has moved is left for the owner and says so.
+  - **Life cycle.** Posting or closing the run settles its row. A later autopilot run supersedes it (Decided while
+    planning, 3).
+- Re-check replies and resolutions follow the same post-or-gate rule (`sendReplies` as today for `comment`). This round
+  they are held as part of their run's `review` item, not as separate `reply` or `resolution` items.
 
 ### Safeguards, on every post (`CommentRenderer`)
 - **Mentions.** `@login` and `@org/team` in agent prose get a zero-width space after the `@`, so they still read as
@@ -203,7 +225,7 @@ General → Autopilot, and Repositories → Autopilot.
 - The digest after an unlock or wake carries "Review N unreviewed" when N > 0.
 
 ### Team-mode constraint
-Autopilot rules live in configuration and its state in run records (`trigger`, held reason), both self-contained and
+Autopilot rules live in configuration and its state in run records (`trigger`) and `heldPosts` rows, all self-contained and
 serialisable, so the future backing service can take them over without reshaping (proposal 5).
 
 ## Phases
@@ -215,11 +237,11 @@ serialisable, so the future backing service can take them over without reshaping
      reviewed at their final head.
    - **Verify each tool's `auto` and sandbox flags on the sandbox repository** (`make verify-agents` and the gated
      `LiveAgentTests`): Claude, Copilot and Cursor at least. Record results in `docs/agent-cli-notes.md`.
-2. **Settle clock and candidates.** Migration v13 (`contentChangedAt`, `RunRecord.trigger`, held reason),
+2. **Settle clock and candidates.** Migration v13 (`contentChangedAt`, `RunRecord.trigger`, the `heldPosts` table),
    `Autopilot.candidates`, the configuration and its validation.
 3. **Running.** The poll handler starts candidates, then manual-first queueing, the daily cap, superseding, re-checks
    that don't mark reviewed, and notifications.
-4. **Posting.** The gate, the confidence floor, Ready to Post with Post All, and the safeguards in `CommentRenderer`
+4. **Posting.** The gate, the confidence floor, the held-post kinds protocol with its `review` kind, Ready to Post with Post All, and the safeguards in `CommentRenderer`
    with their preview note.
 5. **Permissions.** `auto` mode and the sandbox switch in all four adapters, the autopilot permission layer, fallbacks,
    and contract v5.
@@ -250,6 +272,10 @@ not pushed.
   - Gate on holds. Gate off posts.
   - The floor posts the rest and holds the run.
   - A moved head holds, then a later run supersedes the held one without dismissing its findings.
+- **Held posts.**
+  - A held run gets one waiting row with its reason. Posting or closing the run settles it.
+  - Post All skips an item whose head moved.
+  - A second kind in a test target appears in the same list through the protocol alone.
 - **Re-check.** An automatic re-check leaves the pull request "updated since review".
 - **Safeguards.**
   - Mentions neutralised in prose and left alone in code.
