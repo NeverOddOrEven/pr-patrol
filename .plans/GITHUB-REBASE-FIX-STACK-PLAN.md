@@ -1,6 +1,7 @@
 # PR Patrol — Rebase through GitHub, Review Stack choices, Fix Stack
 
-Status: **in progress on `github-rebase-fix-stack` (2026-12-07).**
+Status: **done (2026-12-07), merged into `main` locally and not pushed.** The GitHub mutation is tested against a
+mock only; the sheets and buttons are compiled, not driven by hand.
 
 ## The asks (2026-12-07)
 
@@ -49,8 +50,8 @@ Owner's decisions (2026-12-07, asked):
 
 ### Fix Stack
 - **Where offered:** beside Review Stack (Overview's stack section, a stack member's row menu).
-- **Sheet:** every open member with a toggle; on when it has open feedback, off (and not selectable) when it has none
-  known. Approved members aren't treated differently.
+- **Sheet:** every open member with a toggle; on when it has open feedback, off when it has none known, but still
+  selectable, for a fix that belongs in it. Approved members aren't treated differently.
 - **Session:** `SessionKind.fixStack`, interactive, one per stack. It holds every checked member's one session. Each
   checked member gets its own branch worktree (as Fix Feedback prepares it, with its feedback and commits) plus the
   stack context a review gets (`stack.json`, patches of the members above). The session runs in the lowest checked
@@ -58,8 +59,9 @@ Owner's decisions (2026-12-07, asked):
 - **Prompt (`.prpatrol/fix-stack.md`):** read every checked member's feedback; for each item, check in the code above it
   whether a pull request higher in the stack already deals with it, and if so say so instead of fixing it again; grill
   once across the stack; fix bottom-up, each fix in its own pull request's worktree, committed as Fix Feedback commits;
-  don't rebase the branches above onto the fixes (PR Patrol does it through GitHub once the session ends); push each
-  once agreed, with that member's own commands. The contract lists every member's worktree, branch, head and push
+  don't rebase the branches above onto the fixes (PR Patrol does it through GitHub once the session ends); for a
+  member with others stacked on it, ask whether to fold fixes in (GitHub then can't rebase the ones above cleanly) or
+  commit on top; push each once agreed, with that member's own commands. The contract lists every member's worktree, branch, head and push
   commands.
 - **After:** when the session ends, PR Patrol reads each member's head; for each one that moved, the pull requests
   stacked on it are rebased as Rebase does it, relative to the heads they were built on when the session started.

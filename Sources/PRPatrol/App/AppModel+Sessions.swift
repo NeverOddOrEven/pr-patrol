@@ -197,7 +197,7 @@ extension AppModel {
                 case .upToDate:
                     syncAfterChange([prKey])
                 case .needsSession(let why):
-                    sessionNotice = "\(name) couldn't be rebased by GitHub: \(why). Nothing was changed; a session is doing it with you."
+                    sessionNotice = "\(name) wasn't rebased: \(why). Nothing was changed, and a session is doing it with you."
                     startOnBranch(prKey, kind: .rebase)
                 }
             } catch let error as RunError where error.activeRunID != nil {
