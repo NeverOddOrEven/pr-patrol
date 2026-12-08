@@ -245,7 +245,7 @@ When a run marks a PR Patrol thread fixed and resolving is enabled, PR Patrol re
 - The "review requested from me" badge is not built.
 - Grok Build trust, hardening and sandboxing are per-repository opt-ins, off by default.
 - Automation acts by default (decided 2026-12-08): autopilot posts its findings, with a manual gate as the opt-in. This reverses the earlier rule that anything new that could post without the user defaults to held.
-- Autopilot reviews only other people's pull requests, starts only once their content has settled, acts only while the screen is unlocked, and after a push only re-checks earlier findings.
+- Autopilot reviews only other people's pull requests, starts only once their content has settled and only while the screen is unlocked (a review already running finishes and posts while locked), and after a push only re-checks earlier findings.
 
 ## 15. Not built
 

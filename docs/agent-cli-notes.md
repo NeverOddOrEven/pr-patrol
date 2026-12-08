@@ -38,7 +38,8 @@ the rest is untried in real sessions.
   user's settings can't loosen it.
 - Copilot: in a terminal session its `defaultPermissionMode` setting still applies, so `allow-all` there makes
   restricted mode ask nothing (`copilot help config`). Path checks cover what `--add-dir` doesn't.
-- Cursor: whether a headless run without `--force` can still write the findings file is unknown.
+- Cursor: a headless run with neither `--force` nor `--auto-review` has every shell command rejected (2026-12-08,
+  below), so it can't rename its findings file into place. With `--auto-review` and no `--force` a review completed.
 - Grok Build: whether `dontAsk` works on the native route is unknown (its docs say `acceptEdits` doesn't).
 
 ## `auto` permission mode and Sandbox commands (checked 2026-12-08, for Queue Autopilot)

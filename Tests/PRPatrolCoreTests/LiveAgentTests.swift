@@ -27,7 +27,7 @@ struct LiveAgentTests {
             $0.agents.defaultAgent = kind
             $0.agents[kind].orchestrator.model = model
             $0.agents[kind].timeoutMinutes = 10
-            if let binary = environment["PRPATROL_LIVE_BINARY"] { $0.agents[kind].binary = binary }
+            if let binary = environment["PRPATROL_LIVE_BINARY"], !binary.isEmpty { $0.agents[kind].binary = binary }
         }
         let harnesses = HarnessStore(paths: paths)
         try harnesses.create(HarnessTemplate.singleReviewer.harness(id: "single", name: "Single reviewer"))

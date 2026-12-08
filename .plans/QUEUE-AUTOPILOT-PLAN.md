@@ -252,9 +252,12 @@ before autopilot is turned on there:
 
 ```sql
 -- Hours from eligible to the first review that counts as reviewed (posted, nothing to post, or empty), or still waiting.
+-- A pull request closed without a review stops counting when it closed. Runs posted before `closedAs` existed
+-- (migration v5) have only the `posted` status.
 select repo, number, state, eligibleSince, firstReview,
-       round((julianday(coalesce(firstReview, 'now')) - julianday(eligibleSince)) * 24, 1) as hours
-from (select p.*, (select min(r.endedAt) from runs r where r.prKey = p.key and r.closedAs is not null
+       round((julianday(coalesce(firstReview, closedAt, 'now')) - julianday(eligibleSince)) * 24, 1) as hours
+from (select p.*, (select min(r.endedAt) from runs r where r.prKey = p.key
+                   and (r.closedAs is not null or r.status = 'posted')
                    and r.endedAt >= p.eligibleSince) as firstReview
       from prs p where p.isMine = 0 and p.eligibleSince is not null)
 order by eligibleSince;
