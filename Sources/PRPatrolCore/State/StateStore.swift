@@ -302,6 +302,14 @@ public actor StateStore {
                 table.column("repliesDone", .integer).notNull()
             }
         }
+        // Reviews waiting for a terminal, so that a quit doesn't drop what a batch asked for.
+        migrator.registerMigration("v21") { db in
+            try db.create(table: "reviewQueue") { table in
+                table.column("position", .integer).primaryKey()
+                table.column("prKey", .text).notNull().unique()
+                table.column("request", .blob).notNull()
+            }
+        }
         return migrator
     }
 

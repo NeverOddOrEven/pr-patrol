@@ -118,12 +118,13 @@ extension AppModel {
         detailTab = .terminal
         var skipped = 0
         for request in batch.requests {
-            if hasSession(request.prKey) || preparing.contains(request.prKey) || reviewQueue.contains(where: { $0.prKey == request.prKey }) {
+            if hasSession(request.prKey) || preparing.contains(request.prKey) || isQueued(request.prKey) {
                 skipped += 1
             } else {
                 reviewQueue.append(request)
             }
         }
+        persistQueue()
         multiSelection = []
         sidebar = .sessions
         if skipped > 0 {
@@ -137,16 +138,21 @@ extension AppModel {
     func startQueuedReviews() {
         guard let runs = services?.runs else { return }
         var open = Set(activeSessions.filter { $0.kind == .review && $0.heldBy == nil }.map(\.prKey)).union(startingQueued)
+        let before = reviewQueue.count
+        defer { if reviewQueue.count != before { persistQueue() } }
         while open.count < config.review.maxConcurrent, !reviewQueue.isEmpty {
             let request = reviewQueue.removeFirst()
             guard !hasSession(request.prKey), !preparing.contains(request.prKey) else { continue }
             open.insert(request.prKey)
             startingQueued.insert(request.prKey)
+            startingRequests.append(request)
             preparing.insert(request.prKey)
             Task {
                 defer {
                     preparing.remove(request.prKey)
                     startingQueued.remove(request.prKey)
+                    startingRequests.removeAll { $0.prKey == request.prKey }
+                    persistQueue()
                     startQueuedReviews()
                 }
                 do {
@@ -164,6 +170,59 @@ extension AppModel {
 
     func cancelQueuedReview(_ prKey: String) {
         reviewQueue.removeAll { $0.prKey == prKey }
+        pausedQueue.removeAll { $0.prKey == prKey }
+        persistQueue()
+    }
+
+    var isQueueKept: Bool { !reviewQueue.isEmpty || !pausedQueue.isEmpty }
+
+    func isQueued(_ prKey: String) -> Bool {
+        reviewQueue.contains { $0.prKey == prKey } || pausedQueue.contains { $0.prKey == prKey }
+    }
+
+    /// Keeps the queue, paused and waiting both, as it is now. Saves go one after another so the last change wins.
+    func persistQueue() {
+        guard let state = services?.state else { return }
+        let snapshot = pausedQueue + startingRequests + reviewQueue
+        let previous = queueSaving
+        queueSaving = Task {
+            await previous?.value
+            try? await state.saveReviewQueue(snapshot)
+        }
+    }
+
+    /// Picks up the reviews that were waiting when PR Patrol last quit, paused.
+    func restoreQueue() async {
+        guard let state = services?.state, let saved = try? await state.reviewQueue() else { return }
+        let waiting = saved.filter { request in !reviewQueue.contains { $0.prKey == request.prKey } }
+        guard !waiting.isEmpty else { return }
+        pausedQueue = waiting
+    }
+
+    /// Lets the reviews from before the quit take their turn, leaving out any whose pull request is closed or already
+    /// has a session.
+    func resumeQueue() {
+        let resumed = pausedQueue
+        pausedQueue = []
+        var dropped = 0
+        for request in resumed {
+            let open = overviews.contains { $0.id == request.prKey }
+            if open, !hasSession(request.prKey), !preparing.contains(request.prKey), !reviewQueue.contains(where: { $0.prKey == request.prKey }) {
+                reviewQueue.append(request)
+            } else {
+                dropped += 1
+            }
+        }
+        persistQueue()
+        if dropped > 0 {
+            Task { await fail(dropped == 1 ? "1 review was left out: its pull request is closed or already has a session." : "\(dropped) reviews were left out: their pull requests are closed or already have a session.") }
+        }
+        startQueuedReviews()
+    }
+
+    func discardQueue() {
+        pausedQueue = []
+        persistQueue()
     }
 
     func cancelQueued(_ run: QueuedRun) {

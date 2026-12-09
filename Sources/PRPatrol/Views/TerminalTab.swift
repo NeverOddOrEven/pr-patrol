@@ -40,6 +40,8 @@ struct TerminalTab: View {
                 ProgressView("Preparing the session…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let index = model.reviewQueue.firstIndex(where: { $0.prKey == prKey }) {
                 waiting(ahead: index)
+            } else if model.pausedQueue.contains(where: { $0.prKey == prKey }) {
+                pausedReview
             } else if let session, session.mode == .headless {
                 headless(session)
             } else if let anchor = session?.heldBy {
@@ -119,6 +121,18 @@ struct TerminalTab: View {
                 .padding(8)
             }
             .defaultScrollAnchor(.bottom)
+        }
+    }
+
+    /// A review that was waiting when PR Patrol last quit, held until the queue is resumed.
+    private var pausedReview: some View {
+        ContentUnavailableView {
+            Label("Waiting since PR Patrol quit", systemImage: "pause.circle")
+        } description: {
+            Text("This review was queued before PR Patrol quit. It starts when you resume the queue.")
+        } actions: {
+            Button("Resume Queue") { model.resumeQueue() }
+            Button("Remove") { model.cancelQueuedReview(prKey) }
         }
     }
 

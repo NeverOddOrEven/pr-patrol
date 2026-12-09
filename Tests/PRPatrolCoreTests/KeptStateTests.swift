@@ -55,3 +55,56 @@ private func run(_ id: String = "r1") -> RunRecord {
         #expect(FindingsDocument(summary: "s", findings: [finding]).digest == shown.digest)
     }
 }
+
+@Suite struct KeptReviewQueueTests {
+    private func request(_ key: String, mode: SessionMode? = nil) -> RunRequest {
+        RunRequest(
+            prKey: key, harnessID: "h", overrides: SettingsOverride(agent: .claude, mode: mode, postMode: .triage),
+            excludedInstructions: ["AGENTS.md"], stackAware: true, brief: false, attended: true
+        )
+    }
+
+    @Test func theQueueSurvivesARestartInOrderWithWhatWasAskedFor() async throws {
+        let temporary = try TemporaryDirectory()
+        let file = temporary.path("state.sqlite")
+        do {
+            let store = try StateStore(path: file)
+            try await store.saveReviewQueue([request("github.com/o/r#3"), request("github.com/o/r#1", mode: .headless), request("github.com/o/r#2")])
+        }
+        let kept = try await StateStore(path: file).reviewQueue()
+        #expect(kept.map(\.prKey) == ["github.com/o/r#3", "github.com/o/r#1", "github.com/o/r#2"])
+        let second = kept[1]
+        #expect(second.harnessID == "h")
+        #expect(second.overrides == SettingsOverride(agent: .claude, mode: .headless, postMode: .triage))
+        #expect(second.excludedInstructions == ["AGENTS.md"])
+        #expect(second.stackAware == true)
+        #expect(second.brief == false)
+        #expect(second.attended)
+    }
+
+    @Test func savingReplacesWhatWasKeptAndAnEmptyQueueClearsIt() async throws {
+        let store = try StateStore()
+        try await store.saveReviewQueue([request("github.com/o/r#1"), request("github.com/o/r#2")])
+        try await store.saveReviewQueue([request("github.com/o/r#2")])
+        #expect(try await store.reviewQueue().map(\.prKey) == ["github.com/o/r#2"])
+        try await store.saveReviewQueue([])
+        #expect(try await store.reviewQueue().isEmpty)
+    }
+
+    @Test func aPullRequestIsKeptOnce() async throws {
+        let store = try StateStore()
+        try await store.saveReviewQueue([request("github.com/o/r#1"), request("github.com/o/r#1", mode: .headless)])
+        #expect(try await store.reviewQueue().count == 1)
+    }
+
+    @Test func aRowThatCannotBeReadIsLeftOutAndTheRestAreKept() async throws {
+        let temporary = try TemporaryDirectory()
+        let file = temporary.path("state.sqlite")
+        let store = try StateStore(path: file)
+        try await store.saveReviewQueue([request("github.com/o/r#1"), request("github.com/o/r#2")])
+        try await store.database.write {
+            try $0.execute(sql: "UPDATE reviewQueue SET request = ? WHERE prKey = ?", arguments: [Data("not json".utf8), "github.com/o/r#1"])
+        }
+        #expect(try await store.reviewQueue().map(\.prKey) == ["github.com/o/r#2"])
+    }
+}

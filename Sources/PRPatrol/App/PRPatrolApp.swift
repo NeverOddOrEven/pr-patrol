@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = count == 1 ? "A review session is still running." : "\(count) review sessions are still running."
         alert.informativeText = "Quitting ends them."
+            + (model.isQueueKept ? " Reviews waiting for a terminal are kept and offered again next time." : "")
         alert.addButton(withTitle: "End and Quit")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }

@@ -271,6 +271,28 @@ struct QueuePanel: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if !model.pausedQueue.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Waiting when PR Patrol quit").font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(model.pausedQueue, id: \.prKey) { request in
+                    HStack {
+                        Text(title(request.prKey)).lineLimit(1)
+                        Spacer()
+                        Button("Remove") { model.cancelQueuedReview(request.prKey) }.buttonStyle(.link)
+                    }
+                    .font(.callout)
+                }
+                HStack {
+                    Button("Resume") { model.resumeQueue() }
+                        .help("Start these reviews, as many at a time as are allowed.")
+                    Button("Discard") { model.discardQueue() }
+                    Spacer()
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+        }
         if !model.reviewQueue.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Waiting for a terminal").font(.caption.bold()).foregroundStyle(.secondary)

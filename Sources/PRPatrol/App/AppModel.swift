@@ -106,6 +106,13 @@ final class AppModel {
     /// Reviews of a batch waiting for a terminal, next first: a batch opens `maxConcurrent` at a time. The queue is only
     /// clicks not yet acted on, so it isn't kept across a quit.
     var reviewQueue: [RunRequest] = []
+    /// Reviews that were waiting for a terminal when PR Patrol last quit. They wait for Resume or Discard rather than
+    /// opening terminals on their own, in case the pull requests have moved on.
+    var pausedQueue: [RunRequest] = []
+    /// Taken off the queue and not yet running: kept with it until the run exists, so that a quit or crash in between
+    /// doesn't lose the request.
+    @ObservationIgnored var startingRequests: [RunRequest] = []
+    @ObservationIgnored var queueSaving: Task<Void, Never>?
     /// Pull requests whose queued review is being started.
     var startingQueued: Set<String> = []
     /// Pull requests found to have a pending review of mine when a review started.
@@ -171,6 +178,7 @@ final class AppModel {
         await tidyWorktrees()
         await startPolling()
         subscriptions.append(Task { [weak self] in await self?.recoverPosts() })
+        await restoreQueue()
         subscriptions.append(Task { [weak self] in await self?.detectTools() })
         let states = await store.states()
         // Compared with what was last acted on: a control shows its new value before the save lands.

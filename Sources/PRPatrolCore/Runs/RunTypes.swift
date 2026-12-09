@@ -1,6 +1,6 @@
 import Foundation
 
-public struct RunRequest: Sendable {
+public struct RunRequest: Codable, Sendable {
     public var prKey: String
     /// Nil uses the repository's default harness.
     public var harnessID: String?
