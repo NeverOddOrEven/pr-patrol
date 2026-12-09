@@ -77,6 +77,16 @@ struct RunWorld {
 
     func key(_ number: Int = 1) -> String { PRRef(repo: remote.repo, number: number).key }
 
+    /// Another coordinator over the same home, state and remote, as after PR Patrol quits or crashes and starts again.
+    func restarted() -> RunCoordinator {
+        let shell = LoginShell(shell: "/usr/bin/false", fallback: ["PATH": "/usr/bin:/bin"])
+        return RunCoordinator(.init(
+            paths: remote.paths, state: state, config: config, clients: MockClients(mock: github),
+            tokens: FixedTokens(), shell: shell, mirrors: remote.mirrors, worktrees: remote.worktrees,
+            discovery: AgentDiscovery(shell: shell)
+        ))
+    }
+
     func fake(_ mode: String) async throws {
         try await config.update { $0.agents.claude.extraArgs = ["--fake=\(mode)"] }
     }

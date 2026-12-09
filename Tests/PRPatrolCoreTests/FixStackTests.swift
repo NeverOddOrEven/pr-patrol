@@ -87,6 +87,10 @@ private func openThread(_ id: String, _ body: String) -> ReviewThread {
         } throws: { ($0 as? RunError)?.activeRunID == launch.runID }
         #expect(await world.coordinator.busyPRs() == [world.key(1), world.key(2)])
 
+        let kept = try #require(try await world.state.branchSession(launch.runID))
+        #expect(kept.prKeys == [world.key(1), world.key(2)])
+        #expect(kept.worktrees == [first.path, second.path])
+
         await world.coordinator.terminalEnded(runID: launch.runID, exitStatus: 0)
         #expect(await world.coordinator.openSessions().isEmpty)
         #expect(FileManager.default.fileExists(atPath: second.path))

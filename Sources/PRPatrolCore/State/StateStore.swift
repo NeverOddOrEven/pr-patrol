@@ -264,6 +264,22 @@ public actor StateStore {
         // v17 is the House Standards plan's.
         migrator.registerMigration("v18") { db in
             try db.alter(table: "runs") { $0.add(column: "sessionGroup", .text) }
+            try db.create(table: "branchSessions") { table in
+                table.column("id", .text).primaryKey()
+                table.column("prKey", .text).notNull().indexed()
+                table.column("prKeys", .text).notNull()
+                table.column("kind", .text).notNull()
+                table.column("agent", .text).notNull()
+                table.column("sessionId", .text)
+                table.column("model", .text)
+                table.column("effort", .text).notNull()
+                table.column("context", .text).notNull()
+                table.column("worktrees", .text).notNull()
+                table.column("status", .text).notNull()
+                table.column("startedAt", .datetime).notNull()
+                table.column("endedAt", .datetime)
+                table.column("exitStatus", .integer)
+            }
         }
         return migrator
     }
@@ -553,6 +569,40 @@ public actor StateStore {
         try database.read { try RunRecord.fetchOne($0, key: id) }
     }
 
+    // MARK: Sessions on the branch
+
+    public func save(_ session: BranchSessionRecord) throws {
+        try database.write { try session.save($0) }
+    }
+
+    public func branchSession(_ id: String) throws -> BranchSessionRecord? {
+        try database.read { try BranchSessionRecord.fetchOne($0, key: id) }
+    }
+
+    /// The sessions shown on a pull request, newest first.
+    public func branchSessions(prKey: String) throws -> [BranchSessionRecord] {
+        try database.read {
+            try BranchSessionRecord.filter(Column("prKey") == prKey).order(Column("startedAt").desc, Column("id").desc).fetchAll($0)
+        }
+    }
+
+    public func branchSessions(status: BranchSessionStatus) throws -> [BranchSessionRecord] {
+        try database.read {
+            try BranchSessionRecord.filter(Column("status") == status.rawValue).order(Column("startedAt").desc).fetchAll($0)
+        }
+    }
+
+    /// Records how a session ended.
+    public func endBranchSession(_ id: String, at date: Date, exitStatus: Int?, as status: BranchSessionStatus = .ended) throws {
+        try database.write { db in
+            guard var session = try BranchSessionRecord.fetchOne(db, key: id) else { return }
+            session.status = status
+            session.endedAt = date
+            session.exitStatus = exitStatus
+            try session.update(db)
+        }
+    }
+
     /// The runs of one Review Stack session, in the order they started.
     public func runs(sessionGroup: String) throws -> [RunRecord] {
         try database.read { try RunRecord.filter(Column("sessionGroup") == sessionGroup).order(Column("startedAt"), Column("id")).fetchAll($0) }
@@ -710,10 +760,18 @@ public actor StateStore {
         try database.read { try FindingRecord.filter(Column("runId") == runID).fetchAll($0) }
     }
 
-    /// Runs left active by a quit or crash can't still be running. One that had finished and was
-    /// only being continued in a terminal goes back to how it stood, rather than failing.
+    public static let interruptedRunError = "PR Patrol quit during this run."
+
+    /// Runs and sessions on the branch left active by a quit or crash can't still be running. A run that had finished
+    /// and was only being continued in a terminal goes back to how it stood, rather than failing; a session on the
+    /// branch is marked interrupted, to be continued.
     public func failInterruptedRuns(at date: Date) throws {
         try database.write { db in
+            for var session in try BranchSessionRecord.filter(Column("status") == BranchSessionStatus.running.rawValue).fetchAll(db) {
+                session.status = .interrupted
+                session.endedAt = date
+                try session.update(db)
+            }
             let active = [RunStatus.preparing, .queued, .running].map(\.rawValue)
             for var run in try RunRecord.filter(active.contains(Column("status"))).fetchAll(db) {
                 if let before = run.beforeResume, !before.status.isActive {
@@ -723,7 +781,7 @@ public actor StateStore {
                 } else {
                     run.status = .failed
                     run.endedAt = date
-                    run.error = "PR Patrol quit during this run."
+                    run.error = Self.interruptedRunError
                 }
                 try run.update(db)
             }

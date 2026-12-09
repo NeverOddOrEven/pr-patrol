@@ -61,6 +61,7 @@ extension AppModel {
                     for session in ended where session.kind == .split { splitEnded(session) }
                     queuedRuns = await runs.queue()
                     startQueuedReviews()
+                    await loadInterruptedSessions()
                     applySleepPolicy()
                     runsRevision += 1
                     await reload()
@@ -386,6 +387,56 @@ extension AppModel {
             } catch {
                 await fail("Couldn't continue the session: \(error.localizedDescription)")
             }
+        }
+    }
+
+    // MARK: Sessions on the branch, kept
+
+    func branchSessions(prKey: String) async -> [BranchSessionRecord] {
+        (try? await services?.state.branchSessions(prKey: prKey)) ?? []
+    }
+
+    func loadInterruptedSessions() async {
+        guard let state = services?.state else { return }
+        let running = Set(activeSessions.map(\.runID))
+        interruptedSessions = ((try? await state.branchSessions(status: .interrupted)) ?? []).filter { !running.contains($0.id) }
+    }
+
+    /// Whether a kept session can be continued: the newest on its pull request, from a tool that gave it an id, while
+    /// its pull request is open and nothing runs on it.
+    func canContinue(_ session: BranchSessionRecord, newest: Bool) -> Bool {
+        newest && session.sessionId != nil && session.status != .running && !hasSession(session.prKey)
+            && overviews.first { $0.id == session.prKey }?.pr.state == .open
+    }
+
+    func continueBranchSession(_ session: BranchSessionRecord) {
+        guard let runs = services?.runs else { return }
+        selectedPR = session.prKey
+        showPullRequests()
+        detailTab = .terminal
+        preparing.insert(session.prKey)
+        Task {
+            defer {
+                preparing.remove(session.prKey)
+                runsRevision += 1
+            }
+            do {
+                await host(try await runs.resumeBranchSession(session.id))
+            } catch let error as RunError where error.activeRunID != nil {
+                await fail(error.localizedDescription)
+            } catch {
+                await fail("Couldn't continue the session: \(error.localizedDescription)")
+            }
+            await loadInterruptedSessions()
+        }
+    }
+
+    /// Takes an interrupted session off the list. It stays among the pull request's sessions.
+    func dismissInterrupted(_ session: BranchSessionRecord) {
+        Task {
+            try? await services?.state.endBranchSession(session.id, at: session.endedAt ?? Date(), exitStatus: nil)
+            await loadInterruptedSessions()
+            runsRevision += 1
         }
     }
 

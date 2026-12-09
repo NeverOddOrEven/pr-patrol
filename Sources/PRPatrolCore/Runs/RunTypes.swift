@@ -195,7 +195,7 @@ public enum RunStart: Sendable {
 }
 
 /// A review, or one of the sessions on the pull request's branch, which keep no run record.
-public enum SessionKind: Sendable {
+public enum SessionKind: String, Codable, Sendable {
     /// A review, with a run record.
     case review
     /// Grills the user about the open review feedback, then fixes it on the pull request's branch.
@@ -224,7 +224,7 @@ public enum SessionKind: Sendable {
             : runID.hasPrefix(splitPrefix) ? .split : .review
     }
 
-    /// Works in the pull request's fix worktree, on its branch, and keeps no run record.
+    /// Works in the pull request's fix worktree, on its branch, and keeps a `BranchSessionRecord` rather than a run record.
     public var isOnBranch: Bool { self != .review }
 
     /// Its ending is followed by rebasing the pull requests stacked on any branch it moved: it was started to move them.

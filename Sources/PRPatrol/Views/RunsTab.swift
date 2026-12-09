@@ -6,23 +6,108 @@ struct RunsTab: View {
     let overview: PROverview
     @State private var runs: [RunRecord] = []
     @State private var files: [String: RunFiles] = [:]
+    @State private var branchSessions: [BranchSessionRecord] = []
 
     var body: some View {
-        List(runs) { run in
-            RunRow(
-                overview: overview, run: run, isActive: model.activeSessions.contains { $0.runID == run.id },
-                isLatest: run.id == runs.first?.id, files: files[run.id] ?? RunFiles()
-            )
+        List {
+            if !runs.isEmpty {
+                Section("Reviews") {
+                    ForEach(runs) { run in
+                        RunRow(
+                            overview: overview, run: run, isActive: model.activeSessions.contains { $0.runID == run.id },
+                            isLatest: run.id == runs.first?.id, files: files[run.id] ?? RunFiles()
+                        )
+                    }
+                }
+            }
+            if !branchSessions.isEmpty {
+                Section("Sessions on the branch") {
+                    ForEach(branchSessions) { session in
+                        BranchSessionRow(session: session, isNewest: session.id == branchSessions.first?.id)
+                    }
+                }
+            }
         }
         .overlay {
-            if runs.isEmpty {
+            if runs.isEmpty && branchSessions.isEmpty {
                 ContentUnavailableView("No runs yet", systemImage: "play.circle")
             }
         }
         .task(id: model.runsRevision) {
             runs = await model.runs(prKey: overview.id)
             files = RunFiles.find(for: runs, model: model)
+            branchSessions = await model.branchSessions(prKey: overview.id)
         }
+    }
+}
+
+extension SessionKind {
+    /// The button that starts it.
+    var title: String {
+        switch self {
+        case .review: "Review"
+        case .fix: "Fix Feedback"
+        case .fixStack: "Fix Stack"
+        case .blank: "Open Session"
+        case .rebase: "Rebase"
+        case .split: "Split into Stack"
+        }
+    }
+}
+
+/// A kept session on the branch: what it was, how it ended, and Continue for the newest.
+struct BranchSessionRow: View {
+    @Environment(AppModel.self) private var model
+    let session: BranchSessionRecord
+    let isNewest: Bool
+
+    var body: some View {
+        let isActive = model.activeSessions.contains { $0.runID == session.id }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(session.kind.title).bold()
+                Tag(session.agent.rawValue)
+                Tag(isActive ? "running" : status)
+                Spacer()
+                Text(session.startedAt, format: .dateTime.month().day().hour().minute())
+                if let ended = session.endedAt, !isActive {
+                    Text(Duration.seconds(ended.timeIntervalSince(session.startedAt)), format: .time(pattern: .minuteSecond))
+                        .monospacedDigit()
+                }
+            }
+            if session.prKeys.count > 1 {
+                Text("Held \(numbers) too.").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                if isActive {
+                    Button("Show") { model.detailTab = .terminal }
+                } else if model.canContinue(session, newest: isNewest) {
+                    Button("Continue in Terminal") { model.continueBranchSession(session) }
+                } else if isNewest, session.sessionId == nil {
+                    Text("\(AgentAdapters.adapter(for: session.agent).displayName) gave it no id to continue it by.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if session.status == .interrupted, !isActive {
+                    Button("Dismiss") { model.dismissInterrupted(session) }
+                        .help("Mark it as no longer needing you. It stays listed here.")
+                }
+            }
+            .buttonStyle(.link)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var status: String {
+        switch session.status {
+        case .running: "running"
+        case .interrupted: "interrupted"
+        case .ended: session.exitStatus.map { $0 == 0 ? "ended" : "ended with status \($0)" } ?? "ended"
+        }
+    }
+
+    private var numbers: String {
+        session.prKeys.dropFirst().map { key in model.overviews.first { $0.id == key }.map { "#\($0.pr.number)" } ?? key }
+            .joined(separator: ", ")
     }
 }
 

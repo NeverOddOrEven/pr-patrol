@@ -54,7 +54,7 @@ private let sha2 = String(repeating: "2", count: 40)
         #expect(prompt.hasPrefix("# Split pull request #7 into a stack"))
         #expect(prompt.contains("## 2. Grill me"))
         #expect(prompt.contains("`git diff --quiet \(sha1) <top>`"))
-        #expect(prompt.contains("(Split into Stack session, version 5)"))
+        #expect(prompt.contains("(Split into Stack session, version \(BranchSessionPrompt.contractVersion))"))
         #expect(prompt.contains(
             "`git push --force-with-lease='refs/heads/feature:\(sha1)' 'https://github.com/org/repo.git' 'refs/heads/feature:refs/heads/feature'`"
         ))

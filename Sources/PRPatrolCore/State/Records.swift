@@ -240,6 +240,54 @@ public enum BriefState: String, Codable, Sendable {
     case invalid
 }
 
+public enum BranchSessionStatus: String, Codable, Sendable {
+    case running, ended
+    /// Still running when PR Patrol quit or crashed, or found left behind in a worktree.
+    case interrupted
+}
+
+/// A session on a pull request's branch (Open Session, Fix, Fix Stack, Rebase, Split into Stack): not a review, so it
+/// changes nothing a review decides, but kept so that it can be found and continued after it ends or PR Patrol quits.
+public struct BranchSessionRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord, Identifiable {
+    public static let databaseTableName = "branchSessions"
+    public var id: String
+    /// The pull request whose terminal shows it, and whose worktree it runs in.
+    public var prKey: String
+    /// Every pull request it holds, that one first.
+    public var prKeys: [String]
+    public var kind: SessionKind
+    public var agent: AgentKind
+    /// The agent's own session id, for tools that take one at the start.
+    public var sessionId: String?
+    public var model: String?
+    public var effort: String
+    public var context: String
+    /// The branch worktrees it works in, the one it runs in first.
+    public var worktrees: [String]
+    public var status: BranchSessionStatus
+    public var startedAt: Date
+    public var endedAt: Date?
+    public var exitStatus: Int?
+
+    public init(
+        id: String, prKey: String, prKeys: [String], kind: SessionKind, agent: AgentKind, sessionId: String?, model: String?,
+        effort: String, context: String, worktrees: [String], status: BranchSessionStatus = .running, startedAt: Date
+    ) {
+        self.id = id
+        self.prKey = prKey
+        self.prKeys = prKeys
+        self.kind = kind
+        self.agent = agent
+        self.sessionId = sessionId
+        self.model = model
+        self.effort = effort
+        self.context = context
+        self.worktrees = worktrees
+        self.status = status
+        self.startedAt = startedAt
+    }
+}
+
 extension RunRecord {
     /// Records what the latest version of the run's brief came to.
     public mutating func noteBrief(_ document: BriefDocument?) {

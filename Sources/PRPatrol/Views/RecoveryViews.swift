@@ -234,6 +234,38 @@ struct StackFixSheet: View {
     }
 }
 
+/// Sessions on the branch that were running when PR Patrol last quit or crashed, to continue or dismiss.
+struct InterruptedPanel: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if !model.interruptedSessions.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Interrupted").font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(model.interruptedSessions) { session in
+                    HStack {
+                        Text("\(session.kind.title): \(title(session.prKey))").lineLimit(1)
+                        Spacer()
+                        if model.canContinue(session, newest: true) {
+                            Button("Continue") { model.continueBranchSession(session) }.buttonStyle(.link)
+                        }
+                        Button("Dismiss") { model.dismissInterrupted(session) }.buttonStyle(.link)
+                    }
+                    .font(.callout)
+                    .help("Started \(session.startedAt.formatted(date: .abbreviated, time: .shortened)). It was still running when PR Patrol quit.")
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+        }
+    }
+
+    private func title(_ key: String) -> String {
+        model.overviews.first { $0.id == key }.map { "\($0.pr.repo)#\($0.pr.number)" } ?? key
+    }
+}
+
 /// The reviews waiting for a terminal, then the headless runs waiting for a free place, each in order.
 struct QueuePanel: View {
     @Environment(AppModel.self) private var model

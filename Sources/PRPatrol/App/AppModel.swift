@@ -96,6 +96,9 @@ final class AppModel {
     /// Pull requests whose split has pull requests still to create, by key.
     var splitPending: [String: Bool] = [:]
     var queuedRuns: [QueuedRun] = []
+    /// Sessions on the branch that were running when PR Patrol last quit or crashed, newest first, until continued or
+    /// dismissed.
+    var interruptedSessions: [BranchSessionRecord] = []
     /// Reviews of a batch waiting for a terminal, next first: a batch opens `maxConcurrent` at a time. The queue is only
     /// clicks not yet acted on, so it isn't kept across a quit.
     var reviewQueue: [RunRequest] = []
@@ -143,7 +146,10 @@ final class AppModel {
             self.services = services
             library.open(paths)
             try await services.state.failInterruptedRuns(at: Date())
+            let recorded = await services.runs.recordLeftoverSessions()
+            if recorded > 0 { await logger.log(.info, "Recorded \(recorded) earlier sessions on the branch found in their worktrees.") }
             await follow(services.runs)
+            await loadInterruptedSessions()
             await postAutomatically(services)
         } catch {
             await fail("Couldn't open the PR Patrol home at \(paths.root.path): \(error.localizedDescription)")

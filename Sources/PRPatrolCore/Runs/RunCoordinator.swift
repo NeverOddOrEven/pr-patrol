@@ -985,7 +985,7 @@ public actor RunCoordinator {
         try SafeDirectory(prepared.url).write(Data(prompt.utf8), to: BranchSessionPrompt.path(for: kind))
         return try await launchOnBranch(
             prKey: prKey, runID: runID, kind: kind, agent: agent, config: config, repository: repository,
-            worktrees: [prepared.url], startHeads: [prKey: prepared.fetched.headSha]
+            worktrees: [prepared.url], startHeads: [prKey: prepared.fetched.headSha], prKeys: [prKey]
         )
     }
 
@@ -1010,29 +1010,52 @@ public actor RunCoordinator {
     }
 
     /// Gives every worktree the agent's configuration and starts the agent in the first, which may work in the others.
-    private func launchOnBranch(
-        prKey: String, runID: String, kind: SessionKind, agent: BranchAgent, config: Config, repository: RepositoryConfig,
-        worktrees: [URL], startHeads: [String: String]
-    ) async throws -> TerminalLaunch {
-        guard let home = worktrees.first else { throw RunError("There's no worktree to start the session in.") }
-        let worktree = SafeDirectory(home)
+    /// What a session on the branch may do: the repository's permissions without the plain `git push` deny rule, or,
+    /// for Open Session, the escape hatch, everything allowed and nothing denied.
+    private struct BranchAccess {
+        var permissions: LaunchPermissions
+        var denied: [String]
+        var grok: GrokSettings
+        var unrestricted: Bool
+    }
+
+    private static func branchAccess(kind: SessionKind, config: Config, repository: RepositoryConfig, worktrees: [URL]) -> BranchAccess {
         let resolved = config.permissions(for: repository)
         var permissions = LaunchPermissions(resolved)
         permissions.directories += worktrees.dropFirst().map(\.path)
-        // Open Session is the escape hatch: everything allowed and nothing denied.
         let unrestricted = kind == .blank
-        if unrestricted { permissions.mode = .allowAll }
-        let denied = unrestricted ? [] : resolved.deniedCommands.filter { !Self.isPushRule($0) }
         var grok = repository.grok
         if unrestricted {
+            permissions.mode = .allowAll
             grok.hardened = false
             grok.sandbox = ""
         }
-        // Written even when empty, so that rules an earlier session left in the worktree don't hold.
-        let files = try agent.adapter.worktreeFiles(deniedCommands: denied, permissions: permissions)
+        let denied = unrestricted ? [] : resolved.deniedCommands.filter { !Self.isPushRule($0) }
+        return BranchAccess(permissions: permissions, denied: denied, grok: grok, unrestricted: unrestricted)
+    }
+
+    /// Gives every worktree the agent's files for the session. Written even when empty, so that rules an earlier
+    /// session left in a worktree don't hold.
+    private static func writeAgentFiles(_ adapter: any AgentAdapter, access: BranchAccess, into worktrees: [URL]) throws -> [String: Data] {
+        let files = try adapter.worktreeFiles(deniedCommands: access.denied, permissions: access.permissions)
         for url in worktrees {
             for (path, data) in files { try SafeDirectory(url).write(data, to: path) }
         }
+        return files
+    }
+
+    private static func sessionFolder(_ id: String) -> String { "\(WorktreeManager.scratch)/sessions/\(id)" }
+
+    /// - Parameter prKeys: Every pull request it holds, the one it runs in first.
+    private func launchOnBranch(
+        prKey: String, runID: String, kind: SessionKind, agent: BranchAgent, config: Config, repository: RepositoryConfig,
+        worktrees: [URL], startHeads: [String: String], prKeys: [String]
+    ) async throws -> TerminalLaunch {
+        guard let home = worktrees.first else { throw RunError("There's no worktree to start the session in.") }
+        let worktree = SafeDirectory(home)
+        let access = Self.branchAccess(kind: kind, config: config, repository: repository, worktrees: worktrees)
+        let (permissions, denied) = (access.permissions, access.denied)
+        let files = try Self.writeAgentFiles(agent.adapter, access: access, into: worktrees)
 
         let secrets = await secrets(config)
         var redactor = Redactor()
@@ -1042,14 +1065,14 @@ public actor RunCoordinator {
         var launch = LaunchRequest(
             mode: .interactive, worktree: home.path, prompt: BranchSessionPrompt.initialPrompt(for: kind), model: agent.model,
             effort: settings.effort.value, context: settings.context.value, deniedCommands: denied, permissions: permissions,
-            extraArgs: agent.config.extraArgs, sessionID: sessionID, grok: grok
+            extraArgs: agent.config.extraArgs, sessionID: sessionID, grok: access.grok
         )
-        launch.unrestricted = unrestricted
+        launch.unrestricted = access.unrestricted
         let arguments = try agent.adapter.arguments(launch)
         let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: secrets, terminal: true)
 
         // Kept in the fix worktree, with everything else about the fix, and gone with it.
-        let folder = "\(WorktreeManager.scratch)/sessions/\(runID)"
+        let folder = Self.sessionFolder(runID)
         let record = LaunchRecord(
             agent: agent.kind, mode: .interactive, executable: agent.location.path, arguments: arguments, model: agent.model,
             effort: settings.effort.value, context: settings.context.value, deniedCommands: denied,
@@ -1059,6 +1082,11 @@ public actor RunCoordinator {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try worktree.write(redactor.redact(try encoder.encode(record)), to: "\(folder)/launch.json")
         try checkNotCancelled(prKey)
+        try await state.save(BranchSessionRecord(
+            id: runID, prKey: prKey, prKeys: prKeys, kind: kind, agent: agent.kind, sessionId: sessionID, model: agent.model,
+            effort: settings.effort.value, context: settings.context.value, worktrees: worktrees.map(\.path),
+            startedAt: dependencies.now()
+        ))
 
         sessions[prKey]?.worktree = home
         sessions[prKey]?.redactor = redactor
@@ -1069,6 +1097,124 @@ public actor RunCoordinator {
             runID: runID, prKey: prKey, executable: agent.location.path, arguments: arguments, environment: environment,
             directory: home, transcript: home.appending(path: "\(folder)/transcript.log"), redactor: redactor
         )
+    }
+
+    /// Continues a session on the branch in the worktrees it worked in, with the agent's own record of the conversation
+    /// and the permissions its kind has today. Only the newest on its pull request can be: a later one has since worked
+    /// on the branch.
+    public func resumeBranchSession(_ id: String) async throws -> TerminalLaunch {
+        guard let record = try await state.branchSession(id) else { throw RunError("That session is no longer known.") }
+        let adapter = AgentAdapters.adapter(for: record.agent)
+        guard let sessionID = record.sessionId else {
+            throw RunError("\(adapter.displayName) gave that session no id that PR Patrol could continue it by.")
+        }
+        guard try await state.branchSessions(prKey: record.prKey).first?.id == id else {
+            throw RunError("A later session has worked on this branch since. Continue that one instead.")
+        }
+        try reserve(record.prKey, runID: id, mode: .interactive)
+        sessions[record.prKey]?.kind = record.kind
+        for key in record.prKeys.dropFirst() {
+            if let existing = sessions[key] {
+                release(id)
+                let number = (try? await state.pr(key))?.number
+                throw RunError(
+                    "\(number.map { "#\($0)" } ?? "A pull request it holds") already has a session. End it before continuing this one.",
+                    activeRunID: existing.runID
+                )
+            }
+            var held = Session(runID: id, prKey: key, mode: .interactive, kind: record.kind)
+            held.heldBy = record.prKey
+            sessions[key] = held
+        }
+        emit(.changed)
+        do {
+            let target = try await target(record.prKey)
+            let worktrees = record.worktrees.map { URL(filePath: $0, directoryHint: .isDirectory) }
+            guard let home = worktrees.first, worktrees.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
+                throw RunError("The branch worktree it worked in is gone, so it can't be continued.")
+            }
+            let agentConfig = target.config.agents[record.agent]
+            let location = try await dependencies.discovery.preflight(record.agent, config: agentConfig)
+            let access = Self.branchAccess(kind: record.kind, config: target.config, repository: target.repository, worktrees: worktrees)
+            _ = try Self.writeAgentFiles(adapter, access: access, into: worktrees)
+            var launch = LaunchRequest(
+                mode: .interactive, worktree: home.path, model: record.model, effort: record.effort, context: record.context,
+                deniedCommands: access.denied, permissions: access.permissions, extraArgs: agentConfig.extraArgs, grok: access.grok
+            )
+            launch.unrestricted = access.unrestricted
+            let arguments = try adapter.resumeArguments(sessionID: sessionID, launch)
+            let secrets = await secrets(target.config)
+            var redactor = Redactor()
+            secrets.forEach { redactor.register(secret: $0) }
+            let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: secrets, terminal: true)
+            var startHeads: [String: String] = [:]
+            for key in record.prKeys {
+                if let pr = try await state.pr(key) { startHeads[key] = pr.headSha }
+            }
+            let folder = home.appending(path: Self.sessionFolder(id), directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try checkNotCancelled(record.prKey)
+
+            var resumed = record
+            resumed.status = .running
+            resumed.endedAt = nil
+            resumed.exitStatus = nil
+            try await state.save(resumed)
+            sessions[record.prKey]?.worktree = home
+            sessions[record.prKey]?.redactor = redactor
+            sessions[record.prKey]?.started = true
+            sessions[record.prKey]?.startHeads = startHeads
+            emit(.changed)
+            return TerminalLaunch(
+                runID: id, prKey: record.prKey, executable: location.path, arguments: arguments, environment: environment,
+                directory: home, transcript: folder.appending(path: "transcript.log"), redactor: redactor
+            )
+        } catch {
+            release(id)
+            emit(.changed)
+            throw error
+        }
+    }
+
+    /// Records the sessions on the branch that PR Patrol started before it kept records of them, from the files they
+    /// left in their worktrees, so that they can be found and the newest continued. Whether one ended or was cut short
+    /// can't be told, so each is recorded as ended.
+    /// - Returns: How many were recorded.
+    @discardableResult
+    public func recordLeftoverSessions() async -> Int {
+        guard let prs = try? await state.allPRs() else { return 0 }
+        let files = FileManager.default
+        var recorded = 0
+        for pr in prs {
+            let folder = dependencies.paths.fixWorktree(for: pr.ref).appending(path: "\(WorktreeManager.scratch)/sessions")
+            guard let names = try? files.contentsOfDirectory(atPath: folder.path) else { continue }
+            for name in names.sorted() where SessionKind.of(runID: name).isOnBranch {
+                do {
+                    guard try await state.branchSession(name) == nil else { continue }
+                } catch {
+                    continue
+                }
+                let launchFile = folder.appending(path: "\(name)/launch.json")
+                guard let data = try? Data(contentsOf: launchFile), let launch = try? JSONDecoder().decode(LaunchRecord.self, from: data) else {
+                    continue
+                }
+                func modified(_ url: URL) -> Date? { (try? files.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+                let started = modified(launchFile) ?? dependencies.now()
+                var record = BranchSessionRecord(
+                    id: name, prKey: pr.key, prKeys: [pr.key], kind: .of(runID: name), agent: launch.agent,
+                    sessionId: Self.sessionID(in: launch.arguments), model: launch.model, effort: launch.effort,
+                    context: launch.context, worktrees: [launch.workingDirectory], status: .ended, startedAt: started
+                )
+                record.endedAt = modified(folder.appending(path: "\(name)/transcript.log")) ?? started
+                if (try? await state.save(record)) != nil { recorded += 1 }
+            }
+        }
+        return recorded
+    }
+
+    /// The session id a launch line gave the agent, for the tools that take one at the start.
+    static func sessionID(in arguments: [String]) -> String? {
+        zip(arguments, arguments.dropFirst()).first { $0.0 == "--session-id" }?.1
     }
 
     // MARK: Fix Stack
@@ -1159,7 +1305,7 @@ public actor RunCoordinator {
         try SafeDirectory(worktrees[0]).write(Data(prompt.utf8), to: StackFixPrompt.path)
         return try await launchOnBranch(
             prKey: anchorKey, runID: runID, kind: .fixStack, agent: agent, config: config, repository: repository,
-            worktrees: worktrees, startHeads: startHeads
+            worktrees: worktrees, startHeads: startHeads, prKeys: prKeys
         )
     }
 
@@ -1376,6 +1522,7 @@ public actor RunCoordinator {
         guard let session = sessions.values.first(where: { $0.runID == runID }) else { return }
         if session.kind.isOnBranch {
             let held = sessions.values.filter { $0.runID == runID }.map(\.prKey)
+            try? await state.endBranchSession(runID, at: dependencies.now(), exitStatus: exitStatus.map(Int.init))
             release(runID)
             for key in held { await cleanUpIfClosed(key) }
             emit(.changed)

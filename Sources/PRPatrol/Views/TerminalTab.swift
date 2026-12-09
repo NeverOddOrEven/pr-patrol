@@ -5,6 +5,8 @@ struct TerminalTab: View {
     @Environment(AppModel.self) private var model
     let overview: PROverview
     @State private var latest: RunRecord?
+    /// The newest session on the branch, kept.
+    @State private var branchSession: BranchSessionRecord?
 
     private var prKey: String { overview.id }
 
@@ -48,6 +50,7 @@ struct TerminalTab: View {
         }
         .task(id: model.runsRevision) {
             latest = await model.runs(prKey: prKey).first
+            branchSession = await model.branchSessions(prKey: prKey).first
             if let latest { await model.loadFindings(runID: latest.id) }
         }
     }
@@ -167,6 +170,11 @@ struct TerminalTab: View {
             if let latest, latest.sessionId != nil, latest.endedAt != nil {
                 Button("Continue in Terminal") { model.continueInTerminal(runID: latest.id, prKey: prKey) }
                     .disabled(overview.pr.state != .open)
+            }
+            if let branchSession, model.canContinue(branchSession, newest: true) {
+                Button(branchSession.status == .interrupted ? "Continue Interrupted \(branchSession.kind.title)" : "Continue \(branchSession.kind.title)") {
+                    model.continueBranchSession(branchSession)
+                }
             }
         }
     }

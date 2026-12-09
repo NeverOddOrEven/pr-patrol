@@ -13,7 +13,10 @@ struct PRListView: View {
             if let error = model.configState.error {
                 ConfigErrorBanner(message: error)
             }
-            if case .sessions = model.sidebar { QueuePanel() }
+            if case .sessions = model.sidebar {
+                InterruptedPanel()
+                QueuePanel()
+            }
             List(items, selection: Binding(get: { selection }, set: { select($0) })) { overview in
                 let stack = model.stacks[overview.id]
                 PRRow(
