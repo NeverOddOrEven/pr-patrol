@@ -17,10 +17,14 @@ final class AppModel {
     /// Review threads on their way to being resolved on GitHub.
     var resolvingThreads: Set<String> = []
     let library: HarnessLibrary
-    var sidebar: SidebarItem = .needsAttention
+    var sidebar: SidebarItem = .needsAttention {
+        didSet { if let kept = sidebar.kept { UserDefaults.standard.set(kept, forKey: Self.sidebarKey) } }
+    }
     var selectedPR: String?
     var searchText = ""
-    var sort = PRSort.updated
+    var sort = PRSort.updated {
+        didSet { UserDefaults.standard.set(sort.rawValue, forKey: Self.sortKey) }
+    }
     /// The thread an Activity entry pointed at, for the Threads tab to scroll to.
     var focusedThread: String?
     @ObservationIgnored var restTask: Task<Void, Never>?
@@ -134,8 +138,19 @@ final class AppModel {
 
     /// Also settable for one launch with `-prpatrolHome <path>`.
     private static let homeKey = "prpatrolHome"
+    private static let sidebarKey = "prpatrolSidebar"
+    private static let sortKey = "prpatrolSort"
 
     var config: Config { configState.config }
+
+    /// Puts the sidebar and the sort back as they were when PR Patrol last quit. A repository that has since been
+    /// removed from the settings isn't gone to.
+    private func restoreView() {
+        if let raw = UserDefaults.standard.string(forKey: Self.sortKey), let saved = PRSort(rawValue: raw) { sort = saved }
+        guard let raw = UserDefaults.standard.string(forKey: Self.sidebarKey), let saved = SidebarItem(kept: raw) else { return }
+        if case .repository(let key, _) = saved, !config.repositories.contains(where: { RepoRef($0).key == key }) { return }
+        sidebar = saved
+    }
 
     /// The home folder, abbreviated, when it isn't the usual one.
     var homeLabel: String? {
@@ -159,6 +174,7 @@ final class AppModel {
         do {
             let state = try await store.start()
             configState = state
+            restoreView()
             await logger.log(.info, "PR Patrol started. Home: \(paths.root.path)")
             await report(state)
             let services = try await Services(paths: paths, configStore: store, logger: logger)

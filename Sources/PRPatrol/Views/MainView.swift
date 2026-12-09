@@ -9,6 +9,41 @@ enum SidebarItem: Hashable {
     case repository(key: String, name: String)
     case fromNotification(keys: [String])
 
+    /// How it is kept across launches. A list opened from a notification is a moment's, so it isn't kept.
+    var kept: String? {
+        switch self {
+        case .needsAttention: "needsAttention"
+        case .myPRs: "myPRs"
+        case .allEligible: "allEligible"
+        case .readyToApprove: "readyToApprove"
+        case .sessions: "sessions"
+        case .history: "history"
+        case .yourMove: "yourMove"
+        case .waitingOnOthers: "waitingOnOthers"
+        case .done: "done"
+        case .readyToPost: "readyToPost"
+        case .harnesses: "harnesses"
+        case .repository(let key, let name): "repository:\(key)|\(name)"
+        case .fromNotification: nil
+        }
+    }
+
+    init?(kept: String) {
+        let simple: [String: SidebarItem] = [
+            "needsAttention": .needsAttention, "myPRs": .myPRs, "allEligible": .allEligible, "readyToApprove": .readyToApprove,
+            "sessions": .sessions, "history": .history, "yourMove": .yourMove, "waitingOnOthers": .waitingOnOthers,
+            "done": .done, "readyToPost": .readyToPost, "harnesses": .harnesses,
+        ]
+        if let item = simple[kept] {
+            self = item
+        } else if kept.hasPrefix("repository:"), let bar = kept.firstIndex(of: "|") {
+            // The key has no bar in it; the name may.
+            self = .repository(key: String(kept[kept.index(kept.startIndex, offsetBy: 11)..<bar]), name: String(kept[kept.index(after: bar)...]))
+        } else {
+            return nil
+        }
+    }
+
     var title: String {
         switch self {
         case .needsAttention: "Needs Attention"
