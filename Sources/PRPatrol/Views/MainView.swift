@@ -192,6 +192,8 @@ struct MainView: View {
                 ContentUnavailableView("No pull request selected", systemImage: "arrow.triangle.pull")
             }
         }
+        // A copy run against another home, as for testing, says so, so it isn't taken for the real one.
+        .navigationSubtitle(model.homeLabel.map { "Home: \($0)" } ?? "")
         .onAppear { model.showMainWindow = { [openWindow] in openWindow(id: "main") } }
         .confirmationDialog(
             "This pull request already has a session.",

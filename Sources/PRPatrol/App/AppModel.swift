@@ -124,6 +124,12 @@ final class AppModel {
 
     var config: Config { configState.config }
 
+    /// The home folder, abbreviated, when it isn't the usual one.
+    var homeLabel: String? {
+        guard paths.root.standardizedFileURL.path != AppPaths.defaultRoot.standardizedFileURL.path else { return nil }
+        return (paths.root.path as NSString).abbreviatingWithTildeInPath
+    }
+
     init() {
         let root = UserDefaults.standard.string(forKey: Self.homeKey)
             .map { URL(filePath: $0, directoryHint: .isDirectory) } ?? AppPaths.defaultRoot

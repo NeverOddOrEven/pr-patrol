@@ -21,11 +21,15 @@ struct MenuBarList: View {
         let unseen = model.overviews.filter { !$0.unseen.isEmpty }
         let running = model.activeSessions
         let waiting = model.overviews.filter { $0.pendingRun != nil }
+        if let home = model.homeLabel {
+            Text("Home: \(home)")
+            Divider()
+        }
         if !running.isEmpty {
             Section("Running") {
                 ForEach(running) { session in
-                    if let overview = model.overviews.first(where: { $0.id == session.prKey }) {
-                        Button("\(overview.pr.repo)#\(String(overview.pr.number))  \(session.kind == .fix ? "fixing" : session.kind == .fixStack ? "fixing the stack" : session.kind == .rebase ? "rebasing" : session.kind == .blank ? "on its branch" : session.mode.rawValue)") {
+                    if session.heldBy == nil, let overview = model.overviews.first(where: { $0.id == session.prKey }) {
+                        Button("\(overview.pr.repo)#\(String(overview.pr.number))  \(session.kind == .review ? session.mode.rawValue : session.kind.title)") {
                             model.open(overview.id)
                         }
                     }

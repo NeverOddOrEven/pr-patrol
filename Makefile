@@ -34,7 +34,14 @@ build:
 test:
 	swift test
 
+# `open` brings forward a PR Patrol that is already running, whichever copy and home it is, rather than this build.
 run: build
+	@running="$$(pgrep -fl '/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)' || true)"; \
+	if [ -n "$$running" ]; then \
+		echo "PR Patrol is already running, so this build wouldn't open. Quit it first:"; \
+		echo "$$running"; \
+		exit 1; \
+	fi
 	open "$(APP)"
 
 install: build
