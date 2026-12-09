@@ -7,6 +7,7 @@ actor MockGitHub: GitHubClient {
     var pullRequests: [PullRequestSummary] = []
     var details: [Int: PullRequestDetail] = [:]
     var listError: GitHubError?
+    var detailError: GitHubError?
     var pendingReview: Int?
     func checkContentsAccess(in repo: RepoRef) throws {}
     var reviewErrors: [GitHubError] = []
@@ -50,6 +51,7 @@ actor MockGitHub: GitHubClient {
     func set(pullRequests: [PullRequestSummary]) { self.pullRequests = pullRequests }
     func set(detail: PullRequestDetail) { details[detail.number] = detail }
     func set(listError: GitHubError?) { self.listError = listError }
+    func set(detailError: GitHubError?) { self.detailError = detailError }
     func set(pendingReview: Int?) { self.pendingReview = pendingReview }
     func set(reviewErrors: [GitHubError]) { self.reviewErrors = reviewErrors }
     func set(resolveError: GitHubError?) { self.resolveError = resolveError }
@@ -83,8 +85,9 @@ actor MockGitHub: GitHubClient {
         return RepositorySnapshot(pullRequests: pullRequests)
     }
 
-    func pullRequestDetails(_ numbers: [Int], in repo: RepoRef) -> [PullRequestDetail] {
+    func pullRequestDetails(_ numbers: [Int], in repo: RepoRef) throws -> [PullRequestDetail] {
         detailRequests.append(numbers)
+        if let detailError { throw detailError }
         return numbers.map { details[$0] ?? PullRequestDetail(number: $0) }
     }
 

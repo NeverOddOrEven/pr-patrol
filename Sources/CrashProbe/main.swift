@@ -249,6 +249,9 @@ do {
         let recorded = await rig.runs.recordLeftoverSessions()
         print("recorded leftover sessions: \(recorded)")
         let posting = PostingService(paths: rig.paths, state: rig.state, config: rig.store, clients: rig.clients, mirrors: rig.mirrors)
+        for item in await posting.recoverInterruptedPosts() {
+            print("interrupted post found for \(item.runID): \(item.note)")
+        }
         let runs = try await rig.state.allRuns().sorted { $0.startedAt < $1.startedAt }
         for run in runs {
             guard options["pr"].map({ run.prKey.hasSuffix("#\($0)") || run.prKey.hasSuffix("/\($0)") }) ?? true else { continue }
@@ -256,6 +259,7 @@ do {
             print("run \(run.id) \(run.prKey) mode=\(run.mode.rawValue) postMode=\(run.postMode.rawValue)")
             print("  status=\(run.status.rawValue) closedAs=\(run.closedAs?.rawValue ?? "-") reviewId=\(run.reviewId.map(String.init) ?? "-") session=\(run.sessionId ?? "-")")
             print("  error=\(run.error ?? "-")")
+            print("  kept note=\(run.postNote ?? "-")")
             let ref = try need(try await rig.state.pr(run.prKey)).ref
             let folder = rig.paths.runDirectory(for: ref, runID: run.id)
             let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()

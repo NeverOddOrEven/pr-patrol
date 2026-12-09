@@ -70,7 +70,23 @@ extension AppModel {
     }
 
     /// After posting, which changed the pull request on GitHub.
+    /// Finds what a quit or crash left of a post, from GitHub's own copy, and says so. Nothing is sent.
+    func recoverPosts() async {
+        guard let services else { return }
+        let found = await services.posting.recoverInterruptedPosts()
+        guard !found.isEmpty else { return }
+        for item in found {
+            await services.logger.log(.warning, "\(item.runID): \(item.note)")
+            posts[item.runID, default: PostingState()].note = item.note
+            interruptedPosts.insert(item.runID)
+        }
+        runsRevision += 1
+        await reload()
+        for item in found where posts[item.runID]?.preview != nil { loadPreview(item.runID) }
+    }
+
     private func settled(_ runID: String, prKey: String, note text: String) async {
+        interruptedPosts.remove(runID)
         outcome(text, runID: runID)
         runsRevision += 1
         await reload()
@@ -199,6 +215,7 @@ extension AppModel {
             do {
                 if dismissing { try await posting.dismissAll(runID: runID, reason: nil) }
                 try await posting.closeWithoutPosting(runID: runID)
+                interruptedPosts.remove(runID)
                 outcome(
                     dismissing
                         ? "Closed without posting, and these findings won't be raised again unless the code they quote changes."

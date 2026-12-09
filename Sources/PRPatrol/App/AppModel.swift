@@ -58,6 +58,9 @@ final class AppModel {
     /// Findings banners someone dismissed, by run, with the digest of the findings shown then; new findings bring the
     /// banner back. Kept in the run's record too.
     var dismissedFindingsBanners: [String: String] = [:]
+    /// Runs whose post a quit or crash cut short, found at this start: their Post button says Finish Posting. What was
+    /// found is in the run's kept note, which outlasts this.
+    var interruptedPosts: Set<String> = []
     var headlessOutput: [String: RunOutput] = [:]
     /// Bumped whenever run records may have changed.
     var runsRevision = 0
@@ -167,6 +170,7 @@ final class AppModel {
         applySleepPolicy()
         await tidyWorktrees()
         await startPolling()
+        subscriptions.append(Task { [weak self] in await self?.recoverPosts() })
         subscriptions.append(Task { [weak self] in await self?.detectTools() })
         let states = await store.states()
         // Compared with what was last acted on: a control shows its new value before the save lands.

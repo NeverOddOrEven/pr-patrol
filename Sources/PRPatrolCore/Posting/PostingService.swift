@@ -177,6 +177,20 @@ public actor PostingService {
         var input: PostingInput
         var currentHead: String
         var hasPendingReview: Bool
+        /// What of this run's is already on GitHub, found by the markers it carries: whether or not it was recorded.
+        var landed: [Landed] = []
+        /// The review whose body says it is this run's summary, once it has been submitted.
+        var landedReviewID: Int?
+    }
+
+    /// A finding of the run found on GitHub.
+    struct Landed {
+        var fingerprint: String
+        var findingID: String
+        /// For an inline comment: it and its thread and line. Nil for one carried in a review's body.
+        var commentID: Int?
+        var threadID: String?
+        var line: Int?
     }
 
     private func gather(_ runID: String, triage: Triage) async throws -> Gathered {
@@ -233,13 +247,34 @@ public actor PostingService {
 
         var sent = Set(records.filter { $0.runId == runID && [.posted, .overflow].contains($0.status) }.map(\.fingerprint))
         // GitHub's copy is consulted too, in case a post succeeded but was never recorded.
-        let bodies = detail.reviews.filter { $0.author.caseInsensitiveCompare(viewer) == .orderedSame }.map(\.body)
-            + detail.threads.compactMap { thread in
-                thread.comments.first.flatMap { $0.author.caseInsensitiveCompare(viewer) == .orderedSame ? $0.body : nil }
+        let viewerReviews = detail.reviews.filter { $0.author.caseInsensitiveCompare(viewer) == .orderedSame }
+        let viewerThreads = detail.threads.compactMap { thread -> (thread: ReviewThread, first: ThreadComment)? in
+            guard let first = thread.comments.first, first.author.caseInsensitiveCompare(viewer) == .orderedSame else { return nil }
+            return (thread, first)
+        }
+        let bodies = viewerReviews.map(\.body) + viewerThreads.map(\.first.body)
+        var landed: [Landed] = []
+        func isFinding(_ marker: Marker) -> Bool {
+            marker.runID == runID && !marker.fingerprint.isEmpty && marker.findingID != PostingPlanner.fixedMarkerID
+                && marker.findingID != PostingPlanner.summaryMarkerID
+        }
+        for review in viewerReviews {
+            for marker in Marker.all(review.body) where isFinding(marker) {
+                landed.append(Landed(fingerprint: marker.fingerprint, findingID: marker.findingID))
             }
+        }
+        for (thread, first) in viewerThreads {
+            for marker in Marker.all(first.body) where isFinding(marker) {
+                landed.append(Landed(
+                    fingerprint: marker.fingerprint, findingID: marker.findingID, commentID: first.databaseId,
+                    threadID: thread.id, line: thread.line
+                ))
+            }
+        }
         for marker in bodies.flatMap(Marker.all) where marker.runID == runID && !marker.fingerprint.isEmpty {
             if marker.findingID != PostingPlanner.fixedMarkerID { sent.insert(marker.fingerprint) }
         }
+        let landedReviewID = viewerReviews.first { Marker.all($0.body).contains { $0.runID == runID && $0.findingID == PostingPlanner.summaryMarkerID } }?.databaseId
 
         // Only for someone else's pull request: the brief questions its description.
         let brief = pr.isMine ? nil : artifacts.briefData.flatMap { try? BriefParser.parse($0) }
@@ -263,7 +298,7 @@ public actor PostingService {
         input.postedBrief = BriefPosting.posted(in: detail.reviews.filter { $0.author.caseInsensitiveCompare(viewer) == .orderedSame }.map(\.body))
         return Gathered(
             run: run, pr: pr, client: client, viewer: viewer, artifacts: artifacts, input: input,
-            currentHead: fetched.headSha, hasPendingReview: pending
+            currentHead: fetched.headSha, hasPendingReview: pending, landed: landed, landedReviewID: landedReviewID
         )
     }
 
@@ -375,6 +410,10 @@ public actor PostingService {
     public func preview(runID: String, triage: Triage = Triage()) async throws -> PostingPreview {
         let gathered = try await gather(runID, triage: triage)
         let result = preview(gathered)
+        // A review that is on GitHub and was never recorded would leave "Findings waiting" and nothing to click.
+        if !busy.contains(gathered.pr.key) {
+            try? await reconcileLanded(gathered, plan: result.plan, resuming: false)
+        }
         // Once something has been sent, `payload.json` records that instead.
         if !busy.contains(gathered.pr.key),
            (try? SafeDirectory(gathered.artifacts.directory).read("posted.json", limit: 10_000_000)) == nil {
@@ -408,6 +447,32 @@ public actor PostingService {
             if gathered.hasPendingReview { throw PostingError.pendingReview }
         }
 
+        // Whatever an earlier post left on GitHub without recording it is recorded first.
+        let resuming = try await state.postJournal(runID: runID) != nil
+        try await reconcileLanded(gathered, plan: plan, resuming: resuming)
+        guard review != nil || !replies.isEmpty else {
+            let result = try await deliver(gathered, plan: plan, options: options, review: nil, replies: [])
+            try? await state.endPost(runID: runID)
+            return result
+        }
+        try await state.beginPost(PostJournalRecord(
+            runId: runID, prKey: prKey, startedAt: now(), sendsReview: review != nil, repliesPlanned: replies.count
+        ))
+        do {
+            let result = try await deliver(gathered, plan: plan, options: options, review: review, replies: replies)
+            try? await state.endPost(runID: runID)
+            return result
+        } catch {
+            // Failing with an answer left nothing half done that a quit did.
+            try? await state.endPost(runID: runID)
+            throw error
+        }
+    }
+
+    private func deliver(
+        _ gathered: Gathered, plan: PostingPlan, options: PostingOptions, review: ReviewRequest?, replies: [PlannedReply]
+    ) async throws -> PostingResult {
+        let runID = gathered.run.id
         var result = PostingResult()
         result.heldReplies = options.sendReplies ? 0 : plan.replies.count
         var findings = plan.findings
@@ -436,6 +501,7 @@ public actor PostingService {
                 brief = PostingPlanner.markingOmitted(plan.brief, from: plan.fallback!, runID: gathered.run.id)
                 result.fromBrief = brief.count(where: \.isSent)
             }
+            try? await state.advancePost(runID: runID, stage: .reviewSent, reviewID: created.databaseId)
             let omitted = findings.count { $0.placement == .skipped(.noRoom) }
             if omitted > 0 { result.warnings.append("Some findings (\(omitted)) didn't fit in this review. Post again to send them.") }
             let briefOmitted = brief.count { $0.skipped == .noRoom }
@@ -450,7 +516,8 @@ public actor PostingService {
         let reviewDealtWith = options.sendReview || plan.review == nil
         // Held replies and nothing else is not yet a post.
         let settled = result.reviewID != nil || result.heldReplies == 0
-        try await record(findings, gathered: gathered, reviewID: result.reviewID, reviewDealtWith: reviewDealtWith, settled: settled)
+        try await record(findings, gathered: gathered, reviewID: result.reviewID ?? gathered.landedReviewID, reviewDealtWith: reviewDealtWith, settled: settled)
+        try? await state.advancePost(runID: runID, stage: .recorded)
         if let reviewID = result.reviewID {
             do {
                 try await link(gathered, reviewID: reviewID)
@@ -460,7 +527,7 @@ public actor PostingService {
         }
         await send(replies, gathered: gathered, into: &result, sent: &sent, resolved: &resolved)
         do {
-            try await recordDeferrals(findings, replies: replies, sent: sent, gathered: gathered, reviewID: result.reviewID)
+            try await recordDeferrals(findings, replies: replies, sent: sent, gathered: gathered, reviewWent: result.reviewID != nil)
         } catch {
             result.warnings.append("Posted, but couldn't note what waits for later in the stack: \(error.localizedDescription)")
         }
@@ -477,6 +544,127 @@ public actor PostingService {
             }
         }
         return result
+    }
+
+    // MARK: A post that a quit or crash cut short
+
+    /// Records what of a run's findings is already on GitHub without being recorded here, from GitHub's own copy: a
+    /// quit or crash after GitHub took the review, or an answer that never came, leaves exactly that. Nothing is sent
+    /// to GitHub. The run counts as posted, as it would had the post finished.
+    /// - Parameter resuming: Whether an earlier post of this run was cut short, so that what it didn't get to note
+    ///   about fixes later in the stack is noted now.
+    /// - Returns: The findings recorded now, placed as they were on GitHub.
+    @discardableResult
+    private func reconcileLanded(_ gathered: Gathered, plan: PostingPlan, resuming: Bool) async throws -> [PlannedFinding] {
+        let run = gathered.run
+        let records = try await state.findings(runID: run.id)
+        func recorded(_ item: PlannedFinding) -> Bool {
+            records.contains { $0.findingId == item.finding.id && $0.fingerprint == item.fingerprint && [.posted, .overflow].contains($0.status) }
+        }
+        var recovered: [PlannedFinding] = []
+        var rows: [FindingRecord] = []
+        for item in plan.findings where item.placement == .skipped(.alreadyPosted) && !recorded(item) {
+            guard let found = gathered.landed.first(where: {
+                $0.fingerprint == item.fingerprint && $0.findingID == Marker.sanitize(item.finding.id)
+            }) else { continue }
+            var placed = item
+            placed.placement = found.threadID == nil ? .body(.outsideDiff) : .inline
+            recovered.append(placed)
+            rows.append(FindingRecord(
+                runId: run.id, findingId: item.finding.id, prKey: gathered.pr.key, fingerprint: item.fingerprint,
+                path: item.finding.path, requestedLine: item.finding.line,
+                postedLine: found.threadID == nil ? nil : found.line ?? item.line, anchorCorrected: item.anchor?.corrected == true,
+                severity: item.finding.severity, category: item.finding.category, quote: item.finding.quote,
+                status: found.threadID == nil ? .overflow : .posted, commentId: found.commentID, threadId: found.threadID
+            ))
+            if let thread = found.threadID {
+                try await state.save(ThreadRecord(threadId: thread, prKey: gathered.pr.key, origin: .prpatrol, isResolved: false))
+            }
+        }
+        // Findings noted as posted while the post was cut short before it noted what waits for later in the stack.
+        let resumed = resuming ? plan.findings.filter { $0.placement == .skipped(.alreadyPosted) && recorded($0) } : []
+        // A review that carried only a summary has no finding to show it landed, only its own marker.
+        let journal = try await state.postJournal(runID: run.id)
+        let summaryOnly = resuming && journal?.sendsReview == true && gathered.landedReviewID != nil
+            && run.reviewId == nil && run.closedAs == nil && recovered.isEmpty
+        guard !recovered.isEmpty || !resumed.isEmpty || summaryOnly else { return [] }
+        try await state.save(rows)
+        if !recovered.isEmpty || summaryOnly, journal?.sendsReview != false {
+            try await state.modifyRun(run.id) {
+                $0.reviewId = gathered.landedReviewID ?? $0.reviewId
+                $0.status = .posted
+                $0.error = nil
+            }
+            try await state.markReviewed(runID: run.id, closedAs: .posted)
+            await pin(gathered.pr.ref, sha: run.headSha)
+            var entries = (try? gathered.artifacts.read([PostedEntry].self, from: "posted.json")) ?? []
+            entries.append(PostedEntry(
+                postedAt: now(), reviewID: gathered.landedReviewID, reviewURL: nil, pending: gathered.landedReviewID == nil,
+                replies: [], resolved: [],
+                warnings: ["Recorded afterwards from what is on GitHub: PR Patrol quit before it could note this post."]
+            ))
+            try? gathered.artifacts.write(entries, to: "posted.json")
+        }
+        // Noted with the stack context the run had; a failure here is the next click's to retry.
+        var placed = recovered
+        for item in resumed {
+            var item = item
+            item.placement = .inline
+            placed.append(item)
+        }
+        try? await recordDeferrals(placed, replies: [], sent: [], gathered: gathered, reviewWent: true)
+        return recovered
+    }
+
+    /// What an interrupted post of a run left: said in a sentence, with what to do about it.
+    public struct InterruptedPost: Equatable, Sendable {
+        public var runID: String
+        public var prKey: String
+        public var note: String
+    }
+
+    /// Finds the posts a quit or crash cut short, records what reached GitHub, and says what is left for a click. Posts
+    /// whose pull request can't be read now stay for the next time. Nothing is sent to GitHub.
+    public func recoverInterruptedPosts() async -> [InterruptedPost] {
+        var found: [InterruptedPost] = []
+        for journal in (try? await state.interruptedPosts()) ?? [] {
+            guard busy.insert(journal.prKey).inserted else { continue }
+            defer { busy.remove(journal.prKey) }
+            guard (try? await state.run(journal.runId)) != nil else {
+                try? await state.endPost(runID: journal.runId)
+                continue
+            }
+            do {
+                let gathered = try await gather(journal.runId, triage: (try? await state.triage(runID: journal.runId)) ?? Triage())
+                let plan = PostingPlanner.plan(gathered.input)
+                let recovered = try await reconcileLanded(gathered, plan: plan, resuming: true)
+                let replies = plan.replies.count
+                var parts: [String] = []
+                if journal.sendsReview {
+                    parts.append(recovered.isEmpty && plan.review != nil
+                        ? "PR Patrol quit while posting these findings, before they reached GitHub, so nothing was sent."
+                        : "PR Patrol quit while posting these findings. They had reached GitHub, and are recorded now.")
+                } else {
+                    parts.append("PR Patrol quit while sending replies.")
+                }
+                if replies > 0 {
+                    parts.append("\(replies == 1 ? "1 reply" : "\(replies) replies") to fixed threads \(replies == 1 ? "wasn't" : "weren't") sent.")
+                }
+                if recovered.isEmpty ? plan.review != nil || replies > 0 : replies > 0 { parts.append("Post sends what is left.") }
+                let note = parts.joined(separator: " ")
+                try? await state.notePosting(runID: journal.runId, note, at: now())
+                try? await state.endPost(runID: journal.runId)
+                found.append(InterruptedPost(runID: journal.runId, prKey: journal.prKey, note: note))
+            } catch PostingError.unavailable {
+                // The run can't be posted from any more, so there is nothing for a journal to wait for. What did reach
+                // GitHub is still found by its markers if the run comes back.
+                try? await state.endPost(runID: journal.runId)
+            } catch {
+                // Left as it is: the next attempt reads GitHub again.
+                continue
+            }
+        }
+        return found
     }
 
     private func record(
@@ -517,7 +705,7 @@ public actor PostingService {
     /// Notes each finding sent as fixed later in the stack, and each thread told so, with what the pull request above
     /// does to the file, so a poll can tell when that fix goes.
     private func recordDeferrals(
-        _ findings: [PlannedFinding], replies: [PlannedReply], sent: [PostedEntry.Reply], gathered: Gathered, reviewID: Int?
+        _ findings: [PlannedFinding], replies: [PlannedReply], sent: [PostedEntry.Reply], gathered: Gathered, reviewWent: Bool
     ) async throws {
         guard let stack = gathered.input.stack else { return }
         let pr = gathered.pr
@@ -539,7 +727,7 @@ public actor PostingService {
                 laterKey: laterKey, laterNumber: number, laterHeadSha: head, laterDigest: digest, createdAt: now()
             )
         }
-        if reviewID != nil {
+        if reviewWent {
             for item in findings {
                 guard let later = item.later else { continue }
                 switch item.placement {
@@ -580,6 +768,7 @@ public actor PostingService {
             throw PostingError.unavailable("Only a run with findings waiting can be closed this way.")
         }
         try await state.markReviewed(runID: runID, closedAs: .nothingToPost, status: .finished)
+        try? await state.endPost(runID: runID)
         if let pr = try await state.pr(run.prKey) { await pin(pr.ref, sha: run.headSha) }
     }
 

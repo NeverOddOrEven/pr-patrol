@@ -289,6 +289,19 @@ public actor StateStore {
                 $0.add(column: "bannerDismissed", .text)
             }
         }
+        // A post that has begun and not ended, so that one a quit or crash cut short can be told afterwards.
+        migrator.registerMigration("v20") { db in
+            try db.create(table: "postJournal") { table in
+                table.column("runId", .text).primaryKey()
+                table.column("prKey", .text).notNull()
+                table.column("startedAt", .datetime).notNull()
+                table.column("stage", .text).notNull()
+                table.column("sendsReview", .boolean).notNull()
+                table.column("reviewId", .integer)
+                table.column("repliesPlanned", .integer).notNull()
+                table.column("repliesDone", .integer).notNull()
+            }
+        }
         return migrator
     }
 
@@ -670,6 +683,7 @@ public actor StateStore {
             try db.execute(sql: "DELETE FROM findings WHERE runId = ? AND status != 'posted'", arguments: [id])
             try db.execute(sql: "DELETE FROM triage WHERE runId = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM briefViews WHERE runId = ?", arguments: [id])
+            try db.execute(sql: "DELETE FROM postJournal WHERE runId = ?", arguments: [id])
             // What it held can't be posted without it. What was posted stays known.
             try db.execute(
                 sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE runId = ? AND status = ?",

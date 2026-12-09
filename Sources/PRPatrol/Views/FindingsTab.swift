@@ -120,7 +120,8 @@ struct FindingsTab: View {
                             + "Submit your pending review first."
                             + (preview.headMoved ? " The pull request has moved since this review." : ""))
                 } else {
-                    Button(run.postMode == .triage ? "Post Selected" : run.postMode == .pending ? "Create Pending Review" : "Post") {
+                    Button(model.interruptedPosts.contains(run.id) ? "Finish Posting"
+                        : run.postMode == .triage ? "Post Selected" : run.postMode == .pending ? "Create Pending Review" : "Post") {
                         model.post(run.id)
                     }
                     .buttonStyle(.borderedProminent)
