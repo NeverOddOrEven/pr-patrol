@@ -52,7 +52,7 @@ struct LiveWriteTests {
         let repo = RepoRef(await store.current.config.repositories[0])
         let key = PRRef(repo: repo, number: number).key
         let id = try await coordinator.start(RunRequest(
-            prKey: key, harnessID: "single", overrides: SettingsOverride(mode: .headless, postMode: mode)
+            prKey: key, harnessID: "single", overrides: SettingsOverride(mode: .headless, postMode: mode), attended: false
         )).runID
         var run = try #require(try await state.run(id))
         while run.endedAt == nil {

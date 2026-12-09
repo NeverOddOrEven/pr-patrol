@@ -96,6 +96,11 @@ final class AppModel {
     /// Pull requests whose split has pull requests still to create, by key.
     var splitPending: [String: Bool] = [:]
     var queuedRuns: [QueuedRun] = []
+    /// Reviews of a batch waiting for a terminal, next first: a batch opens `maxConcurrent` at a time. The queue is only
+    /// clicks not yet acted on, so it isn't kept across a quit.
+    var reviewQueue: [RunRequest] = []
+    /// Pull requests whose queued review is being started.
+    var startingQueued: Set<String> = []
     /// Pull requests found to have a pending review of mine when a review started.
     var pendingReviewWarnings: Set<String> = []
     var fixItRequest: FixItRequest?

@@ -82,7 +82,7 @@ struct RunWorld {
     }
 
     func headless(_ number: Int = 1) async throws -> String {
-        try await coordinator.start(RunRequest(prKey: key(number), overrides: SettingsOverride(mode: .headless))).runID
+        try await coordinator.start(RunRequest(prKey: key(number), overrides: SettingsOverride(mode: .headless), attended: false)).runID
     }
 
     func wait(_ runID: String, until done: @Sendable (RunRecord) -> Bool = { $0.endedAt != nil }) async throws -> RunRecord {
@@ -218,7 +218,7 @@ private func contents(_ url: URL) -> String {
     @Test func reviewingAgainKeepsWhatTheRunUsed() async throws {
         let world = try await RunWorld()
         let id = try await world.coordinator.start(RunRequest(
-            prKey: world.key(), overrides: SettingsOverride(mode: .headless, postMode: .triage)
+            prKey: world.key(), overrides: SettingsOverride(mode: .headless, postMode: .triage), attended: false
         )).runID
         let run = try await world.wait(id)
         try await world.idle()
@@ -256,7 +256,7 @@ private func contents(_ url: URL) -> String {
 
     @Test func aBriefSwitchedOffIsNeitherAskedForNorWatched() async throws {
         let world = try await RunWorld()
-        let request = RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless), brief: false)
+        let request = RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless), brief: false, attended: false)
         let id = try await world.coordinator.start(request).runID
         let run = try await world.wait(id)
         try await world.idle()
@@ -269,7 +269,7 @@ private func contents(_ url: URL) -> String {
     @Test func aRecheckWritesNoBriefEvenWhenOneIsChosen() async throws {
         let world = try await RunWorld()
         let request = RunRequest(
-            prKey: world.key(), harnessID: HarnessTemplate.recheckID, overrides: SettingsOverride(mode: .headless), brief: true
+            prKey: world.key(), harnessID: HarnessTemplate.recheckID, overrides: SettingsOverride(mode: .headless), brief: true, attended: false
         )
         let id = try await world.coordinator.start(request).runID
         let run = try await world.wait(id)
@@ -408,6 +408,27 @@ private func contents(_ url: URL) -> String {
         #expect(try await world.state.runs(prKey: world.key()).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: world.remote.paths.worktree(for: ref).path))
         #expect(!FileManager.default.fileExists(atPath: world.remote.paths.runDirectory(for: ref, runID: second.id).deletingLastPathComponent().path))
+    }
+
+    @Test func aReviewTheUserStartsIsAlwaysInATerminal() async throws {
+        let world = try await RunWorld(prs: [1, 2])
+        try await world.config.update { $0.review.mode = .headless }
+        guard case .terminal(let launch) = try await world.coordinator.start(RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless))) else {
+            Issue.record("a review the user started ran in the background")
+            return
+        }
+        #expect(try await world.state.run(launch.runID)?.mode == .interactive)
+        await world.coordinator.terminalEnded(runID: launch.runID, exitStatus: 0)
+
+        let id = try await world.headless(2)
+        let headless = try await world.wait(id)
+        try await world.idle()
+        #expect(headless.mode == .headless)
+        guard case .terminal(let again) = try await world.coordinator.start(RunRequest(repeating: headless)) else {
+            Issue.record("reviewing a headless run again ran in the background")
+            return
+        }
+        #expect(try await world.state.run(again.runID)?.mode == .interactive)
     }
 
     @Test func aRunThatIsStillGoingCantBeDeleted() async throws {

@@ -261,6 +261,10 @@ public actor StateStore {
                 table.column("settledAt", .datetime)
             }
         }
+        // v17 is the House Standards plan's.
+        migrator.registerMigration("v18") { db in
+            try db.alter(table: "runs") { $0.add(column: "sessionGroup", .text) }
+        }
         return migrator
     }
 
@@ -547,6 +551,11 @@ public actor StateStore {
 
     public func run(_ id: String) throws -> RunRecord? {
         try database.read { try RunRecord.fetchOne($0, key: id) }
+    }
+
+    /// The runs of one Review Stack session, in the order they started.
+    public func runs(sessionGroup: String) throws -> [RunRecord] {
+        try database.read { try RunRecord.filter(Column("sessionGroup") == sessionGroup).order(Column("startedAt"), Column("id")).fetchAll($0) }
     }
 
     public func runs(prKey: String) throws -> [RunRecord] {

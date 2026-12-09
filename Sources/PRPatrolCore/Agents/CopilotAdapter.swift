@@ -77,7 +77,8 @@ public struct CopilotAdapter: AgentAdapter {
         case .standard:
             arguments = ["--allow-all-tools"]
         case .restricted:
-            let rules = (permissions.allowedCommands + ["mv"]).map(Self.shellRule) + ["write(\(permissions.scratch(in: request.worktree))/**)"]
+            let rules = (permissions.allowedCommands + ["mv"]).map(Self.shellRule)
+                + ([request.worktree] + permissions.otherWorktrees).map { "write(\(permissions.scratch(in: $0))/**)" }
             arguments = rules.flatMap { ["--allow-tool", $0] }
         }
         // The built-in MCP servers include GitHub's, signed in as the user; only PR Patrol talks to GitHub.

@@ -79,12 +79,13 @@ private func pr(head: String, state: PullRequestState = .open) -> PRRecord {
 }
 
 @Suite struct BatchTests {
-    @Test func aBatchRunsInTheBackgroundAndHoldsItsFindingsByDefault() {
+    @Test func aBatchReviewsEachInATerminalAndHoldsItsFindingsByDefault() {
         let batch = BatchReview(prKeys: ["a#1", "b#2", "a#1"], harnessID: "deep-review")
         #expect(batch.prKeys == ["a#1", "b#2"])
         #expect(batch.requests.map(\.prKey) == ["a#1", "b#2"])
         for request in batch.requests {
-            #expect(request.overrides.mode == .headless)
+            #expect(request.attended)
+            #expect(request.overrides.mode == nil)
             #expect(request.overrides.postMode == .triage)
             #expect(request.harnessID == "deep-review")
         }
@@ -97,7 +98,10 @@ private func pr(head: String, state: PullRequestState = .open) -> PRRecord {
             paths: world.remote.paths, state: world.state, config: world.config,
             clients: MockClients(mock: world.github), mirrors: world.remote.mirrors
         )
-        let request = try #require(BatchReview(prKeys: [world.key(1)]).requests.first)
+        var request = try #require(BatchReview(prKeys: [world.key(1)]).requests.first)
+        // Headless here only so that the fake agent's findings are judged when it exits.
+        request.attended = false
+        request.overrides.mode = .headless
         let id = try await world.coordinator.start(request).runID
         _ = try await world.wait(id)
         try await world.idle()

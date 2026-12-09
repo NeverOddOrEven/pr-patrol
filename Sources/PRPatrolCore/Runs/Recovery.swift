@@ -57,7 +57,8 @@ public enum LogTail {
     }
 }
 
-/// Reviews of several pull requests at once. They run in the background and, unless this is changed, post nothing on their own.
+/// Reviews of several pull requests, each in a terminal of its own, a few at a time. Unless this is changed, they post
+/// nothing on their own.
 public struct BatchReview: Equatable, Sendable {
     public var prKeys: [String]
     public var harnessID: String?
@@ -80,7 +81,7 @@ public struct BatchReview: Equatable, Sendable {
     public var requests: [RunRequest] {
         prKeys.map {
             RunRequest(
-                prKey: $0, harnessID: harnessID, overrides: SettingsOverride(agent: agent, mode: .headless, postMode: postMode),
+                prKey: $0, harnessID: harnessID, overrides: SettingsOverride(agent: agent, postMode: postMode),
                 stackAware: stackAware
             )
         }

@@ -40,8 +40,8 @@ extension AppModel {
         activeSessions.first { $0.prKey == prKey }
     }
 
-    /// Sessions running, counting a Fix Stack session once however many pull requests it holds.
-    var sessionCount: Int { Set(activeSessions.map(\.runID)).count }
+    /// Sessions running, counting a Fix Stack or Review Stack session once however many pull requests it holds.
+    var sessionCount: Int { activeSessions.filter { $0.heldBy == nil }.count }
 
     func follow(_ runs: RunCoordinator) async {
         let updates = await runs.updates()
@@ -60,6 +60,7 @@ extension AppModel {
                     for session in ended where session.kind.carriesTheStack { followUpTheStack(after: session) }
                     for session in ended where session.kind == .split { splitEnded(session) }
                     queuedRuns = await runs.queue()
+                    startQueuedReviews()
                     applySleepPolicy()
                     runsRevision += 1
                     await reload()
@@ -143,7 +144,7 @@ extension AppModel {
         }
     }
 
-    private func host(_ launch: TerminalLaunch) async {
+    func host(_ launch: TerminalLaunch) async {
         guard let runs = services?.runs else { return }
         do {
             terminals.close(launch.prKey)
@@ -253,6 +254,32 @@ extension AppModel {
         stackFixRequest = StackFixRequest(plan: plan)
     }
 
+    /// Opens one session that reviews the chosen members of a stack from the bottom up, shown on the lowest.
+    func reviewStack(_ prKeys: [String], harness: String?, agent: AgentKind?, postMode: PostMode) {
+        guard let runs = services?.runs, let anchor = prKeys.first else { return }
+        selectedPR = anchor
+        showPullRequests()
+        detailTab = .terminal
+        preparing.formUnion(prKeys)
+        let requests = prKeys.map {
+            // Review Stack says each review is shown the stack, whatever the repository's own setting.
+            RunRequest(prKey: $0, harnessID: harness, overrides: SettingsOverride(agent: agent, postMode: postMode), stackAware: true)
+        }
+        Task {
+            defer {
+                preparing.subtract(prKeys)
+                runsRevision += 1
+            }
+            do {
+                await host(try await runs.startReviewStack(requests))
+                for key in prKeys { checkPendingReview(key) }
+            } catch is CancellationError {
+            } catch {
+                await fail("Couldn't start the Review Stack session: \(error.localizedDescription)")
+            }
+        }
+    }
+
     /// Opens one session that fixes the open feedback on the chosen members of a stack, shown on the lowest.
     func fixStack(_ prKeys: [String], overrides: SettingsOverride = SettingsOverride()) {
         guard let runs = services?.runs, let anchor = prKeys.first else { return }
@@ -352,7 +379,10 @@ extension AppModel {
         Task {
             defer { preparing.remove(prKey) }
             do {
-                await host(try await runs.resume(runID: runID))
+                let launch = try await runs.resume(runID: runID)
+                await host(launch)
+                // A run of a Review Stack session continues in the terminal of the one it ran in.
+                selectedPR = launch.prKey
             } catch {
                 await fail("Couldn't continue the session: \(error.localizedDescription)")
             }

@@ -54,7 +54,8 @@ private struct GeneralSettings: View {
         }
         LaunchAtLogin()
         Section("Review defaults") {
-            EnumPicker("Mode", selection: model.binding(\.review.mode))
+            EnumPicker("Mode of automatic reviews", selection: model.binding(\.review.mode))
+                .help("Reviews you start always open a terminal. This is for reviews PR Patrol starts on its own.")
             EnumPicker("Post mode", selection: model.binding(\.review.postMode))
             EnumPicker("Interactive posting", selection: model.binding(\.review.interactivePost))
             EnumPicker("Minimum severity", selection: model.binding(\.review.minSeverity))

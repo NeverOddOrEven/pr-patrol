@@ -188,6 +188,9 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var claimsNotFound: Int?
     public var claimsPartial: Int?
     public var splitProposed: Bool?
+    /// For a review in a Review Stack session: the run id of the member whose worktree the agent ran in. Every member's
+    /// run carries it, that one's included, so that continuing any of them continues the whole session.
+    public var sessionGroup: String?
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus

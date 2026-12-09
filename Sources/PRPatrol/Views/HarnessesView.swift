@@ -286,6 +286,7 @@ private struct HarnessEditor: View {
                         ForEach(SessionMode.allCases, id: \.self) { Text($0.rawValue).tag(SessionMode?.some($0)) }
                     }
                     .labelsHidden()
+                    .help("For reviews PR Patrol starts on its own. Reviews you start always open a terminal.")
                 }
                 GridRow {
                     Text("Model")

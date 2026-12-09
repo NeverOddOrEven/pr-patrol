@@ -67,8 +67,8 @@ struct BatchSheet: View {
         let count = reviewed.count
         let what = count == 1 ? "1 pull request" : "\(count) pull requests"
         return request.isStack
-            ? "\(what) in this stack will be reviewed in the background, a few at a time. Each review is shown the pull requests stacked above it."
-            : "\(what) will be reviewed in the background, a few at a time."
+            ? "\(what) in this stack will be reviewed in one session, in a terminal, from the bottom up. Each is reviewed for its own changes, with its own findings, and is shown the pull requests stacked above it."
+            : "\(what) will each be reviewed in a terminal of its own, \(model.config.review.maxConcurrent) at a time; the rest wait their turn."
     }
 
     private func title(_ key: String) -> String {
@@ -87,14 +87,15 @@ struct BatchSheet: View {
                 Picker("Tool", selection: Binding(get: { agent ?? defaultAgent }, set: { agent = $0 })) {
                     ForEach(model.toolChoices(selected: agent ?? defaultAgent), id: \.self) { Text(model.toolLabel($0)).tag($0) }
                 }
-                Picker("When they finish", selection: $postMode) {
+                Picker("When findings are written", selection: $postMode) {
                     Text("Hold findings for me to pick (triage)").tag(PostMode.triage)
                     Text("Create a pending review (pending)").tag(PostMode.pending)
-                    Text("Post a review straight away (comment)").tag(PostMode.comment)
+                    Text("Post a review (comment)").tag(PostMode.comment)
                 }
             }
-            if postMode == .comment {
-                Text("Findings will be posted to GitHub without you reading them first.").foregroundStyle(.orange)
+            if postMode == .comment, model.config.review.interactivePost == .auto {
+                Text("Interactive posting is automatic, so findings will be posted to GitHub as soon as they are written.")
+                    .foregroundStyle(.orange)
             }
             if request.isStack {
                 Section {
@@ -143,13 +144,15 @@ struct BatchSheet: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button(reviewed.count == 1 ? "Review" : "Review \(reviewed.count)") {
                     dismiss()
-                    model.reviewBatch(BatchReview(
-                        prKeys: reviewed, harnessID: harnessID.isEmpty ? nil : harnessID, agent: agent, postMode: postMode,
-                        // Review Stack says each review is shown the stack, whatever the repository's own setting.
-                        stackAware: request.isStack ? true : nil
-                    ))
+                    let harness = harnessID.isEmpty ? nil : harnessID
+                    if request.isStack {
+                        model.reviewStack(reviewed, harness: harness, agent: agent, postMode: postMode)
+                    } else {
+                        model.reviewBatch(BatchReview(prKeys: reviewed, harnessID: harness, agent: agent, postMode: postMode))
+                    }
                 }
-                .disabled(reviewed.isEmpty)
+                .disabled(reviewed.isEmpty || (request.isStack && reviewed.contains { model.hasSession($0) }))
+                .help(request.isStack && reviewed.contains { model.hasSession($0) } ? "A chosen pull request already has a session. End it first." : "")
             }
         }
     }
@@ -231,11 +234,28 @@ struct StackFixSheet: View {
     }
 }
 
-/// The headless runs waiting for a free place, in order.
+/// The reviews waiting for a terminal, then the headless runs waiting for a free place, each in order.
 struct QueuePanel: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if !model.reviewQueue.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Waiting for a terminal").font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(Array(model.reviewQueue.enumerated()), id: \.element.prKey) { index, request in
+                    HStack {
+                        Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                        Text(title(request.prKey)).lineLimit(1)
+                        Spacer()
+                        Button("Cancel") { model.cancelQueuedReview(request.prKey) }.buttonStyle(.link)
+                    }
+                    .font(.callout)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+        }
         if !model.queuedRuns.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Waiting for a free place").font(.caption.bold()).foregroundStyle(.secondary)

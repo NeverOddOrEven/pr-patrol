@@ -36,6 +36,8 @@ struct TerminalTab: View {
                 TerminalHost(session: terminal).padding(4)
             } else if model.preparing.contains(prKey) {
                 ProgressView("Preparing the session…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let index = model.reviewQueue.firstIndex(where: { $0.prKey == prKey }) {
+                waiting(ahead: index)
             } else if let session, session.mode == .headless {
                 headless(session)
             } else if let anchor = session?.heldBy {
@@ -117,14 +119,29 @@ struct TerminalTab: View {
         }
     }
 
-    /// Fixed by a Fix Stack session whose terminal is on another pull request of the stack.
+    /// A review of a batch, waiting for one of the terminals the batch may have open at once.
+    private func waiting(ahead: Int) -> some View {
+        let limit = model.config.review.maxConcurrent
+        return ContentUnavailableView {
+            Label("Waiting for a terminal", systemImage: "hourglass")
+        } description: {
+            Text(ahead == 0
+                ? "Its review opens here once fewer than \(limit) reviews are running."
+                : "Its review opens here once fewer than \(limit) reviews are running and the \(ahead == 1 ? "one" : "\(ahead)") ahead of it have started.")
+        } actions: {
+            Button("Cancel") { model.cancelQueuedReview(prKey) }
+        }
+    }
+
+    /// Fixed or reviewed by a Fix Stack or Review Stack session whose terminal is on another pull request of the stack.
     private func held(by anchor: String) -> some View {
         let number = model.overviews.first { $0.id == anchor }?.pr.number
+        let reviewing = model.activeSession(prKey)?.kind == .review
         return ContentUnavailableView {
-            Label("Part of a Fix Stack session", systemImage: "square.stack.3d.up")
+            Label(reviewing ? "Part of a Review Stack session" : "Part of a Fix Stack session", systemImage: "square.stack.3d.up")
         } description: {
-            Text("The session fixing this pull request runs on \(number.map { "#\($0)" } ?? "another pull request of the stack"), "
-                + "with its terminal there.")
+            Text("The session \(reviewing ? "reviewing" : "fixing") this pull request runs on "
+                + "\(number.map { "#\($0)" } ?? "another pull request of the stack"), with its terminal there.")
         } actions: {
             Button("Show It") {
                 model.selectedPR = anchor

@@ -47,7 +47,7 @@ struct LiveAgentTests {
         ))
         let key = PRRef(repo: RepoRef(await store.current.config.repositories[0]), number: number).key
         let id = try await coordinator.start(RunRequest(
-            prKey: key, harnessID: "single", overrides: SettingsOverride(mode: .headless, postMode: .triage)
+            prKey: key, harnessID: "single", overrides: SettingsOverride(mode: .headless, postMode: .triage), attended: false
         )).runID
         var run = try #require(try await state.run(id))
         while run.endedAt == nil {

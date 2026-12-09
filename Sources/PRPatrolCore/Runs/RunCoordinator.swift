@@ -58,6 +58,9 @@ public actor RunCoordinator {
         var heldBy: String?
         /// For a review: nil until its harness is chosen.
         var harnessID: String?
+        /// For a member of a Review Stack session: the run id of the member whose worktree the agent runs in, that
+        /// member's own included.
+        var group: String?
     }
 
     /// Everything a headless run needs once it has a slot.
@@ -223,7 +226,64 @@ public actor RunCoordinator {
         }
     }
 
+    /// A review prepared up to its launch: its record saved, its worktree ready with the prompt and the agent's files, and
+    /// what it was given kept.
+    private struct StagedReview {
+        var target: Target
+        var run: RunRecord
+        var settings: ResolvedSettings
+        var agentConfig: AgentConfig
+        var location: AgentLocation
+        var adapter: any AgentAdapter
+        var model: String?
+        var prepared: PreparedWorktree
+        var artifacts: RunArtifacts
+        var redactor: Redactor
+        var secrets: Set<String>
+        var permissions: PermissionsConfig
+    }
+
     private func prepare(_ request: RunRequest, runID: String, record: inout RunRecord?) async throws -> RunStart {
+        var staged = try await stage(request, runID: runID, record: &record)
+        let mode = staged.run.mode
+        let sessionID = staged.adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
+        let launch = LaunchRequest(
+            mode: mode, worktree: staged.prepared.url.path, model: staged.model, effort: staged.run.effort,
+            context: staged.run.context, deniedCommands: staged.permissions.deniedCommands,
+            permissions: LaunchPermissions(staged.permissions), extraArgs: staged.agentConfig.extraArgs, sessionID: sessionID,
+            grok: staged.target.repository.grok
+        )
+        let arguments = try staged.adapter.arguments(launch)
+        let environment = AgentEnvironment.make(
+            base: await dependencies.shell.environment(), secrets: staged.secrets, terminal: mode == .interactive
+        )
+        try await commit(&staged, arguments: arguments, sessionID: sessionID, group: nil, record: &record)
+        let pr = staged.target.pr
+
+        if mode == .interactive {
+            return .terminal(TerminalLaunch(
+                runID: runID, prKey: pr.key, executable: staged.location.path, arguments: arguments,
+                environment: environment, directory: staged.prepared.url, transcript: staged.artifacts.transcript,
+                redactor: staged.redactor
+            ))
+        }
+        slotLimit = staged.target.config.review.maxConcurrent
+        // A raised limit has room for runs that queued under the old one.
+        admitWaiting()
+        let headless = Launch(
+            spec: ProcessSpec(
+                executable: staged.location.path, arguments: arguments, environment: environment, currentDirectory: staged.prepared.url
+            ),
+            adapter: staged.adapter, timeout: .seconds(staged.agentConfig.timeoutMinutes * 60), artifacts: staged.artifacts,
+            sessionID: sessionID
+        )
+        Task { await self.runHeadless(headless, prKey: pr.key, runID: runID) }
+        return .background(runID: runID)
+    }
+
+    /// Everything a review needs before its agent can be started: the record, the worktree with its context, prompt and
+    /// agent files, and the copy of what it was given.
+    private func stage(_ request: RunRequest, runID: String, record: inout RunRecord?) async throws -> StagedReview {
         let target = try await target(request.prKey)
         let (config, pr, repository) = (target.config, target.pr, target.repository)
         let harnesses = HarnessStore(paths: dependencies.paths)
@@ -251,7 +311,7 @@ public actor RunCoordinator {
         }
         let kind = settings.agent.value
         let agentConfig = config.agents[kind]
-        let mode = settings.mode.value
+        let mode = request.attended ? SessionMode.interactive : settings.mode.value
         sessions[pr.key]?.mode = mode
 
         var run = RunRecord(
@@ -304,8 +364,7 @@ public actor RunCoordinator {
         ))
         try worktree.write(Data(prompt.utf8), to: RunArtifacts.promptPath)
         let resolved = config.permissions(for: repository)
-        let permissions = LaunchPermissions(resolved)
-        for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: permissions) {
+        for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: LaunchPermissions(resolved)) {
             try worktree.write(data, to: path)
         }
 
@@ -317,41 +376,46 @@ public actor RunCoordinator {
         var redactor = Redactor()
         secrets.forEach { redactor.register(secret: $0) }
         try artifacts.capture(worktree: prepared.url, redactor: redactor, beforeLaunch: true)
-
-        let sessionID = adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
-        let launch = LaunchRequest(
-            mode: mode, worktree: prepared.url.path, model: model, effort: run.effort, context: run.context,
-            deniedCommands: resolved.deniedCommands, permissions: permissions, extraArgs: agentConfig.extraArgs, sessionID: sessionID,
-            grok: repository.grok
+        return StagedReview(
+            target: target, run: run, settings: settings, agentConfig: agentConfig, location: location, adapter: adapter,
+            model: model, prepared: prepared, artifacts: artifacts, redactor: redactor, secrets: secrets, permissions: resolved
         )
-        let arguments = try adapter.arguments(launch)
-        let environment = AgentEnvironment.make(
-            base: await dependencies.shell.environment(), secrets: secrets, terminal: mode == .interactive
-        )
+    }
 
+    /// Keeps how the agent starts with the run, marks the run started and begins watching its findings.
+    /// - Parameter group: For a member of a Review Stack session, the run id of the one whose worktree the agent runs in.
+    private func commit(
+        _ staged: inout StagedReview, arguments: [String], sessionID: String?, group: String?, record: inout RunRecord?
+    ) async throws {
+        let (pr, runID, prepared, artifacts, redactor) = (staged.target.pr, staged.run.id, staged.prepared, staged.artifacts, staged.redactor)
         // What the agent was given and how it starts, kept before it can change anything.
         var launchRecord = BriefingBuilder.launchRecord(
-            adapter: adapter, settings: settings, config: config, worktree: prepared.url, sessionID: sessionID,
-            executable: location.path, composedModel: model, repository: repository
+            adapter: staged.adapter, settings: staged.settings, config: staged.target.config, worktree: prepared.url,
+            sessionID: sessionID, executable: staged.location.path, composedModel: staged.model, repository: staged.target.repository
         )
         launchRecord.arguments = arguments
         try artifacts.write(launchRecord, to: "launch.json", redactor: redactor)
         try artifacts.write(InstructionsRecord(
             analysis: prepared.analysis,
-            expected: ExpectedInstructionFiles.scan(agent: kind, worktree: prepared.url, home: FileManager.default.homeDirectoryForCurrentUser)
+            expected: ExpectedInstructionFiles.scan(
+                agent: staged.adapter.kind, worktree: prepared.url, home: FileManager.default.homeDirectoryForCurrentUser
+            )
         ), to: "instructions.json", redactor: redactor)
 
+        var run = staged.run
         run.headSha = prepared.fetched.headSha
-        run.modelRequested = model
+        run.modelRequested = staged.model
         run.sessionId = sessionID
-        run.status = mode == .interactive ? .running : .queued
+        run.sessionGroup = group
+        run.status = run.mode == .interactive ? .running : .queued
         record = run
+        staged.run = run
         try await state.save(run)
         try artifacts.write(RunMeta(
-            runId: runID, repository: pr.repo, number: pr.number, agent: kind, binaryPath: location.path,
-            binaryVersion: location.version, mode: mode, modelRequested: model, modelReported: nil,
-            effort: run.effort, context: run.context, postMode: run.postMode, harnessId: harnessID,
-            harnessSha256: harnessSha, contractVersion: PromptRenderer.contractVersion,
+            runId: runID, repository: pr.repo, number: pr.number, agent: run.agent, binaryPath: staged.location.path,
+            binaryVersion: staged.location.version, mode: run.mode, modelRequested: staged.model, modelReported: nil,
+            effort: run.effort, context: run.context, postMode: run.postMode, harnessId: run.harnessId,
+            harnessSha256: run.harnessSha, contractVersion: PromptRenderer.contractVersion,
             headSha: run.headSha, baseSha: prepared.fetched.baseSha, mergeBase: prepared.fetched.mergeBase,
             sessionId: sessionID, startedAt: run.startedAt, endedAt: nil, exitCode: nil
         ), to: "meta.json")
@@ -367,91 +431,268 @@ public actor RunCoordinator {
         sessions[pr.key]?.started = true
         await watch(prKey: pr.key, runID: runID, worktree: prepared.url, brief: run.brief == true)
         emit(.changed)
-
-        if mode == .interactive {
-            return .terminal(TerminalLaunch(
-                runID: runID, prKey: pr.key, executable: location.path, arguments: arguments,
-                environment: environment, directory: prepared.url, transcript: artifacts.transcript, redactor: redactor
-            ))
-        }
-        slotLimit = config.review.maxConcurrent
-        // A raised limit has room for runs that queued under the old one.
-        admitWaiting()
-        let headless = Launch(
-            spec: ProcessSpec(executable: location.path, arguments: arguments, environment: environment, currentDirectory: prepared.url),
-            adapter: adapter, timeout: .seconds(agentConfig.timeoutMinutes * 60), artifacts: artifacts, sessionID: sessionID
-        )
-        Task { await self.runHeadless(headless, prKey: pr.key, runID: runID) }
-        return .background(runID: runID)
     }
 
-    /// Reopens a finished run's agent session in a terminal, with the worktree as it was.
+    /// Reopens a finished run's agent session in a terminal, with the worktree as it was. A run of a Review Stack session
+    /// continues the whole session.
     public func resume(runID: String) async throws -> TerminalLaunch {
-        guard var run = try await state.run(runID) else { throw RunError("That run is no longer known.") }
+        guard let run = try await state.run(runID) else { throw RunError("That run is no longer known.") }
+        if let group = run.sessionGroup { return try await resumeGroup(group) }
         try reserve(run.prKey, runID: runID, mode: .interactive)
         sessions[run.prKey]?.harnessID = run.harnessId
         do {
-            guard let sessionID = run.sessionId else { throw RunError("That run has no session to continue.") }
-            let target = try await target(run.prKey)
-            let pr = target.pr
-            let artifacts = RunArtifacts(dependencies.paths.runDirectory(for: pr.ref, runID: runID))
-            guard let context = try artifacts.read(PRContext.self, from: "context/pr.json") else {
-                throw RunError("The saved copy of that run is gone.")
-            }
-            let agentConfig = target.config.agents[run.agent]
-            let location = try await dependencies.discovery.preflight(run.agent, config: agentConfig)
-            let adapter = AgentAdapters.adapter(for: run.agent)
-            let prepared = try await dependencies.worktrees.prepare(
-                pr.ref, host: target.host, context: context, threads: [], revision: run.headSha,
-                excluding: .init(paths: Set(run.excludedInstructions ?? []), globs: target.repository.instructionExcludes)
-            )
-            try artifacts.restore(into: prepared.url)
-            let resolved = target.config.permissions(for: target.repository)
-            let permissions = LaunchPermissions(resolved)
-            for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: permissions) {
-                try SafeDirectory(prepared.url).write(data, to: path)
-            }
-            let secrets = await secrets(target.config)
-            var redactor = Redactor()
-            secrets.forEach { redactor.register(secret: $0) }
-            let arguments = try adapter.resumeArguments(sessionID: sessionID, LaunchRequest(
-                mode: .interactive, worktree: prepared.url.path, model: run.modelRequested, effort: run.effort,
-                context: run.context, deniedCommands: resolved.deniedCommands, permissions: permissions, extraArgs: agentConfig.extraArgs,
-                grok: target.repository.grok
+            let reopened = try await reopen(run)
+            let arguments = try reopened.adapter.resumeArguments(sessionID: reopened.sessionID, LaunchRequest(
+                mode: .interactive, worktree: reopened.url.path, model: run.modelRequested, effort: run.effort,
+                context: run.context, deniedCommands: reopened.permissions.deniedCommands,
+                permissions: LaunchPermissions(reopened.permissions), extraArgs: reopened.agentConfig.extraArgs,
+                grok: reopened.target.repository.grok
             ))
             let environment = AgentEnvironment.make(
-                base: await dependencies.shell.environment(), secrets: secrets, terminal: true
+                base: await dependencies.shell.environment(), secrets: reopened.secrets, terminal: true
             )
             try checkNotCancelled(run.prKey)
-
-            // Kept with the run, so that quitting during the session doesn't cost it what it had
-            // come to. Its mode stays what the review was: reviewing again repeats that.
-            let restoredStatus = run.status
-            run.beforeResume = RunRecord.Standing(status: run.status, endedAt: run.endedAt, error: run.error)
-            run.status = .running
-            run.endedAt = nil
-            run.error = nil
-            try await state.save(run)
-            sessions[run.prKey]?.worktree = prepared.url
-            sessions[run.prKey]?.redactor = redactor
-            sessions[run.prKey]?.started = true
-            sessions[run.prKey]?.restoredStatus = restoredStatus
-            sessions[run.prKey]?.fingerprint = try? await dependencies.mirrors.fingerprint(
-                of: pr.ref.repo, from: prepared.fetched.mergeBase, to: prepared.fetched.headSha
-            )
-            sessions[run.prKey]?.findings = artifacts.findingsData.map { Self.snapshot(.success($0), runID: runID, prKey: run.prKey) }
-            sessions[run.prKey]?.brief = artifacts.briefData.map { BriefSnapshot.read(.success($0), runID: runID, prKey: run.prKey) }
-            await watch(prKey: run.prKey, runID: runID, worktree: prepared.url, brief: run.brief == true, ignoringCurrent: true)
+            try await markResumed(reopened)
             emit(.changed)
             return TerminalLaunch(
-                runID: runID, prKey: run.prKey, executable: location.path, arguments: arguments,
-                environment: environment, directory: prepared.url, transcript: artifacts.transcript, redactor: redactor
+                runID: runID, prKey: run.prKey, executable: reopened.location.path, arguments: arguments,
+                environment: environment, directory: reopened.url, transcript: reopened.artifacts.transcript,
+                redactor: reopened.redactor
             )
         } catch {
             sessions[run.prKey] = nil
             emit(.changed)
             throw error
         }
+    }
+
+    /// A finished run made ready to continue: its worktree back at the head it reviewed, with what the run had written.
+    private struct ReopenedRun {
+        var run: RunRecord
+        var target: Target
+        var url: URL
+        var fetched: FetchedPR
+        var sessionID: String
+        var adapter: any AgentAdapter
+        var location: AgentLocation
+        var agentConfig: AgentConfig
+        var permissions: PermissionsConfig
+        var secrets: Set<String>
+        var redactor: Redactor
+        var artifacts: RunArtifacts
+    }
+
+    /// Everything continuing a run needs that can fail, with nothing about the run changed yet.
+    private func reopen(_ run: RunRecord) async throws -> ReopenedRun {
+        guard let sessionID = run.sessionId else { throw RunError("That run has no session to continue.") }
+        let target = try await target(run.prKey)
+        let pr = target.pr
+        let artifacts = RunArtifacts(dependencies.paths.runDirectory(for: pr.ref, runID: run.id))
+        guard let context = try artifacts.read(PRContext.self, from: "context/pr.json") else {
+            throw RunError("The saved copy of that run is gone.")
+        }
+        let agentConfig = target.config.agents[run.agent]
+        let location = try await dependencies.discovery.preflight(run.agent, config: agentConfig)
+        let adapter = AgentAdapters.adapter(for: run.agent)
+        let prepared = try await dependencies.worktrees.prepare(
+            pr.ref, host: target.host, context: context, threads: [], revision: run.headSha,
+            excluding: .init(paths: Set(run.excludedInstructions ?? []), globs: target.repository.instructionExcludes)
+        )
+        try artifacts.restore(into: prepared.url)
+        let resolved = target.config.permissions(for: target.repository)
+        for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: LaunchPermissions(resolved)) {
+            try SafeDirectory(prepared.url).write(data, to: path)
+        }
+        let secrets = await secrets(target.config)
+        var redactor = Redactor()
+        secrets.forEach { redactor.register(secret: $0) }
+        try checkNotCancelled(run.prKey)
+        return ReopenedRun(
+            run: run, target: target, url: prepared.url, fetched: prepared.fetched, sessionID: sessionID, adapter: adapter,
+            location: location, agentConfig: agentConfig, permissions: resolved, secrets: secrets, redactor: redactor,
+            artifacts: artifacts
+        )
+    }
+
+    /// Marks a reopened run as running again, and watches its findings and brief from what it had already written.
+    private func markResumed(_ reopened: ReopenedRun) async throws {
+        var run = reopened.run
+        let prKey = run.prKey
+        // Kept with the run, so that quitting during the session doesn't cost it what it had
+        // come to. Its mode stays what the review was: reviewing again repeats that.
+        let restoredStatus = run.status
+        run.beforeResume = RunRecord.Standing(status: run.status, endedAt: run.endedAt, error: run.error)
+        run.status = .running
+        run.endedAt = nil
+        run.error = nil
+        try await state.save(run)
+        sessions[prKey]?.worktree = reopened.url
+        sessions[prKey]?.redactor = reopened.redactor
+        sessions[prKey]?.started = true
+        sessions[prKey]?.restoredStatus = restoredStatus
+        sessions[prKey]?.fingerprint = try? await dependencies.mirrors.fingerprint(
+            of: reopened.target.pr.ref.repo, from: reopened.fetched.mergeBase, to: reopened.fetched.headSha
+        )
+        let artifacts = reopened.artifacts
+        sessions[prKey]?.findings = artifacts.findingsData.map { Self.snapshot(.success($0), runID: run.id, prKey: prKey) }
+        sessions[prKey]?.brief = artifacts.briefData.map { BriefSnapshot.read(.success($0), runID: run.id, prKey: prKey) }
+        await watch(prKey: prKey, runID: run.id, worktree: reopened.url, brief: run.brief == true, ignoringCurrent: true)
+    }
+
+    /// Continues a Review Stack session: every member whose pull request is still open, in the worktree it ran in.
+    private func resumeGroup(_ group: String) async throws -> TerminalLaunch {
+        let runs = try await state.runs(sessionGroup: group)
+        guard let anchorRun = runs.first(where: { $0.id == group }) else {
+            throw RunError("The run the session ran in has been deleted, so the session can't be continued.")
+        }
+        // One whose pull request has closed is left out: nothing can be posted to it.
+        var members = [anchorRun]
+        for run in runs where run.id != group {
+            if let pr = try? await state.pr(run.prKey), pr.state == .open { members.append(run) }
+        }
+        for run in members {
+            if let existing = sessions[run.prKey] {
+                releaseGroup(group)
+                let number = (try? await state.pr(run.prKey))?.number
+                throw RunError(
+                    "\(number.map { "#\($0)" } ?? "A pull request of the session") already has a session. End it before continuing this one.",
+                    activeRunID: existing.runID
+                )
+            }
+            var session = Session(runID: run.id, prKey: run.prKey, mode: .interactive)
+            session.group = group
+            session.heldBy = run.id == group ? nil : anchorRun.prKey
+            session.harnessID = run.harnessId
+            sessions[run.prKey] = session
+        }
+        emit(.changed)
+        do {
+            var reopened: [ReopenedRun] = []
+            for run in members { reopened.append(try await reopen(run)) }
+            let anchor = reopened[0]
+            let others = reopened.dropFirst().map(\.url.path)
+            var permissions = LaunchPermissions(anchor.permissions)
+            permissions.directories += others
+            permissions.otherWorktrees = others
+            let arguments = try anchor.adapter.resumeArguments(sessionID: anchor.sessionID, LaunchRequest(
+                mode: .interactive, worktree: anchor.url.path, model: anchorRun.modelRequested, effort: anchorRun.effort,
+                context: anchorRun.context, deniedCommands: anchor.permissions.deniedCommands, permissions: permissions,
+                extraArgs: anchor.agentConfig.extraArgs, grok: anchor.target.repository.grok
+            ))
+            let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: anchor.secrets, terminal: true)
+            try checkNotCancelled(anchorRun.prKey)
+            for member in reopened { try await markResumed(member) }
+            emit(.changed)
+            return TerminalLaunch(
+                runID: group, prKey: anchorRun.prKey, executable: anchor.location.path, arguments: arguments,
+                environment: environment, directory: anchor.url, transcript: anchor.artifacts.transcript, redactor: anchor.redactor
+            )
+        } catch {
+            for session in sessions.values where session.group == group {
+                await session.monitor?.stop()
+                await session.briefMonitor?.stop()
+            }
+            releaseGroup(group)
+            emit(.changed)
+            throw error
+        }
+    }
+
+    private func releaseGroup(_ group: String) {
+        for (key, session) in sessions where session.group == group { sessions[key] = nil }
+    }
+
+    // MARK: Review Stack
+
+    /// Opens one terminal session that reviews several pull requests of a stack, from the bottom up (SPEC §7.4). Each is
+    /// prepared as a single review is, with its own run record, worktree, prompt, findings and brief, and its run carries
+    /// the session's group. The agent runs in the lowest one's worktree, with the others added as directories, and is
+    /// sent through each one's prompt in turn. It holds each pull request's one session, and is shown on the lowest.
+    /// - Parameter requests: Members of one stack, from the bottom up, with the same harness and settings.
+    public func startReviewStack(_ requests: [RunRequest]) async throws -> TerminalLaunch {
+        guard let anchorKey = requests.first?.prKey else { throw RunError("Choose a pull request to review.") }
+        // Reserved before the first suspension, so nothing else can start on any of them meanwhile.
+        var runIDs: [String] = []
+        for request in requests {
+            if let existing = sessions[request.prKey] {
+                if let group = runIDs.first { releaseGroup(group) }
+                let number = (try? await state.pr(request.prKey))?.number
+                throw RunError(
+                    "\(number.map { "#\($0)" } ?? "A pull request in the stack") already has a session. End it before reviewing the stack.",
+                    activeRunID: existing.runID
+                )
+            }
+            let runID = Self.makeID(dependencies.now())
+            var session = Session(runID: runID, prKey: request.prKey, mode: .interactive)
+            session.group = runIDs.first ?? runID
+            session.heldBy = request.prKey == anchorKey ? nil : anchorKey
+            sessions[request.prKey] = session
+            runIDs.append(runID)
+        }
+        emit(.changed)
+        var records = [RunRecord?](repeating: nil, count: requests.count)
+        do {
+            return try await prepareReviewStack(requests, runIDs: runIDs, records: &records)
+        } catch {
+            for session in sessions.values where session.group == runIDs[0] {
+                await session.monitor?.stop()
+                await session.briefMonitor?.stop()
+            }
+            releaseGroup(runIDs[0])
+            for case var failed? in records {
+                failed.status = error is CancellationError ? .cancelled : .failed
+                failed.error = error is CancellationError ? nil : error.localizedDescription
+                failed.endedAt = dependencies.now()
+                try? await state.save(failed)
+            }
+            emit(.changed)
+            throw error
+        }
+    }
+
+    private func prepareReviewStack(_ requests: [RunRequest], runIDs: [String], records: inout [RunRecord?]) async throws -> TerminalLaunch {
+        let anchorKey = requests[0].prKey
+        let anchorPR = try await target(anchorKey).pr
+        let prs = try await state.prs(inRepo: anchorPR.repoKey)
+        guard let stack = PRStacks.find(in: prs).first(where: { $0.member(anchorKey) != nil }),
+              requests.allSatisfy({ stack.member($0.prKey) != nil })
+        else { throw RunError("These pull requests aren't one stack any more.") }
+        var staged: [StagedReview] = []
+        for (index, request) in requests.enumerated() {
+            var request = request
+            request.attended = true
+            staged.append(try await stage(request, runID: runIDs[index], record: &records[index]))
+            try checkNotCancelled(anchorKey)
+        }
+        let anchor = staged[0]
+        guard staged.allSatisfy({ $0.adapter.kind == anchor.adapter.kind }) else {
+            throw RunError("The pull requests of one session have to be reviewed with the same tool.")
+        }
+        let others = staged.dropFirst().map(\.prepared.url.path)
+        var permissions = LaunchPermissions(anchor.permissions)
+        permissions.directories += others
+        permissions.otherWorktrees = others
+        let sessionID = anchor.adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
+        let launch = LaunchRequest(
+            mode: .interactive, worktree: anchor.prepared.url.path, prompt: StackReviewPrompt.initialPrompt, model: anchor.model,
+            effort: anchor.run.effort, context: anchor.run.context, deniedCommands: anchor.permissions.deniedCommands,
+            permissions: permissions, extraArgs: anchor.agentConfig.extraArgs, sessionID: sessionID, grok: anchor.target.repository.grok
+        )
+        let arguments = try anchor.adapter.arguments(launch)
+        let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: anchor.secrets, terminal: true)
+        let prompt = StackReviewPrompt.render(
+            repository: anchorPR.repo,
+            members: staged.map { .init(number: $0.target.pr.number, worktree: $0.prepared.url.path, brief: $0.run.brief == true) },
+            others: stack.members.filter { member in !requests.contains { $0.prKey == member.key } }.map(\.number)
+        )
+        try SafeDirectory(anchor.prepared.url).write(Data(prompt.utf8), to: StackReviewPrompt.path)
+        for index in staged.indices {
+            try await commit(&staged[index], arguments: arguments, sessionID: sessionID, group: runIDs[0], record: &records[index])
+        }
+        return TerminalLaunch(
+            runID: runIDs[0], prKey: anchorKey, executable: anchor.location.path, arguments: arguments, environment: environment,
+            directory: anchor.prepared.url, transcript: anchor.artifacts.transcript, redactor: anchor.redactor
+        )
     }
 
     // MARK: Sessions on the branch
@@ -1130,9 +1371,19 @@ public actor RunCoordinator {
             emit(.changed)
             return
         }
+        // A Review Stack session ends for every pull request it holds, the one it ran in last.
+        for held in sessions.values where held.group == runID && held.runID != runID {
+            await endAttended(prKey: held.prKey, exitStatus: exitStatus)
+        }
+        await endAttended(prKey: session.prKey, exitStatus: exitStatus)
+    }
+
+    /// Judges a review whose terminal has gone, as its findings and the way it ended say.
+    private func endAttended(prKey: String, exitStatus: Int32?) async {
+        guard let session = sessions[prKey] else { return }
+        let runID = session.runID
         await session.monitor?.check()
         await session.briefMonitor?.check()
-        let prKey = session.prKey
         let run = try? await state.run(runID)
         var status: RunStatus
         var reason: String?
@@ -1247,8 +1498,10 @@ public actor RunCoordinator {
     /// Stops a headless run. Terminal sessions are ended by their host, which then reports in.
     @discardableResult
     public func cancel(runID: String, grace: Duration = .seconds(10)) -> Task<Void, Never>? {
+        // A member of a Review Stack session is cancelled with the whole session.
+        let runID = sessions.values.first { $0.runID == runID }?.group ?? runID
         guard let session = sessions.values.first(where: { $0.runID == runID && $0.heldBy == nil }) else { return nil }
-        for (key, held) in sessions where held.runID == runID { sessions[key]?.cancelled = true }
+        for (key, held) in sessions where held.runID == runID || held.group == runID { sessions[key]?.cancelled = true }
         if let index = waiting.firstIndex(where: { $0.runID == runID }) {
             waiting.remove(at: index).resume.resume(returning: false)
             emit(.changed)

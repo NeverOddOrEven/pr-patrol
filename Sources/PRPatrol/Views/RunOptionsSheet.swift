@@ -5,7 +5,7 @@ struct RunOptionsRequest: Identifiable {
     var prKey: String
     /// A run to fill the sheet in from, as for "Retry with…".
     var seed: RunRequest?
-    /// A review, or a session on the branch, which has no harness, mode or post mode.
+    /// A review, or a session on the branch, which has no harness or post mode.
     var kind: SessionKind = .review
     var id: String { prKey }
 }
@@ -18,7 +18,6 @@ struct RunOptionsSheet: View {
 
     @State private var harnessID: String?
     @State private var agent: AgentKind?
-    @State private var mode: SessionMode?
     @State private var postMode: PostMode?
     @State private var modelName: String?
     @State private var effort: String?
@@ -53,7 +52,8 @@ struct RunOptionsSheet: View {
             return trimmed.isEmpty ? nil : trimmed
         }
         let orchestrator = OrchestratorOverride(model: value(modelName), effort: value(effort), context: value(context))
-        return SettingsOverride(agent: agent, orchestrator: orchestrator, mode: mode, postMode: postMode)
+        // Whatever runs from here, the user started it and is there for it.
+        return SettingsOverride(agent: agent, orchestrator: orchestrator, mode: .interactive, postMode: postMode)
     }
 
     private var resolved: ResolvedSettings {
@@ -102,11 +102,6 @@ struct RunOptionsSheet: View {
                     label("Tool", source(settings.agent.source))
                 }
                 if !onBranch {
-                    Picker(selection: Binding(get: { settings.mode.value }, set: { mode = $0 })) {
-                        ForEach(SessionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    } label: {
-                        label("Mode", source(settings.mode.source))
-                    }
                     Picker(selection: Binding(get: { settings.postMode.value }, set: { postMode = $0 })) {
                         ForEach(PostMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     } label: {
@@ -212,7 +207,6 @@ struct RunOptionsSheet: View {
         guard let seed = request.seed, harnessID == nil, agent == nil else { return }
         harnessID = seed.harnessID
         agent = seed.overrides.agent
-        mode = seed.overrides.mode
         postMode = seed.overrides.postMode
         modelName = seed.overrides.orchestrator?.model
         effort = seed.overrides.orchestrator?.effort

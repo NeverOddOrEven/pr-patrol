@@ -185,7 +185,7 @@ func stackedPR(_ number: Int, head: String, base: String = "main", owner: String
     @Test func theRepositoryOrTheRunCanTurnItOff() async throws {
         let world = try await stacked()
         let chosen = try await world.coordinator.start(RunRequest(
-            prKey: world.key(1), overrides: SettingsOverride(mode: .headless), stackAware: false
+            prKey: world.key(1), overrides: SettingsOverride(mode: .headless), stackAware: false, attended: false
         )).runID
         let first = try await world.wait(chosen)
         #expect(first.stackAware == false)

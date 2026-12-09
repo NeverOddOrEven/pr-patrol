@@ -111,35 +111,59 @@ extension AppModel {
         batchRequest = BatchRequest(prKeys: plan.choices.map(\.key), choices: plan.choices, skipped: plan.skipped, isStack: true)
     }
 
-    /// Starts each in the background. A pull request that already has a session is left alone.
+    /// Queues each for a terminal of its own, and starts as many as `maxConcurrent` allows. A pull request that already
+    /// has a session or a review waiting is left alone.
     func reviewBatch(_ batch: BatchReview) {
-        guard let runs = services?.runs else { return }
         selectedPR = nil
         detailTab = .terminal
-        Task {
-            var skipped = 0
-            var failed: String?
-            for request in batch.requests {
-                preparing.insert(request.prKey)
-                defer { preparing.remove(request.prKey) }
-                do {
-                    _ = try await runs.start(request)
-                    checkPendingReview(request.prKey)
-                } catch let error as RunError where error.activeRunID != nil {
-                    skipped += 1
-                } catch is CancellationError {
-                    return
-                } catch {
-                    failed = error.localizedDescription
-                }
-            }
-            multiSelection = []
-            sidebar = .sessions
-            if skipped > 0 || failed != nil {
-                let note = [skipped > 0 ? "\(skipped) already had a session and were left alone." : nil, failed.map { "A review couldn't start: \($0)" }]
-                await fail(note.compactMap { $0 }.joined(separator: " "))
+        var skipped = 0
+        for request in batch.requests {
+            if hasSession(request.prKey) || preparing.contains(request.prKey) || reviewQueue.contains(where: { $0.prKey == request.prKey }) {
+                skipped += 1
+            } else {
+                reviewQueue.append(request)
             }
         }
+        multiSelection = []
+        sidebar = .sessions
+        if skipped > 0 {
+            Task { await fail(skipped == 1 ? "1 already had a session and was left alone." : "\(skipped) already had a session and were left alone.") }
+        }
+        startQueuedReviews()
+    }
+
+    /// Starts waiting reviews while fewer than `maxConcurrent` reviews are open in a terminal or on their way to one.
+    /// Each opens in its own tab without taking the window away from what is on screen.
+    func startQueuedReviews() {
+        guard let runs = services?.runs else { return }
+        var open = Set(activeSessions.filter { $0.kind == .review && $0.heldBy == nil }.map(\.prKey)).union(startingQueued)
+        while open.count < config.review.maxConcurrent, !reviewQueue.isEmpty {
+            let request = reviewQueue.removeFirst()
+            guard !hasSession(request.prKey), !preparing.contains(request.prKey) else { continue }
+            open.insert(request.prKey)
+            startingQueued.insert(request.prKey)
+            preparing.insert(request.prKey)
+            Task {
+                defer {
+                    preparing.remove(request.prKey)
+                    startingQueued.remove(request.prKey)
+                    startQueuedReviews()
+                }
+                do {
+                    if case .terminal(let launch) = try await runs.start(request) { await host(launch) }
+                    checkPendingReview(request.prKey)
+                } catch let error as RunError where error.activeRunID != nil {
+                } catch is CancellationError {
+                } catch {
+                    let name = overviews.first { $0.id == request.prKey }.map { "\($0.pr.repo)#\($0.pr.number)" } ?? "a pull request"
+                    await fail("Couldn't start the review of \(name): \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func cancelQueuedReview(_ prKey: String) {
+        reviewQueue.removeAll { $0.prKey == prKey }
     }
 
     func cancelQueued(_ run: QueuedRun) {

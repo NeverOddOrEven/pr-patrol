@@ -170,7 +170,7 @@ private func input(
             clients: MockClients(mock: world.github), mirrors: world.remote.mirrors
         )
         func review() async throws -> String {
-            let id = try await world.coordinator.start(RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless))).runID
+            let id = try await world.coordinator.start(RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless), attended: false)).runID
             _ = try await world.wait(id)
             try await world.idle()
             return id

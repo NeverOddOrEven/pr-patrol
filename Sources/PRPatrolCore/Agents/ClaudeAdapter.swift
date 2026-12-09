@@ -58,7 +58,9 @@ public struct ClaudeAdapter: AgentAdapter {
             arguments += ["--permission-mode", request.mode == .headless ? "dontAsk" : "default", "--allowedTools"]
             arguments += (permissions.allowedCommands + ["mv"]).map { "Bash(\($0):*)" }
             // `//` starts an absolute path in a rule.
-            arguments.append("Edit(/\(permissions.scratch(in: request.worktree))/**)")
+            for worktree in [request.worktree] + permissions.otherWorktrees {
+                arguments.append("Edit(/\(permissions.scratch(in: worktree))/**)")
+            }
             // A site may be given as a name, a name with a path, or a whole address; the rule takes only the name.
             arguments += permissions.urls.map { "WebFetch(domain:\(URL(string: $0)?.host ?? URL(string: "https://\($0)")?.host ?? $0))" }
         } else {

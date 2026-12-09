@@ -1,7 +1,8 @@
 import PRPatrolCore
 import SwiftUI
 
-/// Click reviews with the repository's defaults, ⌥-click opens Run Options, and the menu picks a harness or a mode.
+/// Click reviews with the repository's defaults, ⌥-click opens Run Options, and the menu picks a harness. Every review
+/// started here opens a terminal.
 struct ReviewButton: View {
     @Environment(AppModel.self) private var model
     let pr: PRRecord
@@ -20,10 +21,6 @@ struct ReviewButton: View {
                         model.review(pr.key, harness: harness.id)
                     }
                 }
-            }
-            Section("With the default harness") {
-                Button("Interactive") { model.review(pr.key, overrides: SettingsOverride(mode: .interactive)) }
-                Button("Headless") { model.review(pr.key, overrides: SettingsOverride(mode: .headless)) }
             }
             Button("Run Options…") { model.showRunOptions(pr.key) }
         } primaryAction: {

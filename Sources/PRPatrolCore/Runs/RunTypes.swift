@@ -12,10 +12,13 @@ public struct RunRequest: Sendable {
     public var stackAware: Bool?
     /// Whether the review writes a Change Brief; nil follows the harness.
     public var brief: Bool?
+    /// Started by the user, who is there to steer it: it runs in a terminal whatever `review.mode`, the harness or the
+    /// overrides say. Only reviews PR Patrol starts on its own go by those.
+    public var attended: Bool
 
     public init(
         prKey: String, harnessID: String? = nil, overrides: SettingsOverride = SettingsOverride(), excludedInstructions: [String] = [],
-        stackAware: Bool? = nil, brief: Bool? = nil
+        stackAware: Bool? = nil, brief: Bool? = nil, attended: Bool = true
     ) {
         self.prKey = prKey
         self.harnessID = harnessID
@@ -23,6 +26,7 @@ public struct RunRequest: Sendable {
         self.excludedInstructions = excludedInstructions
         self.stackAware = stackAware
         self.brief = brief
+        self.attended = attended
     }
 }
 

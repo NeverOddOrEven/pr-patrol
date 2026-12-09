@@ -406,7 +406,7 @@ private func input(
 
         func review(_ mode: PostMode = .comment) async throws -> FindingsSnapshot {
             let id = try await run.coordinator.start(RunRequest(
-                prKey: run.key(), overrides: SettingsOverride(mode: .headless, postMode: mode)
+                prKey: run.key(), overrides: SettingsOverride(mode: .headless, postMode: mode), attended: false
             )).runID
             _ = try await run.wait(id)
             try await run.idle()

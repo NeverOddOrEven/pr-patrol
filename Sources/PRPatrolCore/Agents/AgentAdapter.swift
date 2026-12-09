@@ -13,6 +13,9 @@ public struct LaunchPermissions: Equatable, Sendable {
     public var directories: [String]
     public var urls: [String]
     public var allowedCommands: [String]
+    /// The other review worktrees of a Review Stack session, also among `directories`. In restricted mode their
+    /// `.prpatrol/` may be written as the session's own is, where the tool takes a rule for a folder by its path.
+    public var otherWorktrees: [String] = []
 
     public init(mode: PermissionMode = .standard, directories: [String] = [], urls: [String] = [], allowedCommands: [String] = []) {
         self.mode = mode
@@ -29,7 +32,7 @@ public struct LaunchPermissions: Equatable, Sendable {
         )
     }
 
-    var values: [String] { directories + urls + allowedCommands }
+    var values: [String] { directories + urls + allowedCommands + otherWorktrees }
 
     func scratch(in worktree: String) -> String { "\(worktree)/\(WorktreeManager.scratch)" }
 }

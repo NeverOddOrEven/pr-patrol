@@ -124,7 +124,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
     @Test func theChoiceIsKeptOnTheRunSoRetryAndContinueInTerminalGiveTheSameFiles() async throws {
         let world = try await RunWorld(baseFiles: ["AGENTS.md": "agents\n", "docs/AGENTS.md": "docs\n"])
         let id = try await world.coordinator.start(RunRequest(
-            prKey: world.key(), overrides: SettingsOverride(mode: .headless), excludedInstructions: ["docs/AGENTS.md", "nothing/here.md"]
+            prKey: world.key(), overrides: SettingsOverride(mode: .headless), excludedInstructions: ["docs/AGENTS.md", "nothing/here.md"], attended: false
         )).runID
         let run = try await world.wait(id)
         try await world.idle()
@@ -148,7 +148,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
 
     @Test func aRepositoryPatternAppliesToEveryRunAndAPlainRunChangesNothing() async throws {
         let world = try await RunWorld(baseFiles: ["AGENTS.md": "agents\n", "docs/AGENTS.md": "docs\n"])
-        let plain = try await world.coordinator.start(RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless))).runID
+        let plain = try await world.coordinator.start(RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless), attended: false)).runID
         let first = try await world.wait(plain)
         try await world.idle()
         #expect(first.excludedInstructions == nil)
@@ -158,7 +158,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
 
         let name = world.remote.repo.fullName
         try await world.config.update { $0.repositories = [{ var r = RepositoryConfig(name: name); r.instructionExcludes = ["docs/AGENTS.md"]; return r }()] }
-        let second = try await world.coordinator.start(RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless))).runID
+        let second = try await world.coordinator.start(RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless), attended: false)).runID
         _ = try await world.wait(second)
         try await world.idle()
         let after = try #require(RunArtifacts(world.remote.paths.runDirectory(for: ref, runID: second)).instructions)
