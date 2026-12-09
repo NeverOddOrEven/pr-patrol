@@ -388,20 +388,36 @@ counted.
      `LiveAgentTests`): Claude, Copilot and Cursor at least. Record results in `docs/agent-cli-notes.md`.
 2. **Settle clock and candidates.** Migration v13 (`contentChangedAt`, `RunRecord.trigger`; the `heldPosts` table already
    exists, as v16, and holds only `splitProposal`, so Phase 4 extends it; v19 to v22 are taken by the persist-state round),
-   `Autopilot.candidates`, the configuration and its validation.
+   `Autopilot.candidates`, the configuration and its validation. `interrupted` stays out of the rule's list of runs that
+   count as an attempt at a fingerprint (item 8), with a test.
 3. **Running.** The poll handler starts candidates, then manual-first queueing, the daily cap, superseding, re-checks
-   that don't mark reviewed, and notifications.
+   that don't mark reviewed, and notifications. **And surviving a restart (item 8), which is part of this phase, not a
+   follow-up:**
+   - At start, headless runs that were waiting for a place when PR Patrol quit (autopilot's and a sweep's) are put back
+     in their original order, manual first, before the first candidates are worked out, and within the daily cap.
+   - `failInterruptedRuns` turns a queued run and a running one into the same `interrupted`, which loses the one fact
+     this needs: a queued run started nothing and is safe to start again, while a running one spent tokens and may have
+     findings (kept on arrival). Keep that fact, as a column or a pass that runs first, before this phase queues anything.
+   - The daily cap skips `interrupted` rows.
+   - **Needs the owner's answer first:** stop retrying a fingerprint after two interrupted automatic runs, so a crash
+     loop can't spend without end? If not, say what bounds it.
 4. **Posting.** The gate, the confidence floor, the held-post kinds protocol with its `review` kind, Ready to Post with Post All, and the safeguards in `CommentRenderer`
-   with their preview note. The two added reasons, rows that post on their own after a poll, and their mark.
+   with their preview note. The two added reasons, rows that post on their own after a poll, and their mark. Automatic
+   posts and the retries of held rows go through the journaled `PostingService.post`, and `recoverInterruptedPosts` runs
+   at start before any retry, so a crash in the middle of an automatic post is recovered and never sent twice.
 5. **Permissions.** `auto` mode and the sandbox switch in all four adapters, the autopilot permission layer with its
    cap, the scratch folder, fallbacks, and contract v5.
 6. **Interface.** Settings (General and Repositories), attention reasons and row lines, the Risk sort, the sweep
    (its sheet and headless runs; Your Move, menu bar, digest), the Autopilot entry with the settle timer, Take Over,
    Copilot's headless view, the trigger in History and Findings.
 7. **README, spec check, full test run, build, and a run of the app** against the sandbox repository with autopilot on
-   and a 0.1h settle time.
+   and a 0.1h settle time. It includes a crash run with `CrashProbe` (README), extended as needed: kill PR Patrol with
+   automatic runs waiting and one running, start it again, and check that the waiting ones come back in order, the
+   running one is `interrupted` with its findings kept, nothing posts twice, and the settle timer is rebuilt from
+   `contentChangedAt`.
 
-At the end of each phase: `make build`, `make test`, commit and a short report. Merged into `main` locally at the end,
+At the end of each phase: `make build`, `make test`, commit and a short report. The report names any state the phase
+added that lives only in memory, and says why that is safe to lose on a quit or crash; otherwise it goes in the database. Merged into `main` locally at the end,
 not pushed.
 
 ## Tests (Swift Testing, `PRPatrolCoreTests`)
@@ -419,6 +435,13 @@ not pushed.
   Plus oldest-first ordering, the cap counting today's autopilot runs only, re-check only with open PR Patrol threads,
   and the backlog included on enable.
 - **Queue.** A manual run overtakes queued autopilot runs, and a running one isn't touched.
+- **Restart.** Each with a fresh `StateStore` and coordinator on the same database:
+  - Queued runs come back in their original order, manual first, and a run that was running does not.
+  - The daily cap holds across the restart, and skips `interrupted` rows.
+  - An `interrupted` run leaves its pull request a candidate at that fingerprint; after two (if the owner agrees to the
+    limit) it does not.
+  - The settle timer's next fire time is the same after the restart.
+  - A crash during an automatic post is recovered at start, and the held row's retry does not send it again.
 - **Posting.**
   - Gate on holds. Gate off posts.
   - The floor posts the rest and holds the run.
