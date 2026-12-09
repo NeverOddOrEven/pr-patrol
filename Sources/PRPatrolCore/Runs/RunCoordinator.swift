@@ -550,15 +550,16 @@ public actor RunCoordinator {
         for run in runs where run.id != group {
             if let pr = try? await state.pr(run.prKey), pr.state == .open { members.append(run) }
         }
+        // Checked for all before any is reserved: the session in the way may be this group's own, already continued,
+        // and releasing the group would take its reservations away.
+        if let run = members.first(where: { sessions[$0.prKey] != nil }), let existing = sessions[run.prKey] {
+            let number = (try? await state.pr(run.prKey))?.number
+            throw RunError(
+                "\(number.map { "#\($0)" } ?? "A pull request of the session") already has a session. End it before continuing this one.",
+                activeRunID: existing.runID
+            )
+        }
         for run in members {
-            if let existing = sessions[run.prKey] {
-                releaseGroup(group)
-                let number = (try? await state.pr(run.prKey))?.number
-                throw RunError(
-                    "\(number.map { "#\($0)" } ?? "A pull request of the session") already has a session. End it before continuing this one.",
-                    activeRunID: existing.runID
-                )
-            }
             var session = Session(runID: run.id, prKey: run.prKey, mode: .interactive)
             session.group = group
             session.heldBy = run.id == group ? nil : anchorRun.prKey
@@ -836,14 +837,21 @@ public actor RunCoordinator {
     }
 
     /// The pull requests whose branch is somewhere other than `startHeads` has it on GitHub, with where it is now.
-    private func movedHeads(since startHeads: [String: String]) async -> [String: String] {
+    /// `complete` is false when GitHub couldn't be asked about one of them, so that none moved can't be concluded.
+    private func movedHeads(since startHeads: [String: String]) async -> (moved: [String: String], complete: Bool) {
         var now: [String: String] = [:]
+        var complete = true
         for (key, start) in startHeads {
             guard let target = try? await target(key) else { continue }
             let client = await dependencies.clients.client(for: target.host)
-            if let head = try? await client.headSha(of: target.pr.ref), head != start { now[key] = head }
+            do {
+                let head = try await client.headSha(of: target.pr.ref)
+                if head != start { now[key] = head }
+            } catch {
+                complete = false
+            }
         }
-        return now
+        return (now, complete)
     }
 
     /// A session that pushed to branches with pull requests stacked on them, and has not been followed up.
@@ -861,13 +869,14 @@ public actor RunCoordinator {
         var found: [StackFollowUp] = []
         let open = Set(sessions.values.map(\.runID))
         for record in (try? await state.unsettledStackSessions()) ?? [] where !open.contains(record.id) {
-            let now = await movedHeads(since: record.startHeads)
+            let (now, complete) = await movedHeads(since: record.startHeads)
             var withStackAbove: [String] = []
             if let first = record.startHeads.keys.first, let stack = await stack(containing: first) {
                 withStackAbove = now.keys.sorted().filter { key in stack.members.contains { $0.parent == key } }
             }
             guard !withStackAbove.isEmpty else {
-                try? await state.settleStartHeads(record.id)
+                // Offline, nothing moving proves nothing: it is looked at again at the next start.
+                if complete { try? await state.settleStartHeads(record.id) }
                 continue
             }
             found.append(StackFollowUp(id: record.id, prKey: record.prKey, kind: record.kind, moved: withStackAbove))
@@ -896,7 +905,7 @@ public actor RunCoordinator {
     /// - Returns: The pull requests whose branch moved, and what became of the ones above them.
     public func rebaseAfterSession(_ session: SessionInfo) async -> (moved: [String], steps: [StackRebaseStep]) {
         guard let first = session.startHeads.keys.first, let stack = await stack(containing: first) else { return ([], []) }
-        let now = await movedHeads(since: session.startHeads)
+        let now = await movedHeads(since: session.startHeads).moved
         // Rebasing one carries everything stacked on it, moved or not.
         func belowMoved(_ key: String) -> Bool {
             var current = stack.member(key)?.parent

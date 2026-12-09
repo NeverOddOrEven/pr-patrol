@@ -206,7 +206,7 @@ extension AppModel {
         pausedQueue = []
         var dropped = 0
         for request in resumed {
-            let open = overviews.contains { $0.id == request.prKey }
+            let open = overviews.first { $0.id == request.prKey }?.pr.state == .open
             if open, !hasSession(request.prKey), !preparing.contains(request.prKey), !reviewQueue.contains(where: { $0.prKey == request.prKey }) {
                 reviewQueue.append(request)
             } else {

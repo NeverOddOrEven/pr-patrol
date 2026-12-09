@@ -668,7 +668,6 @@ public actor StateStore {
         }
     }
 
-    /// Records how a session ended.
     public func endBranchSession(_ id: String, at date: Date, exitStatus: Int?, as status: BranchSessionStatus = .ended) throws {
         try database.write { db in
             guard var session = try BranchSessionRecord.fetchOne(db, key: id) else { return }

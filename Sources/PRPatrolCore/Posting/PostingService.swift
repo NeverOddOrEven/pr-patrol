@@ -412,8 +412,10 @@ public actor PostingService {
         let gathered = try await gather(runID, triage: triage)
         let result = preview(gathered)
         // A review that is on GitHub and was never recorded would leave "Findings waiting" and nothing to click.
-        if !busy.contains(gathered.pr.key) {
-            try? await reconcileLanded(gathered, plan: result.plan, resuming: false)
+        // Held as a post is, so that a second preview or a post can't record the same findings while this one waits.
+        if busy.insert(gathered.pr.key).inserted {
+            defer { busy.remove(gathered.pr.key) }
+            _ = try? await reconcileLanded(gathered, plan: result.plan, resuming: false)
         }
         // Once something has been sent, `payload.json` records that instead.
         if !busy.contains(gathered.pr.key),
@@ -657,7 +659,7 @@ public actor PostingService {
                 let replies = plan.replies.count
                 var parts: [String] = []
                 if journal.sendsReview {
-                    parts.append(recovered.isEmpty && plan.review != nil
+                    parts.append(recovered.isEmpty && plan.review != nil && journal.stage == .started
                         ? "PR Patrol quit while posting these findings, before they reached GitHub, so nothing was sent."
                         : "PR Patrol quit while posting these findings. They had reached GitHub, and are recorded now.")
                 } else {

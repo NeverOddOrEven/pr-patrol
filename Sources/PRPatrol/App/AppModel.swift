@@ -109,8 +109,8 @@ final class AppModel {
     /// Sessions on the branch that were running when PR Patrol last quit or crashed, newest first, until continued or
     /// dismissed.
     var interruptedSessions: [BranchSessionRecord] = []
-    /// Reviews of a batch waiting for a terminal, next first: a batch opens `maxConcurrent` at a time. The queue is only
-    /// clicks not yet acted on, so it isn't kept across a quit.
+    /// Reviews of a batch waiting for a terminal, next first: a batch opens `maxConcurrent` at a time. Kept across a
+    /// quit, and offered again paused (`pausedQueue`).
     var reviewQueue: [RunRequest] = []
     /// Reviews that were waiting for a terminal when PR Patrol last quit. They wait for Resume or Discard rather than
     /// opening terminals on their own, in case the pull requests have moved on.

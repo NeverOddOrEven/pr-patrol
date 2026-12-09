@@ -20,7 +20,6 @@ public enum ProcessJournal {
 
     private static let directory = Mutex<URL?>(nil)
 
-    /// Starts keeping the journal in `directory`.
     public static func keep(in directory: URL) {
         try? FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
