@@ -281,6 +281,14 @@ public actor StateStore {
                 table.column("exitStatus", .integer)
             }
         }
+        // What a post did or didn't do, and which findings banner was dismissed, kept so a restart doesn't lose them.
+        migrator.registerMigration("v19") { db in
+            try db.alter(table: "runs") {
+                $0.add(column: "postNote", .text)
+                $0.add(column: "postNoteAt", .datetime)
+                $0.add(column: "bannerDismissed", .text)
+            }
+        }
         return migrator
     }
 
@@ -535,6 +543,18 @@ public actor StateStore {
             try record.update(db)
             return record
         }
+    }
+
+    /// Keeps what posting a run's findings did, or why it didn't happen. Nil clears it.
+    public func notePosting(runID: String, _ note: String?, at date: Date) throws {
+        try modifyRun(runID) {
+            $0.postNote = note
+            $0.postNoteAt = note == nil ? nil : date
+        }
+    }
+
+    public func dismissBanner(runID: String, digest: String?) throws {
+        try modifyRun(runID) { $0.bannerDismissed = digest }
     }
 
     /// Records that a run's findings were dealt with, and that the PR was reviewed as the run saw it.

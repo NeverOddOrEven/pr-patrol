@@ -32,7 +32,7 @@ extension AppModel {
                     snapshot.runID, prKey: snapshot.prKey, note: ([result.summary] + result.warnings).joined(separator: "\n")
                 )
             case .held(let reason):
-                await self?.note(reason, runID: snapshot.runID)
+                await self?.outcome(reason, runID: snapshot.runID)
             }
         }
     }
@@ -41,9 +41,37 @@ extension AppModel {
         posts[runID, default: PostingState()].note = text
     }
 
+    /// What happened to a post, or why none happened: shown now and kept, so that after a restart the run doesn't
+    /// say "Findings waiting" with no reason. Feedback on a click of another kind stays in `note`.
+    private func outcome(_ text: String, runID: String) {
+        note(text, runID: runID)
+        Task { try? await services?.state.notePosting(runID: runID, text, at: Date()) }
+    }
+
+    func dismissBanner(_ runID: String, findings document: FindingsDocument) {
+        let digest = document.digest
+        dismissedFindingsBanners[runID] = digest
+        Task { try? await services?.state.dismissBanner(runID: runID, digest: digest) }
+    }
+
+    func isBannerDismissed(_ runID: String, findings document: FindingsDocument) -> Bool {
+        dismissedFindingsBanners[runID] == document.digest
+    }
+
+    /// Reads back what was kept about a run's posting when it is first shown after a restart.
+    func restoreKept(runID: String) async {
+        guard let run = try? await services?.state.run(runID) else { return }
+        if posts[runID]?.note == nil, let note = run.postNote {
+            posts[runID, default: PostingState()].note = note
+        }
+        if dismissedFindingsBanners[runID] == nil, let digest = run.bannerDismissed {
+            dismissedFindingsBanners[runID] = digest
+        }
+    }
+
     /// After posting, which changed the pull request on GitHub.
     private func settled(_ runID: String, prKey: String, note text: String) async {
-        note(text, runID: runID)
+        outcome(text, runID: runID)
         runsRevision += 1
         await reload()
         loadPreview(runID)
@@ -155,10 +183,10 @@ extension AppModel {
                 await services?.logger.log(.info, "\(runID): \(result.summary)")
                 await settled(runID, prKey: preview.prKey, note: ([result.summary] + result.warnings).joined(separator: "\n"))
             } catch PostingError.headMoved(let current) {
-                note(PostingError.headMoved(current: current).localizedDescription, runID: runID)
+                outcome(PostingError.headMoved(current: current).localizedDescription, runID: runID)
                 movedHead = MovedHead(runID: runID, prKey: preview.prKey, current: current)
             } catch {
-                note(error.localizedDescription, runID: runID)
+                outcome(error.localizedDescription, runID: runID)
                 if error as? PostingError == .changed { loadPreview(runID) }
             }
         }
@@ -171,7 +199,7 @@ extension AppModel {
             do {
                 if dismissing { try await posting.dismissAll(runID: runID, reason: nil) }
                 try await posting.closeWithoutPosting(runID: runID)
-                note(
+                outcome(
                     dismissing
                         ? "Closed without posting, and these findings won't be raised again unless the code they quote changes."
                         : "Closed without posting. The pull request counts as reviewed.",

@@ -592,6 +592,7 @@ extension AppModel {
     func loadFindings(runID: String) async {
         guard findings[runID] == nil, let snapshot = await services?.runs.findings(runID: runID) else { return }
         findings[runID] = snapshot
+        await restoreKept(runID: runID)
     }
 }
 

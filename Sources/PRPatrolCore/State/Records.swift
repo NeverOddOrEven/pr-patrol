@@ -193,6 +193,12 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     /// For a review in a Review Stack session: the run id of the member whose worktree the agent ran in. Every member's
     /// run carries it, that one's included, so that continuing any of them continues the whole session.
     public var sessionGroup: String?
+    /// What posting this run's findings last did, or why it didn't happen: GitHub's words after a failure, the pending
+    /// review in the way, a head that moved. Shown with the findings until the next outcome replaces it.
+    public var postNote: String?
+    public var postNoteAt: Date?
+    /// The digest of the findings whose banner was dismissed; findings that differ bring the banner back.
+    public var bannerDismissed: String?
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus

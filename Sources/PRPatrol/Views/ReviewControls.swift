@@ -260,7 +260,7 @@ struct FindingsBanner: View {
 
     var body: some View {
         if let document = snapshot.document {
-            if model.dismissedFindingsBanners[snapshot.runID] != document {
+            if !model.isBannerDismissed(snapshot.runID, findings: document) {
                 let state = model.posts[snapshot.runID]
                 Banner(symbol: "checkmark.seal.fill", tint: .orange) {
                     Text(title(document)).bold()
@@ -272,7 +272,7 @@ struct FindingsBanner: View {
                         .help("Close these findings without sending anything. The pull request counts as reviewed.")
                     Button("Post") { model.post(snapshot.runID) }
                         .disabled(!canPost(state))
-                    Button("Dismiss") { model.dismissedFindingsBanners[snapshot.runID] = document }
+                    Button("Dismiss") { model.dismissBanner(snapshot.runID, findings: document) }
                         .help("Hide this notice. The findings stay in the Findings tab.")
                 }
             }

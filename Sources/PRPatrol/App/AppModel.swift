@@ -55,8 +55,9 @@ final class AppModel {
     var heldPreview: HeldPreviewRequest?
     var heldNotice: String?
     var postingAllHeld = false
-    /// Findings banners someone dismissed, by run, with the findings shown then; new findings bring the banner back.
-    var dismissedFindingsBanners: [String: FindingsDocument] = [:]
+    /// Findings banners someone dismissed, by run, with the digest of the findings shown then; new findings bring the
+    /// banner back. Kept in the run's record too.
+    var dismissedFindingsBanners: [String: String] = [:]
     var headlessOutput: [String: RunOutput] = [:]
     /// Bumped whenever run records may have changed.
     var runsRevision = 0

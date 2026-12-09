@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum DiffSide: String, Codable, Sendable {
@@ -164,6 +165,17 @@ public struct FindingsDocument: Codable, Equatable, Sendable {
         summary = try values.decode(String.self, forKey: .summary)
         findings = try values.decode([ReviewFinding].self, forKey: .findings)
         resolutions = try values.decodeIfPresent([ThreadResolution].self, forKey: .resolutions) ?? []
+    }
+}
+
+extension FindingsDocument {
+    /// A short stand-in for what the document says, to tell whether the findings someone dismissed a banner for are
+    /// the ones now shown.
+    public var digest: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = (try? encoder.encode(self)) ?? Data()
+        return SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 }
 
