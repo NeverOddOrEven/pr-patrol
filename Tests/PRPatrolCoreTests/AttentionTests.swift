@@ -66,6 +66,13 @@ private func tracked(_ id: String) -> ThreadRecord {
         #expect(failed.reasons == [.failedRun])
     }
 
+    @Test func aReviewCutShortByAQuitNeedsMeButIsNotAFailure() {
+        let cut = Attention.of(overview(pr(reviewed: "h1"), latest: run(.interrupted)), now: now)
+        #expect(cut.group == .yourMove)
+        #expect(cut.reasons == [.interruptedRun])
+        #expect(PRChip.of(overview(pr(reviewed: "h1"), latest: run(.interrupted))) == .interrupted)
+    }
+
     @Test func aPushSinceMyReviewNeedsMeAgain() {
         var record = pr(head: "h2", reviewed: "h1")
         record.diffFingerprint = "new"

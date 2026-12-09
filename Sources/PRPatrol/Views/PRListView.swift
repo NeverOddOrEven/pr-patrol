@@ -415,7 +415,7 @@ struct ChipView: View {
         switch chip {
         case .eligible, .updatedSinceReview: .blue
         case .sessionOpen, .reviewing: .purple
-        case .findingsReady: .orange
+        case .findingsReady, .interrupted: .orange
         case .reviewed, .reviewedWithoutFindings, .merged: .green
         case .failed: .red
         case .closed, .notEligible: .gray

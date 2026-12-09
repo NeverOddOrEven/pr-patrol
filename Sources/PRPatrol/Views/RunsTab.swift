@@ -182,7 +182,7 @@ private struct RunRow: View {
                         Button("Continue in Terminal") { model.continueInTerminal(runID: run.id, prKey: run.prKey) }
                             .disabled(overview.pr.state != .open)
                     }
-                    if run.status == .failed || run.status == .cancelled {
+                    if [.failed, .cancelled, .interrupted].contains(run.status) {
                         Button("Retry") { model.reviewAgain(run.id) }
                             .disabled(overview.pr.state != .open)
                         Button("Retry with…") { model.retryWithOptions(run) }

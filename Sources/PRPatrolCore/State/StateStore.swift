@@ -763,8 +763,8 @@ public actor StateStore {
     public static let interruptedRunError = "PR Patrol quit during this run."
 
     /// Runs and sessions on the branch left active by a quit or crash can't still be running. A run that had finished
-    /// and was only being continued in a terminal goes back to how it stood, rather than failing; a session on the
-    /// branch is marked interrupted, to be continued.
+    /// and was only being continued in a terminal goes back to how it stood; any other is marked interrupted, as is a
+    /// session on the branch, to be continued or retried.
     public func failInterruptedRuns(at date: Date) throws {
         try database.write { db in
             for var session in try BranchSessionRecord.filter(Column("status") == BranchSessionStatus.running.rawValue).fetchAll(db) {
@@ -779,7 +779,7 @@ public actor StateStore {
                     run.endedAt = before.endedAt ?? date
                     run.error = before.error
                 } else {
-                    run.status = .failed
+                    run.status = .interrupted
                     run.endedAt = date
                     run.error = Self.interruptedRunError
                 }

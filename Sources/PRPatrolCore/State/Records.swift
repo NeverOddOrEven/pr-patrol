@@ -131,6 +131,8 @@ public struct EventRecord: Codable, Equatable, Sendable, FetchableRecord, Mutabl
 
 public enum RunStatus: String, Codable, Sendable {
     case preparing, queued, running, findingsReady, posted, finished, failed, cancelled
+    /// PR Patrol quit or crashed while it was going. Not a failure of the review, so it doesn't count as an attempt.
+    case interrupted
 
     public var isActive: Bool { self == .preparing || self == .queued || self == .running }
 }

@@ -32,6 +32,8 @@ public enum AttentionReason: Equatable, Sendable {
     /// Findings from a review wait to be posted or closed.
     case findingsWaiting
     case failedRun
+    /// The latest review was cut short by PR Patrol quitting.
+    case interruptedRun
     case updatedSinceReview
     /// A thread I'm in whose latest comment is someone else's.
     case unansweredThread(count: Int)
@@ -53,6 +55,7 @@ public enum AttentionReason: Equatable, Sendable {
         switch self {
         case .findingsWaiting: "Findings waiting"
         case .failedRun: "Review failed"
+        case .interruptedRun: "Review interrupted"
         case .updatedSinceReview: "Updated since your review"
         case .unansweredThread(let count): count == 1 ? "1 reply to answer" : "\(count) replies to answer"
         case .notReviewed: "Not reviewed yet"
@@ -97,6 +100,8 @@ public struct Attention: Equatable, Sendable {
             move.append(.findingsWaiting)
         } else if overview.latestRun?.status == .failed {
             move.append(.failedRun)
+        } else if overview.latestRun?.status == .interrupted {
+            move.append(.interruptedRun)
         }
 
         let threads = threadsAwaiting(overview)

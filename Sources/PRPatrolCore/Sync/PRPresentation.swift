@@ -124,6 +124,8 @@ public enum PRChip: Equatable, Sendable {
     case reviewedWithoutFindings(sha: String)
     case updatedSinceReview
     case failed
+    /// The review was cut short by PR Patrol quitting.
+    case interrupted
     case closed, merged
 
     public static func of(_ overview: PROverview, sessionOpen: Bool = false) -> PRChip {
@@ -136,6 +138,7 @@ public enum PRChip: Equatable, Sendable {
         if overview.pendingRun != nil { return .findingsReady }
         if sessionOpen { return .sessionOpen }
         if run?.status == .failed { return .failed }
+        if run?.status == .interrupted { return .interrupted }
         if let reviewed = pr.lastReviewedSha {
             let short = shortSHA(reviewed)
             let done: PRChip = overview.latestClosure == .noFindings ? .reviewedWithoutFindings(sha: short) : .reviewed(sha: short)
@@ -166,6 +169,7 @@ public enum PRChip: Equatable, Sendable {
         case .reviewedWithoutFindings(let sha): "Reviewed @\(sha), no findings"
         case .updatedSinceReview: "Updated since review"
         case .failed: "Failed"
+        case .interrupted: "Interrupted"
         case .closed: "Closed"
         case .merged: "Merged"
         }

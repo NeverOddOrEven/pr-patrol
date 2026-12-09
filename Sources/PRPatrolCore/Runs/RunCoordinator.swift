@@ -1348,9 +1348,11 @@ public actor RunCoordinator {
         let snapshot = Self.snapshot(result.map { session.redactor.redact($0) }, runID: runID, prKey: prKey)
         sessions[prKey]?.findings = snapshot
         sessions[prKey]?.restoredStatus = nil
+        // Kept as it arrives, headless or not: a crash before the run ends mustn't leave findings only in the worktree,
+        // which the next review of the pull request replaces.
+        await save(prKey: prKey)
         // A headless run is judged when it exits; the file may still be rewritten until then.
         guard session.mode == .interactive else { return }
-        await save(prKey: prKey)
         if snapshot.document != nil {
             // New findings are waiting again, including after an earlier set was posted or closed.
             _ = try? await state.modifyRun(runID) {
@@ -1451,9 +1453,20 @@ public actor RunCoordinator {
                 continuation.finish()
                 return status
             }
+            var recorded = (session: outcome.sessionID, model: outcome.modelReported)
             for await line in lines {
                 if let text = launch.adapter.consume(line, into: &outcome) {
                     emit(.output(runID: runID, text: redactor.redact(text)))
+                }
+                // Kept once the stream gives them, not only when the run ends, so that a crash leaves a run that can
+                // be continued by its session.
+                if (outcome.sessionID, outcome.modelReported) != recorded {
+                    recorded = (outcome.sessionID, outcome.modelReported)
+                    let (sessionID, model) = recorded
+                    _ = try? await state.modifyRun(runID) {
+                        $0.sessionId = sessionID ?? $0.sessionId
+                        $0.modelReported = model ?? $0.modelReported
+                    }
                 }
             }
             let status = await waiter.value

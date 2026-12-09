@@ -549,10 +549,34 @@ private func contents(_ url: URL) -> String {
         #expect(run.error == nil)
         #expect(run.mode == .headless)
         let other = try #require(try await world.state.run(interrupted))
-        #expect(other.status == .failed)
+        #expect(other.status == .interrupted)
         #expect(other.error == "PR Patrol quit during this run.")
 
         await world.coordinator.terminalEnded(runID: id, exitStatus: 0)
+        await world.coordinator.cancelAll()
+        try await world.idle()
+    }
+
+    @Test func aCrashDuringAHeadlessRunKeepsItsFindingsAndSessionAndCountsAsInterrupted() async throws {
+        let world = try await RunWorld()
+        try await world.fake("lingers")
+        let id = try await world.headless()
+        let saved = world.directory(id).appending(path: "findings.json")
+        // The agent has written its findings and is still going.
+        for _ in 0..<400 where !FileManager.default.fileExists(atPath: saved.path) { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(FileManager.default.fileExists(atPath: saved.path), "kept as it arrived, not only when the run ends")
+        #expect(try await world.state.run(id)?.status == .running)
+        #expect(UUID(uuidString: try await world.state.run(id)?.sessionId ?? "") != nil)
+
+        // What the next launch does, with everything in memory gone.
+        try await world.state.failInterruptedRuns(at: Date())
+        let run = try #require(try await world.state.run(id))
+        #expect(run.status == .interrupted)
+        #expect(run.status != .failed)
+        #expect(!run.status.isActive)
+        let snapshot = try #require(await world.restarted().findings(runID: id))
+        #expect(snapshot.document?.findings.count == 1)
+
         await world.coordinator.cancelAll()
         try await world.idle()
     }
