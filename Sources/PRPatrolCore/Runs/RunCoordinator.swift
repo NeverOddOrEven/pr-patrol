@@ -1231,6 +1231,25 @@ public actor RunCoordinator {
         }
     }
 
+    /// What was found when PR Patrol started and an earlier one had not ended cleanly.
+    public struct StartRecovery: Equatable, Sendable {
+        /// Agents an earlier PR Patrol left running, which were ended.
+        public var agentsEnded: Int
+        /// Sessions on the branch recorded from the files they left in their worktrees.
+        public var sessionsRecorded: Int
+    }
+
+    /// What PR Patrol does first at start, before anything is spawned or shown: ends the agents an earlier one left
+    /// running, so that nothing still writes into a worktree; then marks the runs and sessions it left active as
+    /// interrupted; then records the sessions it never kept records of. The app and CrashProbe both start with this.
+    @discardableResult
+    public func recoverAtStart() async throws -> StartRecovery {
+        ProcessJournal.keep(in: dependencies.paths.running)
+        let ended = await ProcessJournal.reapOrphans(in: dependencies.paths.running)
+        try await state.failInterruptedRuns(at: dependencies.now())
+        return StartRecovery(agentsEnded: ended.count, sessionsRecorded: await recordLeftoverSessions())
+    }
+
     /// Records the sessions on the branch that PR Patrol started before it kept records of them, from the files they
     /// left in their worktrees, so that they can be found and the newest continued. Whether one ended or was cut short
     /// can't be told, so each is recorded as ended.
@@ -1483,7 +1502,7 @@ public actor RunCoordinator {
             let (lines, continuation) = AsyncStream.makeStream(of: Data.self)
             let splitter = LineSplitter { continuation.yield($0) }
             let tail = Tail()
-            let process = try SystemProcessRunner().spawn(launch.spec) { stream, data in
+            let process = try SystemProcessRunner().spawn(launch.spec, journaled: true) { stream, data in
                 if stream == .output {
                     transcript.append(data)
                     splitter.append(data)

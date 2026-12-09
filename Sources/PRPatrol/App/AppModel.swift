@@ -164,9 +164,13 @@ final class AppModel {
             let services = try await Services(paths: paths, configStore: store, logger: logger)
             self.services = services
             library.open(paths)
-            try await services.state.failInterruptedRuns(at: Date())
-            let recorded = await services.runs.recordLeftoverSessions()
-            if recorded > 0 { await logger.log(.info, "Recorded \(recorded) earlier sessions on the branch found in their worktrees.") }
+            let recovery = try await services.runs.recoverAtStart()
+            if recovery.agentsEnded > 0 {
+                await logger.log(.warning, "Ended \(recovery.agentsEnded) agents that an earlier PR Patrol left running.")
+            }
+            if recovery.sessionsRecorded > 0 {
+                await logger.log(.info, "Recorded \(recovery.sessionsRecorded) earlier sessions on the branch found in their worktrees.")
+            }
             await follow(services.runs)
             await loadInterruptedSessions()
             await postAutomatically(services)

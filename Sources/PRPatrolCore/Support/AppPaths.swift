@@ -18,6 +18,8 @@ public struct AppPaths: Sendable, Equatable {
     public var worktrees: URL { root.appending(path: "worktrees", directoryHint: .isDirectory) }
     public var runs: URL { root.appending(path: "runs", directoryHint: .isDirectory) }
     public var logs: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
+    /// The agents a running PR Patrol has started, so that a crash that leaves them running is put right afterwards.
+    public var running: URL { root.appending(path: "running", directoryHint: .isDirectory) }
     public var stateDatabase: URL { root.appending(path: "state.sqlite") }
 
     public func createDirectories() throws {

@@ -101,9 +101,10 @@ public final class SpawnedProcess: @unchecked Sendable {
 
     public enum Stream: Sendable { case output, error }
 
-    fileprivate init(pid: pid_t, output: Int32, error: Int32, onData: @escaping @Sendable (Stream, Data) -> Void) {
+    fileprivate init(pid: pid_t, journaled: Bool, output: Int32, error: Int32, onData: @escaping @Sendable (Stream, Data) -> Void) {
         self.pid = pid
         ProcessGroup.started(pid)
+        if journaled { ProcessJournal.note(leader: pid) }
         queue.sync {
             watch(output, .output, onData)
             watch(error, .error, onData)
@@ -113,6 +114,7 @@ public final class SpawnedProcess: @unchecked Sendable {
             while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
             // Once reaped, the id can be given to another process.
             ProcessGroup.exited(pid)
+            if journaled { ProcessJournal.forget(leader: pid) }
             let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
             queue.async { [self] in
                 exitStatus = code
@@ -190,8 +192,11 @@ public protocol ProcessRunning: Sendable {
 public struct SystemProcessRunner: ProcessRunning {
     public init() {}
 
+    /// - Parameter journaled: Whether to note it in the `ProcessJournal`, so that a crash that leaves it running is
+    ///   put right at the next start. For what can run long, such as an agent.
     public func spawn(
         _ spec: ProcessSpec,
+        journaled: Bool = false,
         onData: @escaping @Sendable (SpawnedProcess.Stream, Data) -> Void
     ) throws -> SpawnedProcess {
         guard spec.executable.hasPrefix("/") else {
@@ -246,7 +251,7 @@ public struct SystemProcessRunner: ProcessRunning {
             throw ProcessFailure(message: "Could not start \(spec.executable): \(String(cString: strerror(result)))")
         }
 
-        let process = SpawnedProcess(pid: pid, output: outputPipe[0], error: errorPipe[0], onData: onData)
+        let process = SpawnedProcess(pid: pid, journaled: journaled, output: outputPipe[0], error: errorPipe[0], onData: onData)
         let writer = inputPipe[1]
         let input = spec.input
         DispatchQueue.global().async {

@@ -132,6 +132,7 @@ struct Rig {
     init(home: String) async throws {
         paths = AppPaths(root: URL(filePath: home, directoryHint: .isDirectory))
         try paths.createDirectories()
+        ProcessJournal.keep(in: paths.running)
         state = try StateStore(path: paths.stateDatabase)
         store = ConfigStore(paths: paths)
         _ = try await store.start()
@@ -245,9 +246,9 @@ do {
 
     case "report":
         // What the app does at start.
-        try await rig.state.failInterruptedRuns(at: Date())
-        let recorded = await rig.runs.recordLeftoverSessions()
-        print("recorded leftover sessions: \(recorded)")
+        let recovery = try await rig.runs.recoverAtStart()
+        print("agents an earlier process left running, now ended: \(recovery.agentsEnded)")
+        print("recorded leftover sessions: \(recovery.sessionsRecorded)")
         let posting = PostingService(paths: rig.paths, state: rig.state, config: rig.store, clients: rig.clients, mirrors: rig.mirrors)
         for item in await posting.recoverInterruptedPosts() {
             print("interrupted post found for \(item.runID): \(item.note)")
