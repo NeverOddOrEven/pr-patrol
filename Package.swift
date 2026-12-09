@@ -19,6 +19,7 @@ let package = Package(
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
         .executableTarget(name: "VerifyAgents", dependencies: ["PRPatrolCore"]),
+        .executableTarget(name: "CrashProbe", dependencies: ["PRPatrolCore"]),
         .testTarget(name: "PRPatrolCoreTests", dependencies: ["PRPatrolCore"]),
     ]
 )

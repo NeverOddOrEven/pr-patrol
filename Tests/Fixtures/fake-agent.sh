@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stands in for an agent CLI in tests. Behaves like `claude`: interactive unless given -p.
 # `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, briefonly (no findings, a claim not found), split,
-# splitsame, splitother, fallback, none, invalid, badbrief, slow, error.
+# splitsame, splitother, fallback, none, invalid, badbrief, slow, lingers, error.
 set -eu
 
 case "${1:-}" in
@@ -98,6 +98,11 @@ fallback)
     ;;
 invalid) write_findings '{"schemaVersion":1}' ;;
 slow) exec sleep 30 ;;
+# Writes its findings, then goes on for as long as it is left: for killing the app mid-run.
+lingers)
+    write_findings "$findings"
+    exec sleep 600
+    ;;
 error)
     echo "boom" >&2
     emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"The model is unavailable.\",\"session_id\":\"$session\"}"
