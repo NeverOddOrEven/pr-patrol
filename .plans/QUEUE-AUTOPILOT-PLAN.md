@@ -29,8 +29,8 @@ Owner's decisions (2026-12-08, by interview):
 - **Posting: acts by default** (decided 2026-12-08 with the proposals). Findings post inline as soon as the run validates.
   A manual gate, global or per repository and off by default, holds them in **Ready to Post** instead.
 - **Safeguards on every post**, attended or not: @mentions are neutralised and only https links survive.
-- **Sweep follows autopilot.** "Review N unreviewed" opens the batch sheet with the autopilot post setting preselected
-  (post, or Ready to Post with the gate on), not triage.
+- **Sweep follows autopilot.** "Review N unreviewed" runs autopilot's reviews early: headless, in every watched
+  repository, posting or held as each repository's gate says (Decided after the Phase 1 review, 5 and 6).
 - **Permissions: configurable, two separate settings.**
   - A new **`auto` permission mode**, usable for any review: each tool's own classifier decides each tool call.
     Autopilot runs default to it.
@@ -62,6 +62,30 @@ This reverses the improvements plan's principle "anything new that could post wi
 8. **Name clash.** Copilot CLI has its own `--autopilot` flag. PR Patrol never passes it, and the docs say "PR Patrol
    autopilot" where it could be confused.
 
+### Decided after the Phase 1 review (2026-12-09, with the owner)
+1. **Autopilot never loosens permissions.** An automatic review runs the tighter of the mode autopilot asks for and
+   the mode a review the owner starts would get in that repository, ordered restricted, `auto`, standard, allow-all.
+   A restricted repository (or a global restricted) stays restricted. Standard and allow-all become `auto`.
+2. **The autopilot permission layer holds only the mode and the sandbox switch.** It can turn Sandbox commands on,
+   never off. Folders, websites and the allowed and denied commands always come from the repository and global
+   settings. Any other key under `autopilot.permissions` is an unknown-key error.
+3. **A scratch folder for every sandboxed review**, autopilot or not. PR Patrol makes one per run, points `TMPDIR` at
+   it, allows writes there where the tool's sandbox takes a path, tells the agent in the contract to use `$TMPDIR`,
+   and removes it when the run ends. The shared per-user temp folder and `/tmp` are not opened.
+4. **Ready to Post holds any automatic post that was stopped**, whoever started the run. Two reasons are added: the
+   owner's pending review, and a failed post with GitHub's words kept. Triage runs and attended runs waiting for
+   confirmation are not rows. Some rows post on their own once the obstacle has passed (Posting and the gate, below).
+5. **A sweep is headless**, an exception to "every review the owner starts is attended" (SPEC §14). A running
+   headless review gains **Take Over**, and Copilot's headless view is cut down to match the other tools'.
+6. **A sweep covers every watched repository**, whether or not autopilot is on there. A repository with no autopilot
+   settings of its own uses the global ones.
+7. **An Autopilot entry under Activity** shows running automatic reviews, the ones waiting for a place, and the ones
+   up next with a countdown. The countdown is true: a timer polls the repository when a settle time ends.
+8. **Not in this round: keeping state across a quit or crash.** The owner wants nothing lost when the app exits (the
+   run's posting note and the reviews waiting for a terminal are in memory today). A separate session audits and
+   fixes that. In this round, everything new is driven from the database: `heldPosts` rows, their retry times, and
+   the settle clock.
+
 ## Verified before planning (2026-12-08)
 
 | Fact | Where |
@@ -70,7 +94,7 @@ This reverses the improvements plan's principle "anything new that could post wi
 | Nothing records when a pull request's content last changed. `updatedAt` also moves on comments | `PRRecord`, `SyncEngine.fingerprint` (`SyncEngine.swift:266`) |
 | The diff fingerprint already ignores rebases | `SyncEngine.swift:274-286` |
 | `eligibleSince` is stored | `Records.swift:52` |
-| Batch reviews are headless, triage by default, and skip pull requests with a session | `BatchReview` (`Recovery.swift:53`), `AppModel.reviewBatch` |
+| Batch reviews open a terminal each (attended), triage by default, and skip pull requests with a session | `BatchReview` (`Recovery.swift:53`), `AppModel.reviewBatch` |
 | Polling stops while locked, inactive or asleep | `PollInhibitor`, `SessionMonitor.swift` |
 | Latest migration is `v12`. Contract is v4 | `StateStore.swift:208`, `PromptRenderer.swift:4` |
 | A re-check run is a run with the `recheck` harness | `HarnessTemplate.recheckID` |
@@ -98,13 +122,20 @@ models also often declined on their own first.
   leaves the fingerprint unchanged and so doesn't touch it. A pull request seen for the first time, or carried over from
   before the migration, starts the clock when PR Patrol first fingerprints it. Its real last push isn't trusted: commit
   dates can be anything.
-- **Settled** means `now - contentChangedAt >= settleHours`. Granularity is the poll interval: candidates are worked out
-  at the end of every poll. No timer is needed.
+- **Settled** means `now - contentChangedAt >= settleHours`. Candidates are worked out at the end of every poll.
+- **Settle timer.** So that the Autopilot entry's countdown is true, the app also sets a timer for the earliest
+  `contentChangedAt + settleHours` among pull requests that would otherwise be candidates. When it fires, the app polls
+  just that repository (the path used after PR Patrol's own changes), and the poll's end works out candidates as
+  usual. Nothing is started from the timer itself, so a review never starts on content older than a poll. The timer
+  doesn't fire while polling is paused; the catch-up poll after an unlock or wake covers it. It is rebuilt from the
+  database at startup.
 
 ### Candidates (`Autopilot.candidates`, pure, in `PRPatrolCore/Sync/Autopilot.swift`)
 A pull request is a **review candidate** when every one of these holds:
 - its repository has autopilot on, and it is open, eligible and not the user's own
 - settled, not muted, snoozed or in a muted repository
+
+  A sweep uses the same function with three checks waived: autopilot on, settled, and the daily cap.
 - never reviewed (`lastReviewedFingerprint == nil`). A reviewed pull request that changed is a re-check candidate,
   below.
 - no session, no queued or running run, no run with findings waiting or held
@@ -138,7 +169,10 @@ restart doesn't reset it.
     - `id`, `prKey`
     - `kind`: only `review` this round. Proposal 4 adds `reply` and `resolution`.
     - `runId` (optional; a reply draft may come from elsewhere)
-    - `reason`: `gate`, `confidenceFloor` or `headMoved`
+    - `reason`: `gate`, `confidenceFloor`, `headMoved`, `pendingReview`, `postFailed` or `approvedSince`
+    - `detail` (optional): GitHub's words for a failed post
+    - `retryUntil` (optional): set while the row will post on its own; empty means it waits for a click
+    - `lastTriedAt` (optional)
     - the head it was made against
     - `status`: `waiting`, `posted`, `closed` or `superseded`
     - created and settled times
@@ -155,6 +189,22 @@ restart doesn't reset it.
     passes. An item whose head has moved is left for the owner and says so.
   - **Life cycle.** Posting or closing the run settles its row. A later autopilot run supersedes it (Decided while
     planning, 3).
+  - **Which runs get a row.** Any run whose post would have happened on its own and didn't, whoever started it. Of
+    today's `.held` results from `PostingService.automatic`, the error path becomes a row; "no findings", triage and
+    "waiting for you to post" do not.
+  - **Rows that post on their own.** Worked out after each poll of the row's repository, from the rows alone, so a
+    restart loses nothing:
+    - `pendingReview`: once the poll shows the owner's pending review gone, it posts. If the head moved it becomes
+      `headMoved`. If anyone, the owner included, has approved the pull request at this content, it becomes
+      `approvedSince`. Both wait for a click.
+    - `postFailed` from a failure that can pass (a 5xx, a primary or secondary rate limit, a network error): tried
+      again after each poll, or once the rate limit resets, until `retryUntil`, 24 hours after the first failure. Then
+      it waits for a click and says so. The poll before each try reads back anything that did land, so nothing is
+      sent twice.
+    - `postFailed` from anything else (sign-in expired, no access, a payload rejected after the existing body-only
+      retry), and `gate`, `confidenceFloor`, `headMoved` and `approvedSince`: a click, always.
+  - **The mark.** A row with `retryUntil` set shows that it will post on its own, why it hasn't yet, and when it is
+    next tried. Post and Post All still post it at once; Post All leaves a row a pending review still blocks.
 - Re-check replies and resolutions follow the same post-or-gate rule (`sendReplies` as today for `comment`). This round
   they are held as part of their run's `review` item, not as separate `reply` or `resolution` items.
 
@@ -173,9 +223,15 @@ restart doesn't reset it.
   A tool without one, or one that fails Phase 1, shows "Sandbox not available for <tool>" in Settings and Run Options
   and runs unsandboxed. It isn't refused. Copilot's shows "network not blocked", and the contract's sandbox section
   then leaves network out for it. Cursor's needs `auto`, so under standard it is "not available".
-- `autopilot.permissions`: a `PermissionsOverride` layered over the repository's, with `mode: auto` by default. So the
-  global, then repository, then autopilot layers resolve as other permission settings do, and Run Options shows the
-  source.
+- `autopilot.permissions`: its own small type holding `mode` (default `auto`) and `sandbox`, not a
+  `PermissionsOverride`. The repository's autopilot value comes before the global one. The result is then capped
+  (`Permissions.forAutomaticReview`, pure): the mode is the tighter of it and the mode a manual review of the
+  repository resolves to, ordered restricted, `auto`, standard, allow-all, and `sandbox` is on if either has it on.
+  Every list comes from the repository and global layers. Settings and Run Options show the source and say when the
+  cap applied ("restricted, the repository's; autopilot asked for auto").
+- **Scratch folder.** With Sandbox commands on, each run gets `<run folder>/scratch`, removed when the run ends. The
+  launch sets `TMPDIR` to its real path (no `/var` or `/tmp` symlink in it, since sandbox rules match real paths) and
+  adds it to the sandbox's writable paths where the tool takes them. Phase 5 records per tool whether it does.
 - A tool whose `auto` mapping fails verification in Phase 1 falls back to `standard` for that tool. Settings say so,
   and `docs/agent-cli-notes.md` records why. After Phase 1 that is Cursor without the sandbox, and Grok Build.
 - Refusal counting: Claude's `permission_denied` events (classifier or rule) and Copilot's two failure texts can be
@@ -183,7 +239,8 @@ restart doesn't reset it.
 - **Contract v5.** It adds two conditional sections:
   - *Refused commands* (in `auto` mode): "A safety check may refuse a command. Don't retry it in another form or work
     around it. Note in the summary what you couldn't run, and continue from the code."
-  - *Sandbox* (when on): "Shell commands run in a sandbox: no network, writes only inside this worktree. Don't install
+  - *Sandbox* (when on): "Shell commands run in a sandbox: no network, writes only inside this worktree and in
+    `$TMPDIR`, which is a scratch folder for this review. Put temporary files there, never in `/tmp`. Don't install
     dependencies or run builds or tests that download anything. If a command fails because of the sandbox, don't work
     around it. Say in the summary what you couldn't check, and review from the code."
 
@@ -200,8 +257,27 @@ restart doesn't reset it.
   - in the menu-bar item
   - as an action on the digest notification
   
-  It opens the batch sheet preselected with those candidates, with post mode from the autopilot setting. The settle rule
-  is ignored because the owner is choosing.
+  N counts every watched repository, whether or not autopilot is on there. It opens a sweep sheet that lists those
+  pull requests by repository and says what happens to each repository's findings: posted, or Ready to Post where its
+  gate or the global one is on. The settle rule is ignored because the owner is choosing.
+  - Sweep reviews don't go through `BatchReview`, which opens terminals. They are headless runs with
+    `trigger: sweep`, started through the same path as autopilot's and queued under `maxConcurrent`, each with its
+    repository's autopilot harness, agent and permissions, or the global autopilot settings where it has none.
+- **Autopilot entry** (sidebar, under Activity), in three groups:
+  - *Reviewing now*: running runs whose trigger is `autopilot` or `sweep`, each with Show, Take Over and Cancel.
+  - *Waiting for a place*, in queue order.
+  - *Up next*: candidates but for the settle time, each with a countdown to `contentChangedAt + settleHours`
+    ("Reviews in 00:02:01"). One whose time has passed says why it hasn't started: no free place and how many are
+    ahead, the daily limit, the screen locked or polling paused.
+  
+  Its header carries "Review N unreviewed".
+- **Take Over.** On a running headless review whose session id is known: cancel the process, then continue the same
+  conversation in a terminal through the existing Continue in Terminal path. The run then counts as attended
+  (`beforeResume` is set), so it posts by `interactivePost`. Disabled, with the reason, until the tool has given a
+  session id.
+- **Copilot's headless view.** `CopilotAdapter.consume` shows its `assistant.message` text and one line for each tool
+  call, as `StreamJSON` does for the other tools, in place of every `content`, `text`, `message` and `result` string in
+  the stream. It needs a captured Copilot stream as a fixture.
 
 ### Configuration (SPEC §4, README)
 ```yaml
@@ -210,7 +286,7 @@ autopilot:                  # global defaults
   dailyLimit: null          # no cap
   gate: false               # true: hold findings in Ready to Post
   confidenceFloor: null     # e.g. 0.5
-  permissions: { mode: auto }
+  permissions: { mode: auto }   # only mode and sandbox; never looser than the repository's own
 agents:
   permissions:
     sandbox: false          # new; any review
@@ -298,11 +374,12 @@ counted.
 3. **Running.** The poll handler starts candidates, then manual-first queueing, the daily cap, superseding, re-checks
    that don't mark reviewed, and notifications.
 4. **Posting.** The gate, the confidence floor, the held-post kinds protocol with its `review` kind, Ready to Post with Post All, and the safeguards in `CommentRenderer`
-   with their preview note.
-5. **Permissions.** `auto` mode and the sandbox switch in all four adapters, the autopilot permission layer, fallbacks,
-   and contract v5.
+   with their preview note. The two added reasons, rows that post on their own after a poll, and their mark.
+5. **Permissions.** `auto` mode and the sandbox switch in all four adapters, the autopilot permission layer with its
+   cap, the scratch folder, fallbacks, and contract v5.
 6. **Interface.** Settings (General and Repositories), attention reasons and row lines, the Risk sort, the sweep
-   (Your Move, menu bar, digest), the trigger in History and Findings.
+   (its sheet and headless runs; Your Move, menu bar, digest), the Autopilot entry with the settle timer, Take Over,
+   Copilot's headless view, the trigger in History and Findings.
 7. **README, spec check, full test run, build, and a run of the app** against the sandbox repository with autopilot on
    and a 0.1h settle time.
 
@@ -330,7 +407,12 @@ not pushed.
   - A moved head holds, then a later run supersedes the held one without dismissing its findings.
 - **Held posts.**
   - A held run gets one waiting row with its reason. Posting or closing the run settles it.
-  - Post All skips an item whose head moved.
+  - Post All skips an item whose head moved, and one a pending review still blocks.
+  - A failed post and a pending review each make a row, for a run of any trigger. Triage and attended-confirm don't.
+  - A pending-review row posts after the poll that shows the review gone. It turns into `headMoved` or
+    `approvedSince` instead when those hold.
+  - A passing failure is retried after each poll until `retryUntil`, then waits. Any other failure waits at once.
+  - Retry state is read from the rows, so a fresh `StateStore` on the same database carries on.
   - A second kind in a test target appears in the same list through the protocol alone.
 - **Re-check.** An automatic re-check leaves the pull request "updated since review".
 - **Safeguards.**
@@ -340,7 +422,17 @@ not pushed.
   - Applied on manual posts too.
 - **Adapters.** The `auto` and sandbox arguments per tool and mode, deny rules still passed, and the fallback to
   standard for an unverified tool.
-- **Config.** Defaults, the precedence of the autopilot, repository and global layers, and unknown-key errors.
+- **Config.** Defaults, the precedence of the autopilot, repository and global layers, and unknown-key errors
+  (a list under `autopilot.permissions` is one).
+- **Permission cap.** Every pair of asked-for mode and repository mode gives the tighter. A global restricted holds.
+  Autopilot can turn the sandbox on and can't turn it off.
+- **Scratch folder.** Made only with the sandbox on, `TMPDIR` set to its real path, removed at the end of the run.
+- **Sweep.** It counts repositories with autopilot off, ignores the settle time and the cap, starts headless runs with
+  the `sweep` trigger, and holds where a gate is on.
+- **Settle timer.** The next fire time is the earliest settle time among would-be candidates. Firing asks for a poll
+  and starts nothing.
+- **Take Over.** Refused without a session id. Afterwards the run counts as attended.
+- **Copilot's view.** A recorded stream gives its messages and one line per tool call, and nothing else.
 - **Contract v5.** Its sections appear only when they apply.
 
 ## Risks
