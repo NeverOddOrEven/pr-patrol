@@ -29,6 +29,16 @@ struct PRDetailView: View {
                     Button("Dismiss") { model.sessionNotice = nil }
                 }
             }
+            ForEach(model.stackFollowUps.filter { $0.prKey == overview.id || $0.moved.contains(overview.id) }) { followUp in
+                Banner(symbol: "arrow.triangle.branch", tint: .orange) {
+                    Text("A session pushed before PR Patrol quit.").bold()
+                    Text("The pull requests stacked on \(model.followUpNumbers(followUp)) haven't been rebased onto what it pushed.")
+                        .font(.callout)
+                } actions: {
+                    Button("Rebase Stacked PRs") { model.rebaseStack(after: followUp) }
+                    Button("Leave Them") { model.dismissFollowUp(followUp) }
+                }
+            }
             if model.detailTab == .overview, model.pendingReviewWarnings.contains(overview.id) {
                 Banner(symbol: "exclamationmark.triangle.fill", tint: .yellow) {
                     Text("You already have a pending review on this pull request.").bold()

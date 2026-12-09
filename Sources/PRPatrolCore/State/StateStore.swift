@@ -310,6 +310,12 @@ public actor StateStore {
                 table.column("request", .blob).notNull()
             }
         }
+        // The heads a session on the branch started from, so that what it pushed before a quit can still be followed up.
+        migrator.registerMigration("v22") { db in
+            try db.alter(table: "branchSessions") { table in
+                table.add(column: "startHeads", .text).notNull().defaults(to: "{}")
+            }
+        }
         return migrator
     }
 
@@ -493,6 +499,19 @@ public actor StateStore {
         }
     }
 
+    /// Adds events that are already seen: what PR Patrol did itself, which isn't new to anyone.
+    public func addSeen(_ events: [PatrolEvent], prKey: String, at date: Date) throws {
+        try database.write { db in
+            for event in events {
+                var record = EventRecord(
+                    id: nil, prKey: prKey, type: event.type, actor: event.actor,
+                    summary: event.summary, threadId: event.threadID, createdAt: date, seenAt: date
+                )
+                try record.insert(db)
+            }
+        }
+    }
+
     public func add(_ events: [PatrolEvent], prKey: String, at date: Date) throws {
         try database.write { try Self.insert(events, prKey: prKey, at: date, $0) }
     }
@@ -624,6 +643,22 @@ public actor StateStore {
     public func branchSessions(prKey: String) throws -> [BranchSessionRecord] {
         try database.read {
             try BranchSessionRecord.filter(Column("prKey") == prKey).order(Column("startedAt").desc, Column("id").desc).fetchAll($0)
+        }
+    }
+
+    /// Sessions that carry a stack along with them and whose follow-up in the stack hasn't been done, newest first.
+    public func unsettledStackSessions() throws -> [BranchSessionRecord] {
+        try database.read { db in
+            try BranchSessionRecord.filter(Column("status") != BranchSessionStatus.running.rawValue).order(Column("startedAt").desc).fetchAll(db)
+        }.filter { $0.kind.carriesTheStack && !$0.startHeads.isEmpty }
+    }
+
+    /// Marks what a session moved as followed up: a continued session starts from the heads as they are then.
+    public func settleStartHeads(_ id: String) throws {
+        try database.write { db in
+            guard var session = try BranchSessionRecord.fetchOne(db, key: id), !session.startHeads.isEmpty else { return }
+            session.startHeads = [:]
+            try session.update(db)
         }
     }
 

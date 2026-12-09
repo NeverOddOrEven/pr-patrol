@@ -5,6 +5,9 @@ public enum EventType: String, Codable, Sendable, CaseIterable {
     case reviewSubmitted, newFeedback, closed, merged, findingsReady, reviewFinished, reviewFailed
     /// A pull request stacked above, which a finding was posted as fixed by, closed without merging or changed the fix.
     case stackFixLost
+    /// PR Patrol rebased the pull requests stacked above a branch a session pushed to. Recorded as already seen: it is
+    /// something PR Patrol did, and there is nothing in it to be told about as new.
+    case stackRebased
 }
 
 public struct PatrolEvent: Equatable, Sendable {

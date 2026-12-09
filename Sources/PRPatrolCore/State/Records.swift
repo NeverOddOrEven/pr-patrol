@@ -276,11 +276,16 @@ public struct BranchSessionRecord: Codable, Equatable, Sendable, FetchableRecord
     public var startedAt: Date
     public var endedAt: Date?
     public var exitStatus: Int?
+    /// The head of each pull request it may push to, on GitHub, when it started. Kept until what it moved has been
+    /// followed up in the stack, whether it ended in front of the app or a quit came first; empty once that is done.
+    public var startHeads: [String: String] = [:]
 
     public init(
         id: String, prKey: String, prKeys: [String], kind: SessionKind, agent: AgentKind, sessionId: String?, model: String?,
-        effort: String, context: String, worktrees: [String], status: BranchSessionStatus = .running, startedAt: Date
+        effort: String, context: String, worktrees: [String], status: BranchSessionStatus = .running, startedAt: Date,
+        startHeads: [String: String] = [:]
     ) {
+        self.startHeads = startHeads
         self.id = id
         self.prKey = prKey
         self.prKeys = prKeys

@@ -830,21 +830,73 @@ public actor RunCoordinator {
         return steps
     }
 
+    private func stack(containing key: String) async -> PRStack? {
+        guard let pr = try? await state.pr(key), let prs = try? await state.prs(inRepo: pr.repoKey) else { return nil }
+        return PRStacks.find(in: prs).first { $0.member(key) != nil }
+    }
+
+    /// The pull requests whose branch is somewhere other than `startHeads` has it on GitHub, with where it is now.
+    private func movedHeads(since startHeads: [String: String]) async -> [String: String] {
+        var now: [String: String] = [:]
+        for (key, start) in startHeads {
+            guard let target = try? await target(key) else { continue }
+            let client = await dependencies.clients.client(for: target.host)
+            if let head = try? await client.headSha(of: target.pr.ref), head != start { now[key] = head }
+        }
+        return now
+    }
+
+    /// A session that pushed to branches with pull requests stacked on them, and has not been followed up.
+    public struct StackFollowUp: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var prKey: String
+        public var kind: SessionKind
+        /// The pull requests whose branch it moved that have others stacked on them.
+        public var moved: [String]
+    }
+
+    /// The sessions whose pushes the stack hasn't been rebased for, as a quit or crash left them, to offer the rebase
+    /// for. A session that moved nothing the stack depends on is settled here, as there is nothing to offer for it.
+    public func unsettledFollowUps() async -> [StackFollowUp] {
+        var found: [StackFollowUp] = []
+        let open = Set(sessions.values.map(\.runID))
+        for record in (try? await state.unsettledStackSessions()) ?? [] where !open.contains(record.id) {
+            let now = await movedHeads(since: record.startHeads)
+            var withStackAbove: [String] = []
+            if let first = record.startHeads.keys.first, let stack = await stack(containing: first) {
+                withStackAbove = now.keys.sorted().filter { key in stack.members.contains { $0.parent == key } }
+            }
+            guard !withStackAbove.isEmpty else {
+                try? await state.settleStartHeads(record.id)
+                continue
+            }
+            found.append(StackFollowUp(id: record.id, prKey: record.prKey, kind: record.kind, moved: withStackAbove))
+        }
+        return found
+    }
+
+    /// Rebases the pull requests stacked on what a session moved, as `rebaseAfterSession` does for one that ended in
+    /// front of the app, and settles it. A session that is not known, or already settled, has nothing to follow.
+    public func followUp(sessionID: String) async -> (moved: [String], steps: [StackRebaseStep]) {
+        guard let record = try? await state.branchSession(sessionID), !record.startHeads.isEmpty else { return ([], []) }
+        let session = SessionInfo(runID: record.id, prKey: record.prKey, mode: .interactive, kind: record.kind, startHeads: record.startHeads)
+        let result = await rebaseAfterSession(session)
+        try? await state.settleStartHeads(sessionID)
+        return result
+    }
+
+    /// Leaves what a session moved as it is: the stack isn't rebased for it.
+    public func settleFollowUp(sessionID: String) async {
+        try? await state.settleStartHeads(sessionID)
+    }
+
     /// After a session on the branch has ended: for each of its pull requests whose branch moved on GitHub while it
     /// ran, has GitHub rebase the pull requests stacked on it, as `rebaseAbove` does, relative to the heads they were
     /// built on when the session started.
     /// - Returns: The pull requests whose branch moved, and what became of the ones above them.
     public func rebaseAfterSession(_ session: SessionInfo) async -> (moved: [String], steps: [StackRebaseStep]) {
-        guard let first = session.startHeads.keys.first, let pr = try? await state.pr(first),
-              let prs = try? await state.prs(inRepo: pr.repoKey),
-              let stack = PRStacks.find(in: prs).first(where: { $0.member(first) != nil })
-        else { return ([], []) }
-        var now: [String: String] = [:]
-        for (key, start) in session.startHeads {
-            guard let target = try? await target(key) else { continue }
-            let client = await dependencies.clients.client(for: target.host)
-            if let head = try? await client.headSha(of: target.pr.ref), head != start { now[key] = head }
-        }
+        guard let first = session.startHeads.keys.first, let stack = await stack(containing: first) else { return ([], []) }
+        let now = await movedHeads(since: session.startHeads)
         // Rebasing one carries everything stacked on it, moved or not.
         func belowMoved(_ key: String) -> Bool {
             var current = stack.member(key)?.parent
@@ -1085,7 +1137,7 @@ public actor RunCoordinator {
         try await state.save(BranchSessionRecord(
             id: runID, prKey: prKey, prKeys: prKeys, kind: kind, agent: agent.kind, sessionId: sessionID, model: agent.model,
             effort: settings.effort.value, context: settings.context.value, worktrees: worktrees.map(\.path),
-            startedAt: dependencies.now()
+            startedAt: dependencies.now(), startHeads: startHeads
         ))
 
         sessions[prKey]?.worktree = home
@@ -1147,8 +1199,10 @@ public actor RunCoordinator {
             var redactor = Redactor()
             secrets.forEach { redactor.register(secret: $0) }
             let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: secrets, terminal: true)
-            var startHeads: [String: String] = [:]
-            for key in record.prKeys {
+            // What it started from stays, so that what it pushed before the quit is followed up when it ends. Where
+            // that has been done, or nothing was kept, it starts from the heads as they are now.
+            var startHeads = record.startHeads
+            for key in record.prKeys where startHeads[key] == nil {
                 if let pr = try await state.pr(key) { startHeads[key] = pr.headSha }
             }
             let folder = home.appending(path: Self.sessionFolder(id), directoryHint: .isDirectory)
@@ -1159,6 +1213,7 @@ public actor RunCoordinator {
             resumed.status = .running
             resumed.endedAt = nil
             resumed.exitStatus = nil
+            resumed.startHeads = startHeads
             try await state.save(resumed)
             sessions[record.prKey]?.worktree = home
             sessions[record.prKey]?.redactor = redactor

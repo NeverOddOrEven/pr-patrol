@@ -67,6 +67,8 @@ final class AppModel {
     var sessionConflict: SessionConflict?
     var discardingFix: FixDiscard?
     var sessionNotice: String?
+    /// Sessions that pushed to a branch with others stacked on it before PR Patrol quit, which haven't been rebased.
+    var stackFollowUps: [RunCoordinator.StackFollowUp] = []
     /// PRs GitHub is being asked to rebase.
     var rebasing: Set<String> = []
     /// PRs whose approval is on its way to GitHub.
@@ -179,6 +181,7 @@ final class AppModel {
         await startPolling()
         subscriptions.append(Task { [weak self] in await self?.recoverPosts() })
         await restoreQueue()
+        subscriptions.append(Task { [weak self] in await self?.loadFollowUps() })
         subscriptions.append(Task { [weak self] in await self?.detectTools() })
         let states = await store.states()
         // Compared with what was last acted on: a control shows its new value before the save lands.

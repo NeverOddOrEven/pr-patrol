@@ -271,6 +271,23 @@ struct QueuePanel: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if !model.stackFollowUps.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Stacks not rebased since PR Patrol quit").font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(model.stackFollowUps) { followUp in
+                    HStack {
+                        Text("Pushed to \(model.followUpNumbers(followUp))").lineLimit(1)
+                        Spacer()
+                        Button("Rebase") { model.rebaseStack(after: followUp) }.buttonStyle(.link)
+                        Button("Leave") { model.dismissFollowUp(followUp) }.buttonStyle(.link)
+                    }
+                    .font(.callout)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+        }
         if !model.pausedQueue.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Waiting when PR Patrol quit").font(.caption.bold()).foregroundStyle(.secondary)

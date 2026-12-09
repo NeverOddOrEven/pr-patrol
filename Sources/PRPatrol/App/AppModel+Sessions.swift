@@ -233,15 +233,45 @@ extension AppModel {
 
     /// Once a session that may have moved branches in a stack ends, the PRs stacked on each moved one are rebased onto it.
     private func followUpTheStack(after session: SessionInfo) {
-        guard let runs = services?.runs, session.startHeads.keys.contains(where: { stacks[$0] != nil }) else { return }
-        Task {
-            let (moved, steps) = await runs.rebaseAfterSession(session)
-            guard !steps.isEmpty else { return }
-            let numbers = moved.compactMap { key in overviews.first { $0.id == key }?.pr.number }
-            sessionNotice = "The session pushed \(CommentRenderer.list(numbers)). " + StackRebaseStep.summary(steps)
-            if let stack = moved.first.flatMap({ stacks[$0] }) { syncAfterChange(stack.members.map(\.key)) }
-            openRebaseSessions(for: steps)
+        guard session.startHeads.keys.contains(where: { stacks[$0] != nil }) else { return }
+        Task { await followUp(sessionID: session.runID) }
+    }
+
+    /// Rebases what stands on the branches a session pushed to, settles it, and says what became of them: on screen,
+    /// and kept as an event on the first pull request it moved, as nobody need be looking.
+    func followUp(sessionID: String) async {
+        guard let runs = services?.runs else { return }
+        let (moved, steps) = await runs.followUp(sessionID: sessionID)
+        guard !steps.isEmpty else { return }
+        let numbers = moved.compactMap { key in overviews.first { $0.id == key }?.pr.number }
+        let notice = "The session pushed \(CommentRenderer.list(numbers)). " + StackRebaseStep.summary(steps)
+        sessionNotice = notice
+        if let key = moved.first {
+            try? await services?.state.addSeen([PatrolEvent(.stackRebased, summary: notice)], prKey: key, at: Date())
         }
+        if let stack = moved.first.flatMap({ stacks[$0] }) { syncAfterChange(stack.members.map(\.key)) }
+        openRebaseSessions(for: steps)
+    }
+
+    /// Finds the sessions whose pushes the stack was never rebased for, because PR Patrol quit first, and offers to.
+    func loadFollowUps() async {
+        guard let runs = services?.runs else { return }
+        stackFollowUps = await runs.unsettledFollowUps()
+    }
+
+    /// The pull requests a session pushed to that others are stacked on, by number.
+    func followUpNumbers(_ followUp: RunCoordinator.StackFollowUp) -> String {
+        CommentRenderer.list(followUp.moved.compactMap { key in overviews.first { $0.id == key }?.pr.number })
+    }
+
+    func rebaseStack(after followUp: RunCoordinator.StackFollowUp) {
+        stackFollowUps.removeAll { $0.id == followUp.id }
+        Task { await self.followUp(sessionID: followUp.id) }
+    }
+
+    func dismissFollowUp(_ followUp: RunCoordinator.StackFollowUp) {
+        stackFollowUps.removeAll { $0.id == followUp.id }
+        Task { await services?.runs.settleFollowUp(sessionID: followUp.id) }
     }
 
     /// Offers to fix a stack in one session, each member with open feedback chosen to start with.
@@ -415,6 +445,7 @@ extension AppModel {
         showPullRequests()
         detailTab = .terminal
         preparing.insert(session.prKey)
+        stackFollowUps.removeAll { $0.id == session.id }
         Task {
             defer {
                 preparing.remove(session.prKey)
