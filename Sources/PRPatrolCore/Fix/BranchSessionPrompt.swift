@@ -1,10 +1,11 @@
 /// What a session on a pull request's branch is given: `.prpatrol/fix.md` for a fix session (a grill-me interview about
 /// the open feedback, then the fixes), `.prpatrol/rebase.md` for a rebase (onto the base branch, then the push, with no
 /// go-ahead to wait for), `.prpatrol/split.md` for Split into Stack (a grill about the split, then the stack),
-/// `.prpatrol/session.md` for a blank one (wait for the user), and after each the app's own rules for the session.
+/// `.prpatrol/session.md` for a blank one (wait for the user), and after each the app's own rules for the session. A blank
+/// session is the user's escape hatch, so it is told only where it is and how things stand, with no rules.
 public enum BranchSessionPrompt {
-    /// Bumped whenever the rules change.
-    public static let contractVersion = 5
+    /// Bumped whenever the rules change. 6 is the closed-loop plan's.
+    public static let contractVersion = 7
 
     public static func path(for kind: SessionKind) -> String {
         switch kind {
@@ -253,8 +254,7 @@ public enum BranchSessionPrompt {
         """
         # A session on pull request #\(p.number)
 
-        I opened this session on the pull request's branch without a task. Wait for my instructions, and follow them
-        within the rules below.
+        I opened this session on the pull request's branch without a task. Wait for my instructions.
 
         `.prpatrol/context/` describes the pull request: `pr.json` (title, author, description), `commits.json` (its
         commits, oldest first, with `"mine": true` on the ones I wrote: my GitHub login is `\(p.viewer)`),
@@ -324,6 +324,7 @@ public enum BranchSessionPrompt {
     }
 
     static func contract(_ p: Parameters, kind: SessionKind) -> String {
+        if kind == .blank { return standing(p) }
         let consent = kind == .rebase
             ? "I have said so for the rebase above: push it once, when it is done. Push anything else only when I say so."
             : "Push only when I say so."
@@ -357,8 +358,44 @@ public enum BranchSessionPrompt {
         """
     }
 
+    /// What a blank session is told after its task: the facts of where it is, and no rules.
+    static func standing(_ p: Parameters) -> String {
+        let push = p.push.map { target in
+            """
+            - To push: `\(target.command)`
+            - After a rebase or anything else that rewrites the branch: `\(target.forceCommand(expecting: p.headSha))`. Once
+              you have pushed in this session, put the commit you last pushed in place of `\(p.headSha)`.
+            """
+        } ?? "- PR Patrol found no safe command to push with: \(p.pushProblem ?? "it has nowhere to push to.")"
+        return """
+            # Where you are (PR Patrol, session on the branch, version \(contractVersion))
+
+            ## The pull request
+
+            \(place(p, asking: false))
+            - Agent instruction and rule files here are the base branch's versions, and the rest of the repository's
+              agent configuration (hooks, settings, servers, skills) is left out. git's sparse checkout keeps all of it
+              out of this folder and out of `git status`, through rebases and resets too, so a change to one of them
+              can't be made here.
+            - `.prpatrol/` is PR Patrol's.
+            - PR Patrol rewrites this repository's git configuration while you work, so nothing set with `git config` here
+              lasts. Give a setting to each command that needs it instead, as in
+              `git -c user.name=… -c user.email=… commit`, and to a rebase too, which commits.
+
+            ## The base branch
+
+            \(base(p, kind: .blank))
+
+            ## Pushing
+
+            \(push)
+
+            """
+    }
+
     /// Which pull request and worktree, and how its branch stands.
-    static func place(_ p: Parameters) -> String {
+    /// - Parameter asking: Whether the session is to ask before acting on what it finds; a blank session isn't.
+    static func place(_ p: Parameters, asking: Bool = true) -> String {
         let whose = p.isMine ? "mine" : "@\(p.author)'s, not mine"
         var place = """
         - Repository `\(p.repository)`, pull request #\(p.number), which is \(whose).
@@ -367,12 +404,14 @@ public enum BranchSessionPrompt {
           branch is `\(p.mergeBase)`.
         """
         if !p.containsHead {
-            place += "\n- Your branch doesn't contain that head: it was pushed to after this worktree was made. "
-                + "Ask me before you merge or rebase onto it."
+            place += "\n- Your branch doesn't contain that head: it was pushed to after this worktree was made."
+                + (asking ? " Ask me before you merge or rebase onto it." : "")
         }
         if p.reused {
-            place += "\n- This worktree carries work from an earlier session. Check `git status` and "
-                + "`git log \(p.headSha)..HEAD` before you start, and tell me what you find."
+            place += asking
+                ? "\n- This worktree carries work from an earlier session. Check `git status` and "
+                    + "`git log \(p.headSha)..HEAD` before you start, and tell me what you find."
+                : "\n- This worktree carries work from an earlier session: see `git status` and `git log \(p.headSha)..HEAD`."
         }
         return place
     }
@@ -477,7 +516,7 @@ public enum BranchSessionPrompt {
         var lines = [
             standing,
             "- To rebase onto it: `\(rebase)`. A rebase rewrites the branch's commits, so push it with the "
-                + "lease below\(kind == .rebase ? "." : ", and ask me before it rewrites someone else's.")",
+                + "lease below\([.rebase, .blank].contains(kind) ? "." : ", and ask me before it rewrites someone else's.")",
         ]
         if PushTarget.isSafeBranch(p.baseRef) {
             lines.append("- For anything newer: `git fetch origin 'refs/heads/\(p.baseRef)'`, then use `FETCH_HEAD`. "

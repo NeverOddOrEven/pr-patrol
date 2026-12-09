@@ -51,6 +51,9 @@ public struct LaunchRequest: Equatable, Sendable {
     public var sessionID: String?
     /// Only Grok Build reads these.
     public var grok: GrokSettings
+    /// Open Session, the user's escape hatch: nothing a tool would otherwise have PR Patrol turn off is turned off.
+    /// Permissions and deny rules are the caller's to leave open.
+    public var unrestricted = false
 
     public init(
         mode: SessionMode, worktree: String, prompt: String = PromptRenderer.initialPrompt, model: String? = nil,

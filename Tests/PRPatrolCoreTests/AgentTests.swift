@@ -258,6 +258,23 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         #expect(try CopilotAdapter().resumeArguments(sessionID: "OLD", request(.interactive)).prefix(3) == ["--resume=OLD", "--mode", "interactive"])
     }
 
+    @Test func anUnrestrictedSessionKeepsCopilotsOwnServers() throws {
+        var open = request(.interactive)
+        open.unrestricted = true
+        #expect(!(try CopilotAdapter().arguments(open)).contains("--disable-builtin-mcps"))
+        #expect(try CopilotAdapter().arguments(request(.interactive)).contains("--disable-builtin-mcps"))
+    }
+
+    @Test func aReviewStackSessionMayWriteEachMembersScratchFolderWhenRestricted() throws {
+        var restricted = request(.interactive)
+        restricted.permissions = LaunchPermissions(mode: .restricted, directories: ["/v"])
+        restricted.permissions.otherWorktrees = ["/v"]
+        let claude = try ClaudeAdapter().arguments(restricted)
+        #expect(claude.contains("Edit(//w/.prpatrol/**)"))
+        #expect(claude.contains("Edit(//v/.prpatrol/**)"))
+        #expect(try CopilotAdapter().arguments(restricted).contains("write(/v/.prpatrol/**)"))
+    }
+
     @Test func copilotAlwaysNamesTheContextTierOfAChosenModel() throws {
         let chosen = try CopilotAdapter().arguments(request(.headless, context: ""))
         #expect(chosen.contains(["--context", "default"]))

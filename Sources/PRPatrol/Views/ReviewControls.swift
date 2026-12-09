@@ -209,7 +209,7 @@ struct OpenSessionButton: View {
             }
         }
         .help("Open the agent on this pull request's branch with no task, for you to direct. "
-            + "It can commit, and pushes to the pull request's branch when you say so. "
+            + "Nothing is restricted: every permission is granted, no command is denied, and it is given no rules. "
             + "Option-click to choose the tool and model first.")
             .disabled(pr.state != .open || model.repository(for: pr) == nil || model.preparing.contains(pr.key))
     }

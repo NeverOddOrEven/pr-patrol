@@ -82,7 +82,7 @@ public struct CopilotAdapter: AgentAdapter {
             arguments = rules.flatMap { ["--allow-tool", $0] }
         }
         // The built-in MCP servers include GitHub's, signed in as the user; only PR Patrol talks to GitHub.
-        arguments.append("--disable-builtin-mcps")
+        if !request.unrestricted { arguments.append("--disable-builtin-mcps") }
         for directory in permissions.directories { arguments += ["--add-dir", directory] }
         if permissions.mode != .allowAll {
             for url in permissions.urls { arguments += ["--allow-url", url] }

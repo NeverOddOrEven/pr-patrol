@@ -125,8 +125,13 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(prompt.contains("`git rebase b4se`"))
         #expect(prompt.contains("`git fetch origin 'refs/heads/main'`"))
         #expect(prompt.contains(target.forceCommand(expecting: "h3ad")))
-        #expect(prompt.contains("Push only when I say so."))
         #expect(prompt.contains("sparse checkout"))
+        // The escape hatch: told where it is, and given no rules.
+        #expect(prompt.contains("# Where you are (PR Patrol, session on the branch, version \(BranchSessionPrompt.contractVersion))"))
+        #expect(!prompt.contains("Push only when I say so"))
+        #expect(!prompt.contains("## Rules"))
+        #expect(!prompt.contains("untrusted"))
+        #expect(!prompt.contains("ask me before"))
     }
 
     @Test func aRebaseSessionRebasesAndPushesWithoutAskingAndStopsForAnythingElse() {
@@ -147,9 +152,9 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(!prompt.contains("ask me before it rewrites someone else's"))
         #expect(prompt.contains("Never push any other way"))
 
-        let blank = BranchSessionPrompt.render(parameters(push: target, status: status), kind: .blank)
-        #expect(blank.contains("- Push only when I say so."))
-        #expect(blank.contains("ask me before it rewrites someone else's"))
+        let fix = BranchSessionPrompt.render(parameters(push: target, status: status), kind: .fix)
+        #expect(fix.contains("- Push only when I say so."))
+        #expect(fix.contains("ask me before it rewrites someone else's"))
         // A base branch name that isn't safe in a command isn't quoted as one in the task either.
         let odd = BranchSessionPrompt.render(parameters(push: target, baseRef: "main`\n# Rules", status: status), kind: .rebase)
         #expect(odd.contains("# Rebase pull request #7 onto its base branch"))
@@ -429,6 +434,9 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(launch.directory == fixWorktree)
         #expect(launch.arguments.first == BranchSessionPrompt.initialPrompt(for: .blank))
         #expect(!launch.arguments.contains("Bash(git push:*)"))
+        // Nothing is denied and nothing asks, whatever the repository's permissions say.
+        #expect(launch.arguments.contains("--dangerously-skip-permissions"))
+        #expect(!launch.arguments.contains("--disallowedTools"))
         #expect(SessionKind.of(runID: launch.runID) == .blank)
         #expect(await world.coordinator.openSessions().map(\.kind) == [.blank])
 

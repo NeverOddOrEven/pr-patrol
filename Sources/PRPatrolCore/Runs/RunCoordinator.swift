@@ -1019,7 +1019,16 @@ public actor RunCoordinator {
         let resolved = config.permissions(for: repository)
         var permissions = LaunchPermissions(resolved)
         permissions.directories += worktrees.dropFirst().map(\.path)
-        let denied = resolved.deniedCommands.filter { !Self.isPushRule($0) }
+        // Open Session is the escape hatch: everything allowed and nothing denied.
+        let unrestricted = kind == .blank
+        if unrestricted { permissions.mode = .allowAll }
+        let denied = unrestricted ? [] : resolved.deniedCommands.filter { !Self.isPushRule($0) }
+        var grok = repository.grok
+        if unrestricted {
+            grok.hardened = false
+            grok.sandbox = ""
+        }
+        // Written even when empty, so that rules an earlier session left in the worktree don't hold.
         let files = try agent.adapter.worktreeFiles(deniedCommands: denied, permissions: permissions)
         for url in worktrees {
             for (path, data) in files { try SafeDirectory(url).write(data, to: path) }
@@ -1030,11 +1039,12 @@ public actor RunCoordinator {
         secrets.forEach { redactor.register(secret: $0) }
         let settings = agent.settings
         let sessionID = agent.adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
-        let launch = LaunchRequest(
+        var launch = LaunchRequest(
             mode: .interactive, worktree: home.path, prompt: BranchSessionPrompt.initialPrompt(for: kind), model: agent.model,
             effort: settings.effort.value, context: settings.context.value, deniedCommands: denied, permissions: permissions,
-            extraArgs: agent.config.extraArgs, sessionID: sessionID, grok: repository.grok
+            extraArgs: agent.config.extraArgs, sessionID: sessionID, grok: grok
         )
+        launch.unrestricted = unrestricted
         let arguments = try agent.adapter.arguments(launch)
         let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: secrets, terminal: true)
 
