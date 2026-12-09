@@ -81,10 +81,27 @@ This reverses the improvements plan's principle "anything new that could post wi
    settings of its own uses the global ones.
 7. **An Autopilot entry under Activity** shows running automatic reviews, the ones waiting for a place, and the ones
    up next with a countdown. The countdown is true: a timer polls the repository when a settle time ends.
-8. **Not in this round: keeping state across a quit or crash.** The owner wants nothing lost when the app exits (the
-   run's posting note and the reviews waiting for a terminal are in memory today). A separate session audits and
-   fixes that. In this round, everything new is driven from the database: `heldPosts` rows, their retry times, and
-   the settle clock.
+8. **Keeping state across a quit or crash was done first, in its own round** (2026-12-09, `PERSIST-STATE-PLAN.md`), because
+   it changes `failInterruptedRuns`, `PostingService.post`, the run queue and the posting note, which Phases 3 and 4
+   rewrite. Everything new here is driven from the database: `heldPosts` rows, their retry times, and the settle clock.
+   What that round left for this one, each of which Phase 3 or 4 must do:
+   - **Interrupted is not failed.** A run a quit or crash cut short is `RunStatus.interrupted`. The candidate rule's
+     "autopilot run at this fingerprint (finished, failed or superseded)" does not include it, so the pull request is a
+     candidate again at the next poll. The daily cap, which counts `trigger == .autopilot` rows, must skip
+     `interrupted` rows. To keep a crash loop from spending without end, stop retrying a fingerprint after two
+     interrupted automatic runs (proposed here, for the owner to confirm).
+   - **Put queued runs back at start (Phase 3).** A headless run that was waiting for a place when PR Patrol quit is
+     marked `interrupted` today. Phase 3 puts those, autopilot's and a sweep's, back in their original order (by
+     `startedAt`, manual ones first) before it works out the first candidates, and never starts more than the daily
+     cap allows.
+   - **Already available:** the session id and reported model are recorded as soon as the tool says them (Take Over),
+     and `findings.json` and `brief.json` are copied into the run folder when they arrive (the "re-check: 2 fixed, 1
+     still present" row text).
+   - **Held posts and the run's posting note.** Every outcome of a post is kept on the run (`postNote`). A `heldPosts`
+     row for the same outcome replaces the note rather than repeating it.
+   - **A post cut short** is found at the next start and never sent again on its own; a held row that posts on its own
+     goes through the same journaled `PostingService.post`, so a crash in the middle of an automatic post is recovered
+     the same way.
 
 ## Verified before planning (2026-12-08)
 
@@ -369,7 +386,8 @@ counted.
      reviewed at their final head.
    - **Verify each tool's `auto` and sandbox flags on the sandbox repository** (`make verify-agents` and the gated
      `LiveAgentTests`): Claude, Copilot and Cursor at least. Record results in `docs/agent-cli-notes.md`.
-2. **Settle clock and candidates.** Migration v13 (`contentChangedAt`, `RunRecord.trigger`, the `heldPosts` table),
+2. **Settle clock and candidates.** Migration v13 (`contentChangedAt`, `RunRecord.trigger`; the `heldPosts` table already
+   exists, as v16, and holds only `splitProposal`, so Phase 4 extends it; v19 to v22 are taken by the persist-state round),
    `Autopilot.candidates`, the configuration and its validation.
 3. **Running.** The poll handler starts candidates, then manual-first queueing, the daily cap, superseding, re-checks
    that don't mark reviewed, and notifications.
