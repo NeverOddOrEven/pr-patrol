@@ -1,6 +1,6 @@
 # PR Patrol — Attended sessions
 
-Status: **planned 2026-12-09**, on branch `attended-sessions` from `1a4cfb3` on `main`.
+Status: **Phases 1–6 done 2026-12-09**, on branch `attended-sessions` from `1a4cfb3` on `main`. Compiled and tested (fake agent, mock GitHub); not yet driven by hand in the running app.
 
 ## The ask
 
