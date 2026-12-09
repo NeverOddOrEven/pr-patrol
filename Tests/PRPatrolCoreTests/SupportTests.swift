@@ -162,3 +162,57 @@ import Testing
         #expect(result.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
     }
 }
+
+@Suite struct SafeDirectoryWriteTests {
+    private let temporary: TemporaryDirectory
+    private let directory: SafeDirectory
+
+    init() throws {
+        temporary = try TemporaryDirectory()
+        directory = SafeDirectory(temporary.url)
+    }
+
+    /// A kill between the old file going and the new one being whole is what this guards against: a reader sees one
+    /// version or the other, never nothing and never part of one.
+    @Test func aReaderNeverSeesAFileMissingOrCutShort() async throws {
+        let first = Data(repeating: UInt8(ascii: "a"), count: 2_000_000)
+        let second = Data(repeating: UInt8(ascii: "b"), count: 2_000_000)
+        try directory.write(first, to: "run/findings.json")
+        let reading = Task.detached { [directory] () -> [String] in
+            var problems: [String] = []
+            for _ in 0..<400 {
+                guard let seen = try directory.read("run/findings.json", limit: 10_000_000) else {
+                    problems.append("missing")
+                    continue
+                }
+                if seen != first, seen != second { problems.append("cut short at \(seen.count)") }
+            }
+            return problems
+        }
+        for index in 0..<100 { try directory.write(index.isMultiple(of: 2) ? second : first, to: "run/findings.json") }
+        #expect(try await reading.value.isEmpty)
+    }
+
+    @Test func leavesNoTemporaryFileBehind() throws {
+        try directory.write(Data("one".utf8), to: "a/b.json")
+        try directory.write(Data("two".utf8), to: "a/b.json")
+        let names = try FileManager.default.contentsOfDirectory(atPath: temporary.path("a").path)
+        #expect(names == ["b.json"])
+        #expect(try directory.read("a/b.json", limit: 100) == Data("two".utf8))
+    }
+
+    @Test func replacesALinkWithoutFollowingIt() throws {
+        let outside = try temporary.write("outside", to: "elsewhere/file")
+        try FileManager.default.createDirectory(at: temporary.path("a"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: temporary.path("a/link"), withDestinationURL: outside)
+        try directory.write(Data("new".utf8), to: "a/link")
+        #expect(try String(contentsOf: outside, encoding: .utf8) == "outside")
+        #expect(try directory.read("a/link", limit: 100) == Data("new".utf8))
+    }
+
+    @Test func replacesADirectoryWithAFile() throws {
+        try temporary.write("inner", to: "a/b/inner.txt")
+        try directory.write(Data("file".utf8), to: "a/b")
+        #expect(try directory.read("a/b", limit: 100) == Data("file".utf8))
+    }
+}

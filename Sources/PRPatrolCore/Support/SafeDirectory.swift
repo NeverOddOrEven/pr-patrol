@@ -57,14 +57,30 @@ public struct SafeDirectory: Sendable {
         return (current, name)
     }
 
-    /// Replaces whatever is at `path` with a regular file.
+    /// Replaces whatever is at `path` with a regular file. A file already there is replaced in one step, so a quit or
+    /// crash part-way leaves the old one whole, never a missing or cut-short one.
     public func write(_ data: Data, to path: String, permissions: mode_t = 0o644) throws {
         guard let target = try parent(of: path, create: true) else { throw fail("Could not reach \(path)") }
         defer { close(target.descriptor) }
-        try removeTree(at: target.descriptor, name: target.name)
-        let file = openat(target.descriptor, target.name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
+        let temporary = ".\(UUID().uuidString).tmp"
+        let file = openat(target.descriptor, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
         guard file >= 0 else { throw fail("Could not create \(path)") }
-        try FileHandle(fileDescriptor: file, closeOnDealloc: true).write(contentsOf: data)
+        do {
+            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            // Renaming over a link replaces the link; only a directory has to go first.
+            var info = stat()
+            if fstatat(target.descriptor, target.name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFDIR {
+                try removeTree(at: target.descriptor, name: target.name)
+            }
+            guard renameat(target.descriptor, temporary, target.descriptor, target.name) == 0 else {
+                throw fail("Could not replace \(path)")
+            }
+        } catch {
+            unlinkat(target.descriptor, temporary, 0)
+            throw error
+        }
     }
 
     /// Nil if there is nothing at `path`. Throws for links, non-files, and files over the limit.
