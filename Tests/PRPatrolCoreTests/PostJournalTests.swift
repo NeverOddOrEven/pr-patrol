@@ -214,4 +214,24 @@ import Testing
         #expect(result.resolved == 1)
         #expect(await world.run.github.replies.count == 1)
     }
+
+    @Test func aFindingRecordedButNeverLinkedToItsThreadIsLinkedFromGitHub() async throws {
+        let world = try await World()
+        let runID = try await world.waiting()
+        _ = try await world.posting.post(runID: runID)
+        // As a kill between recording the finding and linking it to its thread leaves it.
+        var record = try #require(try await world.run.state.findings(runID: runID).first)
+        let thread = try #require(record.threadId)
+        record.threadId = nil
+        record.commentId = nil
+        try await world.run.state.save([record])
+        try await world.run.state.database.write { try $0.execute(sql: "DELETE FROM threads WHERE threadId = ?", arguments: [thread]) }
+
+        _ = try await world.restarted().preview(runID: runID)
+        let linked = try #require(try await world.run.state.findings(runID: runID).first)
+        #expect(linked.threadId == thread)
+        #expect(linked.commentId != nil)
+        #expect(linked.status == .posted)
+        #expect(try await world.run.state.threads(prKey: world.run.key()).map(\.threadId) == [thread])
+    }
 }

@@ -191,6 +191,7 @@ public actor PostingService {
         var commentID: Int?
         var threadID: String?
         var line: Int?
+        var isResolved = false
     }
 
     private func gather(_ runID: String, triage: Triage) async throws -> Gathered {
@@ -267,7 +268,7 @@ public actor PostingService {
             for marker in Marker.all(first.body) where isFinding(marker) {
                 landed.append(Landed(
                     fingerprint: marker.fingerprint, findingID: marker.findingID, commentID: first.databaseId,
-                    threadID: thread.id, line: thread.line
+                    threadID: thread.id, line: thread.line, isResolved: thread.isResolved
                 ))
             }
         }
@@ -578,9 +579,24 @@ public actor PostingService {
                 status: found.threadID == nil ? .overflow : .posted, commentId: found.commentID, threadId: found.threadID
             ))
             if let thread = found.threadID {
-                try await state.save(ThreadRecord(threadId: thread, prKey: gathered.pr.key, origin: .prpatrol, isResolved: false))
+                try await state.save(ThreadRecord(threadId: thread, prKey: gathered.pr.key, origin: .prpatrol, isResolved: found.isResolved))
             }
         }
+        // Findings recorded as posted whose thread was never linked, because the post was cut short between the two.
+        var repaired: [FindingRecord] = []
+        for var row in records where [.posted, .overflow].contains(row.status) && row.threadId == nil && row.runId == run.id {
+            guard let found = gathered.landed.first(where: {
+                $0.fingerprint == row.fingerprint && $0.findingID == Marker.sanitize(row.findingId) && $0.threadID != nil
+            }) else { continue }
+            row.commentId = found.commentID
+            row.threadId = found.threadID
+            row.status = .posted
+            repaired.append(row)
+            if let thread = found.threadID {
+                try await state.save(ThreadRecord(threadId: thread, prKey: gathered.pr.key, origin: .prpatrol, isResolved: found.isResolved))
+            }
+        }
+        if !repaired.isEmpty { try await state.save(repaired) }
         // Findings noted as posted while the post was cut short before it noted what waits for later in the stack.
         let resumed = resuming ? plan.findings.filter { $0.placement == .skipped(.alreadyPosted) && recorded($0) } : []
         // A review that carried only a summary has no finding to show it landed, only its own marker.
