@@ -1,8 +1,39 @@
 # PR Patrol — Queue Autopilot
 
-Status: **Phase 1 done 2026-12-08 (spec, baseline, flag verification); Phase 2 next, after the owner reviews the findings below.** Built before proposals 2–4 are planned (owner, 2026-12-08):
-later plans take the next contract version and migration, and extend Ready to Post with their own kinds. Written against `4c2aa45` on `main`, on branch `queue-autopilot`. Proposal 1
-of `.plans/PRODUCT-PROPOSALS.md`, settled by interview.
+Status: **Phase 1 done 2026-12-08 (spec, baseline, flag verification). The owner reviewed its findings on 2026-12-09
+("Decided after the Phase 1 review"), so Phase 2 doesn't wait. The one open owner question is Phase 3's: whether to stop
+retrying a fingerprint after two interrupted automatic runs.** Written against `4c2aa45` on `main`, on branch
+`queue-autopilot`; brought up to `main` at `d87cf6f` on 2026-12-09 (see "How to start the build" and "What had landed").
+Proposal 1 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. It is the first of three builds (this plan, then
+Closed-loop rounds, then House Standards), agreed in a cross-plan pass on 2026-12-09: the later plans take the next
+contract version and migration, and extend Ready to Post with their own kinds.
+
+## How to start the build
+
+- **Branch and worktree.** Build on branch `queue-autopilot`, in a worktree of your own outside the repository folder:
+  `git worktree add ../pr-patrol-queue-autopilot queue-autopilot`. Never in the main checkout, where other sessions
+  work: no checkout, reset, stash or commit there, and never move `main` while it is checked out anywhere. If the branch
+  is already checked out somewhere, stop.
+- **Rebase onto `main` as it is then** (`git rebase main` in the worktree; at `d87cf6f` it was a fast-forward), then
+  re-read this plan against what has landed since and correct it first, in a commit of its own.
+- **Run the app with its own home** (`-prpatrolHome <path>`), so that this branch's migration never touches
+  `~/PRPatrol`. Verify against GitHub only on the sandbox repository, `NeverOddOrEven/pr-patrol-sandbox`.
+- **Numbers (confirmed against `main` at `d87cf6f` on 2026-12-09; take the next free ones if taken by then):**
+  - **Review contract** (`PromptRenderer.contractVersion`): **v7**. `main` is at 6, which Change Brief built. This plan's
+    "v5" was out of date. Closed-loop takes 8 and House Standards 9.
+  - **Branch-session contract** (`BranchSessionPrompt.contractVersion`): unchanged, at 7.
+  - **State migration**: **v13**, registered after the last migration registered (v22), never between v12 and v14: GRDB
+    applies the unapplied migrations in registration order, not by name. It is registered whole in Phase 2, with every
+    column the design needs; a later phase that needs one more adds it to v13 in place, and throws away the build's own
+    home. v15 (Closed-loop) and v17 (House Standards) are registered after it.
+  - **Ready to Post:** kind `review` is added; reasons `gate`, `confidenceFloor`, `headMoved`, `pendingReview`,
+    `postFailed` and `approvedSince` are added. Built already: kind `splitProposal` and reason `askFirst`.
+- **Build order:** Queue Autopilot, then Closed-loop rounds, then House Standards. Each reads this plan's pieces (see
+  "Reuse by the later plans").
+- **At the end:** a full `make test`, a build, and the run of the app and the `CrashProbe` crash run (Phase 7), all on the
+  sandbox repository. Fast-forward `main` locally only if `git worktree list` shows `main` is not checked out anywhere
+  (`git merge-base --is-ancestor main queue-autopilot`, then `git branch -f main queue-autopilot`). Otherwise leave the
+  branch ready and give the owner `git merge --ff-only queue-autopilot` to run in the main checkout. Never push.
 
 ## The ask
 
@@ -45,8 +76,10 @@ This reverses the improvements plan's principle "anything new that could post wi
 ### Decided while planning (change any of these before Phase 2)
 1. **Which harness and agent.** The repository's own default harness, agent, model, effort and context. A repository
    can name an autopilot harness and agent, for a cheaper first pass.
-2. **Confidence floor: optional, off.** When it's set, findings below it aren't posted. They stay in the run, which waits
-   in Ready to Post for the rest. Findings without a confidence count as above it.
+2. **Confidence floor: optional, off.** When it's set, findings below it aren't posted with the rest. The rest post; a
+   `review` item with the reason `confidenceFloor` waits in Ready to Post for the ones below, and posting it posts them
+   with the floor waived. Findings without a confidence count as above it. A held-back finding is not recorded as
+   `triagedOut` (item 9 below).
 3. **Head moved mid-run.** As today, the automatic post holds the run (Ready to Post, reason "The branch moved while
    it was reviewed"). Once the new content settles, a fresh autopilot run starts. When that one posts or holds, the
    stale held run is closed as **Superseded**. Its findings are not dismissed, so they can be raised again.
@@ -61,6 +94,12 @@ This reverses the improvements plan's principle "anything new that could post wi
    posted and unresolved), then size, then age. Pull requests with no findings known follow those with findings.
 8. **Name clash.** Copilot CLI has its own `--autopilot` flag. PR Patrol never passes it, and the docs say "PR Patrol
    autopilot" where it could be confused.
+9. **A finding below the floor is not "excluded in triage"** (corrected 2026-12-09, cross-plan pass). `Triage.excludedFindings`
+   would make the planner record it `triagedOut`, which House Standards counts as dropped by the user, who never chose
+   it. It gets its own `SkipReason` (`belowFloor`) that `PostingService.record` doesn't record, as `noRoom` isn't. The
+   Findings tab shows it as held below the floor, and the `confidenceFloor` item posts it with the floor waived.
+10. **A cancelled run is an attempt at its content.** The user's Cancel on the Autopilot entry must not restart the same
+    review at the next poll. `interrupted` stays out of the list of attempts (Decided after the Phase 1 review, 8).
 
 ### Decided after the Phase 1 review (2026-12-09, with the owner)
 1. **Autopilot never loosens permissions.** An automatic review runs the tighter of the mode autopilot asks for and
@@ -86,14 +125,17 @@ This reverses the improvements plan's principle "anything new that could post wi
    rewrite. Everything new here is driven from the database: `heldPosts` rows, their retry times, and the settle clock.
    What that round left for this one, each of which Phase 3 or 4 must do:
    - **Interrupted is not failed.** A run a quit or crash cut short is `RunStatus.interrupted`. The candidate rule's
-     "autopilot run at this fingerprint (finished, failed or superseded)" does not include it, so the pull request is a
-     candidate again at the next poll. The daily cap, which counts `trigger == .autopilot` rows, must skip
-     `interrupted` rows. To keep a crash loop from spending without end, stop retrying a fingerprint after two
-     interrupted automatic runs (proposed here, for the owner to confirm).
+     list of runs that count as an attempt at a fingerprint (finished, failed, cancelled or superseded) does not
+     include it, so the pull request is a candidate again at the next poll. The daily cap, which counts
+     `trigger == .autopilot` rows, must skip `interrupted` rows. To keep a crash loop from spending without end, stop
+     retrying a fingerprint after two interrupted automatic runs (proposed here, for the owner to confirm; built as a
+     named constant, `Autopilot.interruptedAttemptLimit`, and reusable: keyed on a pull request and a fingerprint or a
+     newest reply, so that Closed-loop's follow-ups use it for a reply).
    - **Put queued runs back at start (Phase 3).** A headless run that was waiting for a place when PR Patrol quit is
      marked `interrupted` today. Phase 3 puts those, autopilot's and a sweep's, back in their original order (by
      `startedAt`, manual ones first) before it works out the first candidates, and never starts more than the daily
-     cap allows.
+     cap allows. A put-back is built with `attended: false` and its trigger set explicitly: `RunRequest(repeating:)`
+     doesn't copy `attended`, which defaults to true, so a put-back made with it alone would open terminals.
    - **Already available:** the session id and reported model are recorded as soon as the tool says them (Take Over),
      and `findings.json` and `brief.json` are copied into the run folder when they arrive (the "re-check: 2 fixed, 1
      still present" row text).
@@ -113,7 +155,10 @@ This reverses the improvements plan's principle "anything new that could post wi
 | `eligibleSince` is stored | `Records.swift:52` |
 | Batch reviews open a terminal each (attended), triage by default, and skip pull requests with a session | `BatchReview` (`Recovery.swift:53`), `AppModel.reviewBatch` |
 | Polling stops while locked, inactive or asleep | `PollInhibitor`, `SessionMonitor.swift` |
-| Latest migration is `v12`. Contract is v4 | `StateStore.swift:208`, `PromptRenderer.swift:4` |
+| Latest migration is `v12`. Contract is v4 (**as of 2026-12-08**; superseded by the next three rows) | `StateStore.swift:208`, `PromptRenderer.swift:4` |
+| **As of `d87cf6f`, 2026-12-09:** `main` registers v1–v12, v14, v16 and v18–v22; review contract is v6, branch-session contract v7. v13, v15 and v17 are claimed by the three plans and not registered | `StateStore.swift`, `PromptRenderer.swift:4`, `BranchSessionPrompt.swift:8` |
+| **Change Brief built Ready to Post** (migration v16): `heldPosts` with kind `splitProposal` and reason `askFirst`, the `HeldPostKindHandler` protocol, the `HeldPosts` actor with Post All and an in-memory one-at-a-time guard, the Ready to Post sidebar entry, preview sheet and Post All notice | `PRPatrolCore/Posting/HeldPosts.swift`, `Brief/SplitProposals.swift`, `ReadyToPostView.swift`, `AppModel+HeldPosts.swift`, `HeldPostsTests.swift` |
+| **The persist-state round is built** (migrations v19–v22): `RunStatus.interrupted`, `postNote`, the post journal, `recoverInterruptedPosts`, the kept review queue, `ProcessJournal` | `.plans/PERSIST-STATE-PLAN.md` |
 | A re-check run is a run with the `recheck` harness | `HarnessTemplate.recheckID` |
 
 Agent permission flags, **verified 2026-12-08** against `--help`, vendor docs, an injection-style probe and a real
@@ -156,12 +201,19 @@ A pull request is a **review candidate** when every one of these holds:
 - never reviewed (`lastReviewedFingerprint == nil`). A reviewed pull request that changed is a re-check candidate,
   below.
 - no session, no queued or running run, no run with findings waiting or held
-- no autopilot run already at this fingerprint (finished, failed or superseded). This is what stops retry loops.
+- no autopilot run already at this fingerprint (finished, failed, **cancelled** or superseded). This is what stops retry
+  loops, and, with `cancelled` in it, what keeps Cancel on the Autopilot entry from restarting the same review at the
+  next poll. `interrupted` is not in it (a quit or crash is no attempt), but two interrupted automatic runs at one
+  fingerprint are (`Autopilot.interruptedAttemptLimit`, Phase 3's open question).
 - not approved by anyone at a head with this fingerprint
 - the user has no pending review on it (posting would stop anyway, so the run isn't spent)
 
 A **re-check candidate** passes the same checks, except that it has been reviewed and its fingerprint has changed since.
-It also has at least one open PR Patrol thread.
+It also has at least one open PR Patrol thread. `Autopilot.candidates` returns the two kinds in one form (a
+`Candidate` with a `kind` of `review` or `recheck`, the pull request, the time it became a candidate and the fingerprint
+it would be reviewed at), so that Closed-loop's follow-ups merge with the re-checks and start one run, not two. The
+interrupted-run bound is a separate pure function keyed on the pull request and a fingerprint (or, for Closed-loop, its
+newest reply), so that it can be reused.
 
 Candidates are ordered oldest `eligibleSince` first, then started up to the remaining daily cap, if one is set. The rest
 wait for the next poll. The day is the local calendar day, counted from `RunRecord.trigger == .autopilot` rows, so a
@@ -169,8 +221,10 @@ restart doesn't reset it.
 
 ### Runs
 - `RunRecord.trigger`: `manual`, `sweep` or `autopilot` (migration v13; existing rows are `manual`). Shown in History,
-  the Findings tab header and rows.
-- `RunCoordinator.start` takes a priority. Autopilot runs queue behind manual ones (`admitWaiting` picks manual first).
+  the Findings tab header and rows. Closed-loop's follow-up runs are autopilot runs, and House Standards' metrics filter
+  by it, so it is named `RunRecord.trigger` and nothing else reads "who started it".
+- `RunCoordinator.start` takes a priority. Autopilot runs queue behind manual ones (`admitWaiting` picks manual first,
+  then a sweep's, then autopilot's, each in the order they arrived).
 - Mode is always headless. Permissions come from the autopilot permission layer (below). Post mode is `comment`, or held
   when the gate is on.
 - The coordinator starts nothing itself: the app's poll handler calls `Autopilot.candidates` and then `runs.start`. This
@@ -178,39 +232,49 @@ restart doesn't reset it.
 
 ### Posting and the gate
 - `PostingService.automatic` gains the gate. A run triggered by autopilot (or sweep) whose repository has
-  `autopilot.gate` on returns `.held(.gate)` instead of posting. The confidence floor marks findings below it as excluded
-  in the run's triage, posts the rest, and leaves the run held for those.
-- **Ready to Post holds generic items, not only runs**, so that proposal 4's drafted replies and post-fix-session
-  resolutions can wait in the same queue later without a second design.
-  - **Record.** A `heldPosts` table (migration v13), one row per thing waiting for the owner's click:
-    - `id`, `prKey`
-    - `kind`: only `review` this round. Proposal 4 adds `reply` and `resolution`.
-    - `runId` (optional; a reply draft may come from elsewhere)
-    - `reason`: `gate`, `confidenceFloor`, `headMoved`, `pendingReview`, `postFailed` or `approvedSince`
-    - `detail` (optional): GitHub's words for a failed post
-    - `retryUntil` (optional): set while the row will post on its own; empty means it waits for a click
-    - `lastTriedAt` (optional)
-    - the head it was made against
-    - `status`: `waiting`, `posted`, `closed` or `superseded`
-    - created and settled times
-    
+  `autopilot.gate` on returns `.held(.gate)` instead of posting. The confidence floor posts the rest and holds the
+  findings below it: they get the skip reason `belowFloor`, which `PostingService.record` doesn't record (as it doesn't
+  record `noRoom`), so they aren't `triagedOut`. The run is held for them with the reason `confidenceFloor`, and posting
+  that item posts them with the floor waived.
+- **Ready to Post holds generic items, and it is built.** Change Brief built it (migration v16,
+  `PRPatrolCore/Posting/HeldPosts.swift`) with only the split proposal. This plan **extends** it; it adds no second
+  protocol, queue or view. Anything it needs beyond the protocol is an addition with a default, so `SplitProposals` and
+  the test handler in `HeldPostsTests.swift` compile unchanged.
+  - **Record (as built).** `HeldPostRecord`: `id`, `prKey`, `kind`, `runId`, `reason`, `headSha`, `status`
+    (`waiting`, `posted`, `closed`, `superseded`), `createdAt`, `settledAt`. `HeldPostKind` has `splitProposal`;
+    `HeldPostReason` has `askFirst`, each with a `label`. `StateStore` has `insert`, `heldPost(id:)`,
+    `heldPosts(status:)`, `heldPosts(prKey:kind:)`, `settleHeldPost`, `markHeldPostPosted` and `settleHeldPosts(prKey:…)`.
+  - **Added here.** Kind `review`. Reasons `gate`, `confidenceFloor`, `headMoved`, `pendingReview`, `postFailed` and
+    `approvedSince`, each with a label. Three nullable columns, the only schema this plan adds to `heldPosts`, in
+    migration v13 and on `HeldPostRecord` with defaults so existing initialisers compile:
+    - `detail`: GitHub's words for a failed post
+    - `retryUntil`: set while the row will post on its own; empty means it waits for a click
+    - `lastTriedAt`
+
     The run keeps its own status. The row only says it is waiting and why.
-  - **Kinds.** Each kind supplies three things through one small protocol in `PRPatrolCore/Posting/HeldPosts.swift`:
-    - its row text
-    - its preview
-    - its post action, with a head check
-    
-    For `review` these are the existing preview and post paths. A new kind adds a conformance, not a new queue or view.
-  - **Sidebar.** A Ready to Post entry under Your Move lists every waiting item with its reason. Each row has Post,
-    which goes through the kind's preview. The list has **Post All**, which posts every waiting item whose head check
-    passes. An item whose head has moved is left for the owner and says so.
-  - **Life cycle.** Posting or closing the run settles its row. A later autopilot run supersedes it (Decided while
-    planning, 3).
+  - **Kinds (as built).** `HeldPostKindHandler`: `rowText`, `preview` returning `HeldPostPreview(text, headCheck)`, and
+    `post(_:allowMovedHead:)`, which throws `HeldPostError(moved: true)` when the head check fails and `allowMovedHead`
+    is false. The `review` kind is a new conformance, registered in `Services.swift` beside `SplitProposals`. Its
+    preview is the existing run preview plus the safeguards note, and its post is the journaled `PostingService.post`.
+  - **The `HeldPosts` actor (as built).** `waiting`, `preview`, `post(id:allowMovedHead:)`, `postAll`, and an in-memory
+    guard so one item isn't posted twice at once. `postAll` leaves only an item whose head moved (`PostAllResult.left`,
+    or `failed`). **Added:** a second reason for leaving one, a pending review that still blocks it: `HeldPostError`
+    gets a flag for it, as it has `moved`, and the result's summary says so.
+  - **Interface (as built, extended here).** The Ready to Post sidebar entry (`ReadyToPostView.swift`), the preview sheet
+    with Post Anyway, and Post All with its notice (`AppModel+HeldPosts.swift`). Extended with the reasons' labels, the
+    mark on a row that will post on its own, and the attention reasons.
   - **Which runs get a row.** Any run whose post would have happened on its own and didn't, whoever started it. Of
     today's `.held` results from `PostingService.automatic`, the error path becomes a row; "no findings", triage and
-    "waiting for you to post" do not.
+    "waiting for you to post" do not. Triage runs and attended runs waiting for confirmation are not rows.
+  - **Life cycle, both ways.** `HeldPosts.post` runs the handler, then `markHeldPostPosted`, with no journal, so a kill
+    between the two leaves a waiting row for a run that did post. **At start, settle any waiting `review` row whose run
+    is already posted** (except a `confidenceFloor` row, whose run is posted for the rest). In the other direction, the
+    run's own posting (the Findings tab's Post, an automatic post) and closing it with Nothing to Post settle its
+    waiting row. A later automatic run of the same pull request that posts or is held **supersedes** the older held
+    run: its row becomes `superseded` and the run is closed as `superseded`, its findings not dismissed.
   - **Rows that post on their own.** Worked out after each poll of the row's repository, from the rows alone, so a
-    restart loses nothing:
+    restart loses nothing. Retries go through `HeldPosts.post` (so the in-memory guard applies) and then the journaled
+    `PostingService.post`; `recoverInterruptedPosts` runs at start before any retry:
     - `pendingReview`: once the poll shows the owner's pending review gone, it posts. If the head moved it becomes
       `headMoved`. If anyone, the owner included, has approved the pull request at this content, it becomes
       `approvedSince`. Both wait for a click.
@@ -224,13 +288,26 @@ restart doesn't reset it.
     next tried. Post and Post All still post it at once; Post All leaves a row a pending review still blocks.
 - Re-check replies and resolutions follow the same post-or-gate rule (`sendReplies` as today for `comment`). This round
   they are held as part of their run's `review` item, not as separate `reply` or `resolution` items.
+- **Held posts and the run's note.** Every outcome of a post is kept on the run (`postNote`); a `heldPosts` row for the
+  same outcome replaces the note rather than repeating it.
 
 ### Safeguards, on every post (`CommentRenderer`)
+- **One entry point** in `CommentRenderer` that also does today's `clean` (the escape of anything that would pass for
+  PR Patrol's hidden marker), so that no later plan has to remember two calls. It is applied to every piece of **agent
+  text** and nothing else: finding prose, the summary, reply evidence, the brief's mismatches and questions, the split
+  proposal's text and its prompt. Not to PR Patrol's own fragments (headings, links it builds, the footer, the marker),
+  and never to the assembled body.
 - **Mentions.** `@login` and `@org/team` in agent prose get a zero-width space after the `@`, so they still read as
-  written but don't notify. Code spans and fenced blocks are left as written, since GitHub doesn't notify from them.
+  written but don't notify. Email addresses are left alone.
+- **Code** (suggestions, quoted code, fenced blocks and code spans) is left as written, since GitHub doesn't notify from
+  them. The exception is a block meant to be pasted into or read by an agent: the split comment's "For your agent" block
+  gets mentions neutralised inside the fence too, through an option on the same entry point that Closed-loop's fix brief
+  reuses.
 - **Links.** Only https links survive. Others become their text. Images are dropped and their alt text kept.
 - Preview shows what was changed ("2 mentions neutralised, 1 non-https link removed"), and so does the run's posting
-  note.
+  note. Applied to manual posts too.
+- It is a pure function with a result type that carries the counts, so Closed-loop's answers and House Standards' rule
+  text can call it and sum them.
 
 ### Permissions
 - `PermissionMode.auto`, mapped per tool by the adapters as in the table above. Deny rules are passed as today. In a
@@ -242,7 +319,7 @@ restart doesn't reset it.
   then leaves network out for it. Cursor's needs `auto`, so under standard it is "not available".
 - `autopilot.permissions`: its own small type holding `mode` (default `auto`) and `sandbox`, not a
   `PermissionsOverride`. The repository's autopilot value comes before the global one. The result is then capped
-  (`Permissions.forAutomaticReview`, pure): the mode is the tighter of it and the mode a manual review of the
+  (`Permissions.forAutomaticReview`, pure; House Standards' Suggest rules pass runs under it): the mode is the tighter of it and the mode a manual review of the
   repository resolves to, ordered restricted, `auto`, standard, allow-all, and `sandbox` is on if either has it on.
   Every list comes from the repository and global layers. Settings and Run Options show the source and say when the
   cap applied ("restricted, the repository's; autopilot asked for auto").
@@ -253,7 +330,8 @@ restart doesn't reset it.
   and `docs/agent-cli-notes.md` records why. After Phase 1 that is Cursor without the sandbox, and Grok Build.
 - Refusal counting: Claude's `permission_denied` events (classifier or rule) and Copilot's two failure texts can be
   counted; Cursor's classifier refusals can't, so its run shows rule denials only.
-- **Contract v5.** It adds two conditional sections:
+- **Contract v7** (`PromptRenderer.contractVersion`; `main` is at 6). It adds two conditional sections, placed after Change
+  Brief's section and before the findings file. Closed-loop's sections (v8) and House Standards' (v9) follow yours:
   - *Refused commands* (in `auto` mode): "A safety check may refuse a command. Don't retry it in another form or work
     around it. Note in the summary what you couldn't run, and continue from the code."
   - *Sandbox* (when on): "Shell commands run in a sandbox: no network, writes only inside this worktree and in
@@ -386,30 +464,42 @@ counted.
      reviewed at their final head.
    - **Verify each tool's `auto` and sandbox flags on the sandbox repository** (`make verify-agents` and the gated
      `LiveAgentTests`): Claude, Copilot and Cursor at least. Record results in `docs/agent-cli-notes.md`.
-2. **Settle clock and candidates.** Migration v13 (`contentChangedAt`, `RunRecord.trigger`; the `heldPosts` table already
-   exists, as v16, and holds only `splitProposal`, so Phase 4 extends it; v19 to v22 are taken by the persist-state round),
+2. **Settle clock and candidates.** Migration v13, registered after v22 and whole, with every column the design needs:
+   `prs.contentChangedAt`; `runs.trigger` (existing rows `manual`); the column that keeps the fact that a queued run
+   started nothing (Phase 3 needs it); and `heldPosts.detail`, `retryUntil` and `lastTriedAt`, all nullable, on the table
+   v16 already created. The `heldPosts` table is not made here: v16 made it and v13 only adds columns. Then
    `Autopilot.candidates`, the configuration and its validation. `interrupted` stays out of the rule's list of runs that
-   count as an attempt at a fingerprint (item 8), with a test.
+   count as an attempt at a fingerprint (item 8), with a test; `cancelled` is in it, with a test.
 3. **Running.** The poll handler starts candidates, then manual-first queueing, the daily cap, superseding, re-checks
    that don't mark reviewed, and notifications. **And surviving a restart (item 8), which is part of this phase, not a
    follow-up:**
    - At start, headless runs that were waiting for a place when PR Patrol quit (autopilot's and a sweep's) are put back
      in their original order, manual first, before the first candidates are worked out, and within the daily cap.
-   - `failInterruptedRuns` turns a queued run and a running one into the same `interrupted`, which loses the one fact
+   - `failInterruptedRuns` turns `preparing`, `queued` and `running` into the same `interrupted`, which loses the one fact
      this needs: a queued run started nothing and is safe to start again, while a running one spent tokens and may have
-     findings (kept on arrival). Keep that fact, as a column or a pass that runs first, before this phase queues anything.
+     findings (kept on arrival). Keep that fact in the v13 column, written by `failInterruptedRuns` itself for a run that
+     was `queued`, before this phase queues anything.
+   - A put-back is a new run built from the interrupted one's record, with `attended: false` and the trigger set
+     explicitly (`RunRequest(repeating:)` copies neither). The interrupted original stays as it is.
    - The daily cap skips `interrupted` rows.
    - **Needs the owner's answer first:** stop retrying a fingerprint after two interrupted automatic runs, so a crash
      loop can't spend without end? If not, say what bounds it.
-4. **Posting.** The gate, the confidence floor, the held-post kinds protocol with its `review` kind, Ready to Post with Post All, and the safeguards in `CommentRenderer`
-   with their preview note. The two added reasons, rows that post on their own after a poll, and their mark. Automatic
-   posts and the retries of held rows go through the journaled `PostingService.post`, and `recoverInterruptedPosts` runs
-   at start before any retry, so a crash in the middle of an automatic post is recovered and never sent twice.
+4. **Posting.** The gate and the confidence floor (as `belowFloor`, not `triagedOut`). **Extending what Change Brief
+   built**, not building it: `review` as a new `HeldPostKindHandler` conformance registered beside `SplitProposals`, the
+   six reasons with their labels, the `detail`, `retryUntil` and `lastTriedAt` fields on `HeldPostRecord`, the mark, Post
+   All's second reason for leaving a row (a pending review), superseding, and settling a row both ways (at start for a
+   run already posted, and from the run's own posting). The safeguards, as one entry point in `CommentRenderer` that
+   also does `clean`, applied to every piece of agent text and not to PR Patrol's own fragments or the assembled body,
+   with their preview note; "not built yet" marks in SPEC §8.1 and §8.5 come off here. Rows that post on their own after
+   a poll. Automatic posts and the retries of held rows go through `HeldPosts.post` and the journaled
+   `PostingService.post`, and `recoverInterruptedPosts` runs at start before any retry, so a crash in the middle of an
+   automatic post is recovered and never sent twice.
 5. **Permissions.** `auto` mode and the sandbox switch in all four adapters, the autopilot permission layer with its
-   cap, the scratch folder, fallbacks, and contract v5.
+   cap, the scratch folder, fallbacks, and contract v7.
 6. **Interface.** Settings (General and Repositories), attention reasons and row lines, the Risk sort, the sweep
    (its sheet and headless runs; Your Move, menu bar, digest), the Autopilot entry with the settle timer, Take Over,
-   Copilot's headless view, the trigger in History and Findings.
+   Copilot's headless view, the trigger in History and Findings. Ready to Post's own interface is built: what is left
+   there is the reasons' labels, the mark on a row that will post on its own, and the attention reasons.
 7. **README, spec check, full test run, build, and a run of the app** against the sandbox repository with autopilot on
    and a 0.1h settle time. It includes a crash run with `CrashProbe` (README), extended as needed: kill PR Patrol with
    automatic runs waiting and one running, start it again, and check that the waiting ones come back in order, the
@@ -444,20 +534,33 @@ not pushed.
   - A crash during an automatic post is recovered at start, and the held row's retry does not send it again.
 - **Posting.**
   - Gate on holds. Gate off posts.
-  - The floor posts the rest and holds the run.
+  - The floor posts the rest and holds the run for the findings below it, which are not recorded `triagedOut`, and which
+    post when the held item is posted with the floor waived.
   - A moved head holds, then a later run supersedes the held one without dismissing its findings.
-- **Held posts.**
-  - A held run gets one waiting row with its reason. Posting or closing the run settles it.
-  - Post All skips an item whose head moved, and one a pending review still blocks.
+- **Held posts.** The tests that already exist (`HeldPostsTests.swift`: waiting and oldest first, a moved item and Post
+  All, a later item replacing the waiting ones, one post at a time, an unknown kind) are not written again. Added:
+  - The `review` handler: its row text, its preview (the run preview plus the safeguards note), its head check, and its
+    post through the journaled `PostingService.post`.
+  - The reasons and their labels, and the new columns (`detail`, `retryUntil`, `lastTriedAt`) read back from a fresh
+    `StateStore` on the same database.
+  - A held run gets one waiting row with its reason. Posting or closing the run settles it; at start, a waiting row
+    whose run is already posted is settled; a floor row is not.
+  - Post All skips an item whose head moved, and one a pending review still blocks, and its summary says which.
   - A failed post and a pending review each make a row, for a run of any trigger. Triage and attended-confirm don't.
   - A pending-review row posts after the poll that shows the review gone. It turns into `headMoved` or
     `approvedSince` instead when those hold.
   - A passing failure is retried after each poll until `retryUntil`, then waits. Any other failure waits at once.
+  - The mark: set while a row will post on its own, with when it is next tried, and cleared when it waits for a click.
   - Retry state is read from the rows, so a fresh `StateStore` on the same database carries on.
-  - A second kind in a test target appears in the same list through the protocol alone.
+  - A later automatic run that posts or is held supersedes the waiting row and closes the older run as superseded,
+    without dismissing its findings.
+  - A second kind in a test target appears in the same list through the protocol alone (the existing test handler).
 - **Re-check.** An automatic re-check leaves the pull request "updated since review".
 - **Safeguards.**
-  - Mentions neutralised in prose and left alone in code.
+  - Mentions neutralised in prose and left alone in code, except inside a fence meant for an agent.
+  - Applied to every piece of agent text (finding prose, summary, reply evidence, the brief's mismatches and questions,
+    the split proposal's text and prompt) and not to PR Patrol's own fragments or the assembled body.
+  - One entry point also does today's `clean`.
   - Team mentions handled, and email addresses untouched.
   - Non-https links and images removed.
   - Applied on manual posts too.
@@ -474,7 +577,22 @@ not pushed.
   and starts nothing.
 - **Take Over.** Refused without a session id. Afterwards the run counts as attended.
 - **Copilot's view.** A recorded stream gives its messages and one line per tool call, and nothing else.
-- **Contract v5.** Its sections appear only when they apply.
+- **Contract v7.** Its sections appear only when they apply, and sit after Change Brief's section and before the findings file.
+
+## Reuse by the later plans (agreed 2026-12-09)
+The next two builds read these pieces, so they are named in the code, kept as pure functions where they are policy, and
+not folded into the app target:
+- **Closed-loop rounds** needs: the safeguards' entry point and its fence option (`CommentRenderer`, Phase 4); the
+  held-post extensions (kind `review`'s handler, the reasons, `detail`, `retryUntil`, `lastTriedAt`, `HeldPostError`'s
+  second flag, superseding); `Autopilot.candidates` and its re-check candidates in a mergeable form, the settle timer's
+  design, `RunRecord.trigger`, the daily cap, the interrupted-run bound keyed on a pull request and a fingerprint or
+  newest reply, and the put-back of waiting runs at start (Phase 3).
+- **House Standards** reads `RunRecord.trigger`, the safeguards, and `Permissions.forAutomaticReview` (the autopilot
+  permission layer its Suggest rules pass runs under), and counts `triagedOut` as dropped by the user, which is why the
+  confidence floor has a skip reason of its own.
+- **Contract sections, in order** (agreed): Change Brief (v6); this plan's "Refused commands" and "Sandbox" (v7);
+  Closed-loop's "Since your last review" and "Replies to answer" (v8); House Standards' "House standards" (v9); then the
+  findings file.
 
 ## Risks
 - **Classifiers are probabilistic** and the vendors say so. The real boundaries are still:
