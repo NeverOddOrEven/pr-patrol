@@ -15,6 +15,7 @@ struct Services {
     let engine: SyncEngine
     let discovery: AgentDiscovery
     let runs: RunCoordinator
+    let autopilot: AutopilotDriver
     let posting: PostingService
     let heldPosts: HeldPosts
     let splitter: StackSplitter
@@ -40,7 +41,11 @@ struct Services {
             mirrors: mirrors, worktrees: worktrees, discovery: discovery
         ))
         self.runs = runs
-        posting = PostingService(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
+        let posting = PostingService(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
+        self.posting = posting
+        autopilot = AutopilotDriver(
+            state: state, config: configStore, starter: runs, hasPendingReview: { await posting.hasPendingReview(prKey: $0) }
+        )
         splitter = StackSplitter(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
         heldPosts = HeldPosts(state: state, handlers: [
             SplitProposals(paths: paths, state: state, config: configStore, clients: clients),

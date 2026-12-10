@@ -94,6 +94,7 @@ public struct QueuedRun: Equatable, Sendable, Identifiable {
     public var prKey: String
     /// 1 is next.
     public var position: Int
+    public var trigger = RunTrigger.manual
 
     public var id: String { runID }
 }

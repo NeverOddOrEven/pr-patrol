@@ -324,6 +324,7 @@ public actor StateStore {
             try db.alter(table: "runs") {
                 $0.add(column: "trigger", .text).notNull().defaults(to: RunTrigger.manual.rawValue)
                 $0.add(column: "startedNothing", .boolean)
+                $0.add(column: "replacedBy", .text)
             }
             try db.alter(table: "heldPosts") {
                 $0.add(column: "detail", .text)
@@ -625,9 +626,12 @@ public actor StateStore {
             try run.update(db)
             let newer = try RunRecord
                 .filter(Column("prKey") == run.prKey && Column("startedAt") > run.startedAt
-                    && (Column("closedAs") != nil || Column("status") == RunStatus.posted.rawValue))
+                    && (Column("closedAs") != nil || Column("status") == RunStatus.posted.rawValue)
+                    // An automatic re-check marks nothing, so it doesn't stand in the way of an older run that does.
+                    && !(Column("trigger") != RunTrigger.manual.rawValue && Column("harnessId") == HarnessTemplate.recheckID)
+                    && Column("closedAs") != RunClosure.superseded.rawValue)
                 .fetchCount(db)
-            if newer == 0, var pr = try PRRecord.fetchOne(db, key: run.prKey) {
+            if newer == 0, run.marksReviewed, var pr = try PRRecord.fetchOne(db, key: run.prKey) {
                 pr.lastReviewedSha = run.headSha
                 pr.lastReviewedFingerprint = run.fingerprint
                 try pr.update(db)

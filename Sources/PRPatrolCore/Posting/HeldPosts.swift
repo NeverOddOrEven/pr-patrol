@@ -1,20 +1,40 @@
 import Foundation
 import GRDB
 
-/// What can wait in Ready to Post. Queue Autopilot adds `review`; closed-loop rounds add `reply` and `resolution`.
+/// What can wait in Ready to Post. Closed-loop rounds add `reply` and `resolution`.
 public enum HeldPostKind: String, Codable, Sendable, CaseIterable {
     /// A proposal to split someone else's pull request into a stack (SPEC §8.5).
     case splitProposal
+    /// A run's findings that would have been posted on their own and weren't (SPEC §8.1).
+    case review
 }
 
 /// Why an item waits.
 public enum HeldPostReason: String, Codable, Sendable {
     /// It always waits for the user's click, whatever the gate.
     case askFirst
+    /// The repository's gate, or the global one, holds what autopilot finds.
+    case gate
+    /// Findings below the confidence floor, which the rest went out without.
+    case confidenceFloor
+    /// The branch moved while the run reviewed it.
+    case headMoved
+    /// The user has a pending review on the pull request, which a post must never delete or merge into.
+    case pendingReview
+    /// GitHub didn't take the post. `detail` holds its words.
+    case postFailed
+    /// Someone approved the pull request after the review was held, so the findings may have been taken care of.
+    case approvedSince
 
     public var label: String {
         switch self {
         case .askFirst: "always asks first"
+        case .gate: "the gate holds automatic reviews"
+        case .confidenceFloor: "below the confidence floor"
+        case .headMoved: "the branch moved while it was reviewed"
+        case .pendingReview: "you have a pending review on it"
+        case .postFailed: "GitHub didn't take the post"
+        case .approvedSince: "it was approved after the review"
         }
     }
 }

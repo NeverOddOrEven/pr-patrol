@@ -61,6 +61,16 @@ extension RunRequest {
     }
 }
 
+extension RunRequest {
+    /// A run that a quit found waiting for a place, put back: the same review, started again by the same trigger. It
+    /// is unattended, which `init(repeating:)` doesn't say (it defaults to attended, which would open a terminal).
+    public init(puttingBack run: RunRecord) {
+        self.init(repeating: run)
+        attended = false
+        trigger = run.trigger
+    }
+}
+
 /// What became of one pull request when the branch of the one it is stacked on moved.
 public struct StackRebaseStep: Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {

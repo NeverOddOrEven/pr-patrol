@@ -413,11 +413,31 @@ final class AppModel {
         }
         announce(results, full: scope == .all)
         if scope == .all { await expireRuns() }
+        startAutomaticReviews(after: results)
         return PollOutcome(
             failed: results.contains { $0.error != nil },
             rateLimit: results.compactMap(\.rateLimit).min { $0.remaining < $1.remaining },
             retry: retry
         )
+    }
+
+    /// Starts what autopilot says is due once a poll has read the repositories. Not awaited: staging a review takes a
+    /// while, and the next poll mustn't wait for it. Only a poll that read something counts, so a locked screen, which
+    /// stops polling, starts nothing (SPEC §9).
+    private func startAutomaticReviews(after results: [RepoPollResult]) {
+        guard let services, results.contains(where: { $0.error == nil }) else { return }
+        Task {
+            let report = await services.autopilot.afterPoll()
+            for start in report.putBack {
+                await services.logger.log(.info, "Started \(start.prKey) again after PR Patrol quit while it waited (\(start.runID)).")
+            }
+            for start in report.started {
+                await services.logger.log(.info, "Autopilot started a \(start.kind.rawValue) of \(start.prKey) (\(start.runID)).")
+            }
+            for (key, message) in report.failures {
+                await services.logger.log(.warning, "Autopilot couldn't start a review of \(key): \(message)")
+            }
+        }
     }
 
     private func announce(_ results: [RepoPollResult], full: Bool) {

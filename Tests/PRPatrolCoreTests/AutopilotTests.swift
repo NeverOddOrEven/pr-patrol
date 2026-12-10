@@ -49,10 +49,10 @@ private func run(
 
 private func pull(
     _ record: PRRecord = record(), runs: [RunRecord] = [], preferences: PRPreferences? = nil, session: Bool = false,
-    held: Bool = false, threads: Int = 0, pending: Bool = false
+    held: Set<String> = [], threads: Int = 0, pending: Bool = false
 ) -> Autopilot.PullRequest {
     Autopilot.PullRequest(
-        record: record, preferences: preferences, runs: runs, hasSession: session, hasHeldReview: held, openThreads: threads,
+        record: record, preferences: preferences, runs: runs, hasSession: session, heldRunIDs: held, openThreads: threads,
         hasPendingReview: pending
     )
 }
@@ -134,7 +134,17 @@ private func approval(by author: String = "carol", hoursAgo: Double, state: Stri
 
     @Test func aRunWithFindingsWaitingOrHeldBlocksIt() {
         #expect(verdict(pull(runs: [run(.findingsReady, trigger: .manual)])) == .excluded(.findingsWaiting))
-        #expect(verdict(pull(held: true)) == .excluded(.findingsWaiting))
+        let held = run(.posted, fingerprint: "f1", id: "held")
+        #expect(verdict(pull(runs: [held], held: ["held"])) == .excluded(.findingsWaiting))
+    }
+
+    @Test func aStaleAutomaticRunWaitingAtOlderContentDoesNotBlockAFreshReview() {
+        // The branch moved while it was reviewed, so it was held; once the new content settles a fresh one starts.
+        let stale = run(.findingsReady, fingerprint: "older")
+        #expect(verdict(pull(runs: [stale], held: [stale.id])) == .candidate(.review))
+        // The user's own run waiting is never stale, and an automatic one at this content isn't either.
+        #expect(verdict(pull(runs: [run(.findingsReady, trigger: .manual, fingerprint: "older")])) == .excluded(.findingsWaiting))
+        #expect(verdict(pull(runs: [run(.findingsReady, fingerprint: "f1")])) == .excluded(.findingsWaiting))
     }
 
     @Test(arguments: [RunStatus.finished, .failed, .cancelled, .posted])
@@ -180,6 +190,18 @@ private func approval(by author: String = "carol", hoursAgo: Double, state: Stri
         // Other content starts afresh.
         let other = pull(runs: [run(.interrupted, fingerprint: "x", id: "a"), run(.interrupted, fingerprint: "x", id: "b")])
         #expect(verdict(other) == .candidate(.review))
+    }
+
+    @Test func aRunThatOnlyWaitedForAPlaceIsNoStepTowardTheBound() {
+        func waited(_ id: String) -> RunRecord {
+            var run = run(.interrupted, id: id)
+            run.startedNothing = true
+            return run
+        }
+        #expect(verdict(pull(runs: [waited("a"), waited("b"), waited("c")])) == .candidate(.review))
+        var spent = run(.interrupted, id: "d")
+        spent.startedNothing = false
+        #expect(verdict(pull(runs: [waited("a"), spent, run(.interrupted, id: "e")])) == .excluded(.interruptedTooOften))
     }
 
     @Test func theInterruptedBoundIsReusableForAnyContent() {

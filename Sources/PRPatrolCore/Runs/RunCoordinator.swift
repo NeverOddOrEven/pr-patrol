@@ -38,6 +38,8 @@ public actor RunCoordinator {
         var prKey: String
         var mode: SessionMode
         var kind: SessionKind = .review
+        /// Who started it, which sets its place when it waits for a free place.
+        var trigger = RunTrigger.manual
         var cancelled = false
         var timedOut = false
         var started = false
@@ -77,7 +79,8 @@ public actor RunCoordinator {
     private var sessions: [String: Session] = [:]
     private var slotsInUse = 0
     private var slotLimit = 1
-    private var waiting: [(runID: String, resume: CheckedContinuation<Bool, Never>)] = []
+    /// Next first: the user's runs, then a sweep's, then autopilot's, each in the order they arrived.
+    private var waiting: [(runID: String, priority: Int, resume: CheckedContinuation<Bool, Never>)] = []
     private var subscribers: [UUID: AsyncStream<RunUpdate>.Continuation] = [:]
     private var findingsHandler: (@Sendable (FindingsSnapshot) async -> Void)?
 
@@ -120,7 +123,8 @@ public actor RunCoordinator {
     /// The headless runs waiting for a place, next first.
     public func queue() -> [QueuedRun] {
         waiting.enumerated().compactMap { index, waiter in
-            sessions.values.first { $0.runID == waiter.runID }.map { QueuedRun(runID: waiter.runID, prKey: $0.prKey, position: index + 1) }
+            sessions.values.first { $0.runID == waiter.runID }
+                .map { QueuedRun(runID: waiter.runID, prKey: $0.prKey, position: index + 1, trigger: $0.trigger) }
         }
     }
 
@@ -208,6 +212,7 @@ public actor RunCoordinator {
         let runID = Self.makeID(dependencies.now())
         // Reserved before the first suspension, so two starts can't both get through.
         try reserve(request.prKey, runID: runID, mode: .interactive)
+        sessions[request.prKey]?.trigger = request.trigger
         var record: RunRecord?
         do {
             return try await prepare(request, runID: runID, record: &record)
@@ -1492,8 +1497,11 @@ public actor RunCoordinator {
             slotsInUse += 1
             return true
         }
+        // A run the user starts goes ahead of waiting automatic ones, and one that is running is never stopped for it.
+        let priority = sessions.values.first { $0.runID == runID }?.trigger.priority ?? RunTrigger.manual.priority
         return await withCheckedContinuation {
-            waiting.append((runID, $0))
+            let index = waiting.firstIndex { $0.priority > priority } ?? waiting.endIndex
+            waiting.insert((runID, priority, $0), at: index)
             emit(.changed)
         }
     }

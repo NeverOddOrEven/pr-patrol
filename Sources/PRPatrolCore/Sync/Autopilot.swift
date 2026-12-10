@@ -62,8 +62,8 @@ public enum Autopilot {
         public var runs: [RunRecord]
         /// A session is open on it, or a review is preparing, queued or running.
         public var hasSession: Bool
-        /// A review of it waits in Ready to Post.
-        public var hasHeldReview: Bool
+        /// Runs of it that a review item in Ready to Post waits for. A stale one of PR Patrol's own doesn't block a fresh review.
+        public var heldRunIDs: Set<String>
         /// PR Patrol's own threads on it that are still open.
         public var openThreads: Int
         /// The user has a pending review on it. Known only by asking GitHub, so a caller may fill it in for the few
@@ -72,13 +72,13 @@ public enum Autopilot {
 
         public init(
             record: PRRecord, preferences: PRPreferences? = nil, runs: [RunRecord] = [], hasSession: Bool = false,
-            hasHeldReview: Bool = false, openThreads: Int = 0, hasPendingReview: Bool = false
+            heldRunIDs: Set<String> = [], openThreads: Int = 0, hasPendingReview: Bool = false
         ) {
             self.record = record
             self.preferences = preferences
             self.runs = runs
             self.hasSession = hasSession
-            self.hasHeldReview = hasHeldReview
+            self.heldRunIDs = heldRunIDs
             self.openThreads = openThreads
             self.hasPendingReview = hasPendingReview
         }
@@ -188,9 +188,13 @@ public enum Autopilot {
         }
 
         guard !pr.hasSession else { return .excluded(.busy) }
-        guard !pr.hasHeldReview, PROverview.standing(of: pr.runs.sorted { $0.startedAt < $1.startedAt }).pending == nil else {
-            return .excluded(.findingsWaiting)
+        // Findings waiting for the user, or held for them, at this content. A review PR Patrol made at older content is
+        // stale and doesn't stand in the way: the fresh review supersedes it. The user's own run never goes stale.
+        let waiting = pr.runs.contains { run in
+            run.isWaiting(atContent: fingerprint, head: record.headSha)
+                || (pr.heldRunIDs.contains(run.id) && (!run.trigger.isAutomatic || sameContent(run, as: record, fingerprint: fingerprint)))
         }
+        guard !waiting else { return .excluded(.findingsWaiting) }
         let attempts = attempts(in: pr.runs) { sameContent($0, as: record, fingerprint: fingerprint) }
         guard !attempts.made else { return .excluded(.attemptedAtThisContent) }
         guard !attempts.exhausted else { return .excluded(.interruptedTooOften) }
@@ -220,7 +224,8 @@ public enum Autopilot {
         var result = Attempts(made: false, interrupted: 0)
         for run in runs where run.trigger.isAutomatic && matches(run) {
             if run.status == .interrupted {
-                result.interrupted += 1
+                // One that was only waiting for a place spent nothing, so it can't be a crash loop that spends.
+                if run.startedNothing != true { result.interrupted += 1 }
             } else if !run.status.isActive {
                 // Finished, failed, cancelled or set aside all count: a cancelled review must not restart at the next
                 // poll. A sweep's run counts too, so that a failed sweep isn't retried as if autopilot hadn't tried.

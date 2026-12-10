@@ -229,6 +229,8 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     /// Set when a quit or crash found it still waiting for a place or being prepared, so that it spent nothing and may
     /// be started again. A run that was running isn't: it spent tokens, and what it found is kept.
     public var startedNothing: Bool?
+    /// The run that took this one's place when PR Patrol started again, so that it isn't put back twice.
+    public var replacedBy: String?
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus
@@ -240,6 +242,20 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
             self.endedAt = endedAt
             self.error = error
         }
+    }
+
+    /// Whether this run's ending marks the pull request reviewed at the content it saw. An automatic re-check doesn't:
+    /// it says nothing about new code, so the pull request stays "updated since your review" (Queue Autopilot).
+    public var marksReviewed: Bool { !(trigger.isAutomatic && harnessId == HarnessTemplate.recheckID) }
+
+    /// Whether the run's findings are waiting for the user, or held for them, at the content `fingerprint` names. A run
+    /// made at older content that PR Patrol started itself is stale: a fresh review replaces it (Superseded).
+    /// The user's own run never goes stale: they are in the middle of it.
+    public func isWaiting(atContent fingerprint: String?, head: String) -> Bool {
+        guard status == .findingsReady else { return false }
+        guard trigger.isAutomatic else { return true }
+        if let recorded = self.fingerprint, let fingerprint { return recorded == fingerprint }
+        return headSha == head
     }
 
     /// Whether the run is in a terminal at the moment, having finished once already.
