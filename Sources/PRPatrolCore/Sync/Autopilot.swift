@@ -13,6 +13,9 @@ public enum Autopilot {
         case review
         /// Reviewed, then changed: the "Re-check earlier findings" harness, while it has open PR Patrol threads.
         case recheck
+        /// A reply to one of PR Patrol's threads waits for an answer, and the content calls for no run of its own: the
+        /// Re-check harness, which reads the threads and answers them.
+        case followUp
     }
 
     /// Checks a sweep ignores, since the user is choosing: autopilot being on, the settle time and the daily limit.
@@ -26,7 +29,7 @@ public enum Autopilot {
     }
 
     /// Why a pull request isn't a candidate.
-    public enum Exclusion: Equatable, Sendable {
+    public enum Exclusion: Equatable, Sendable, Error {
         case notOpen, notEligible, mine, autopilotOff, muted, snoozed
         /// No poll has fingerprinted it yet, so its content, and how long it has been the same, isn't known.
         case noContentFingerprint
@@ -34,6 +37,8 @@ public enum Autopilot {
         case reviewedAtThisContent
         /// Reviewed, changed since, but nothing of PR Patrol's is open to re-check.
         case nothingToRecheck
+        /// No reply to one of PR Patrol's threads waits for an answer.
+        case nothingToAnswer
         /// A session, or a run that is preparing, queued or running.
         case busy
         /// A run's findings wait for the user, or sit in Ready to Post.
@@ -69,10 +74,14 @@ public enum Autopilot {
         /// The user has a pending review on it. Known only by asking GitHub, so a caller may fill it in for the few
         /// pull requests that would otherwise be candidates.
         public var hasPendingReview: Bool
+        /// Replies to PR Patrol's threads that no run has been asked to answer, from the thread comments stored at the
+        /// last poll (`waitingReplies(record:tracked:runs:viewer:limit:)`).
+        public var waitingReplies: [WaitingReply]
 
         public init(
             record: PRRecord, preferences: PRPreferences? = nil, runs: [RunRecord] = [], hasSession: Bool = false,
-            heldRunIDs: Set<String> = [], openThreads: Int = 0, hasPendingReview: Bool = false
+            heldRunIDs: Set<String> = [], openThreads: Int = 0, hasPendingReview: Bool = false,
+            waitingReplies: [WaitingReply] = []
         ) {
             self.record = record
             self.preferences = preferences
@@ -81,6 +90,20 @@ public enum Autopilot {
             self.heldRunIDs = heldRunIDs
             self.openThreads = openThreads
             self.hasPendingReview = hasPendingReview
+            self.waitingReplies = waitingReplies
+        }
+    }
+
+    /// A reply that waits for an answer: the thread, its newest comment and when it was written.
+    public struct WaitingReply: Equatable, Sendable {
+        public var threadId: String
+        public var commentId: String
+        public var at: Date
+
+        public init(threadId: String, commentId: String, at: Date) {
+            self.threadId = threadId
+            self.commentId = commentId
+            self.at = at
         }
     }
 
@@ -93,7 +116,8 @@ public enum Autopilot {
         public var kinds: Set<Kind>
 
         public init(
-            config: Config, now: Date, pullRequests: [PullRequest], waive: Waivers = [], kinds: Set<Kind> = [.review, .recheck]
+            config: Config, now: Date, pullRequests: [PullRequest], waive: Waivers = [],
+            kinds: Set<Kind> = [.review, .recheck, .followUp]
         ) {
             self.config = config
             self.now = now
@@ -121,6 +145,24 @@ public enum Autopilot {
         public var kind: Kind
         public var settlesAt: Date
         public var id: String { prKey }
+    }
+
+    /// The replies of a pull request that wait for an answer: those in PR Patrol's own open threads on someone else's
+    /// pull request that no run was asked about (`ThreadRounds.answeredUpTo`), under the round limit. Read from the
+    /// comments stored at the last poll, so nothing about a thread is kept anywhere but the runs.
+    public static func waitingReplies(
+        record: PRRecord, tracked: [ThreadRecord], runs: [RunRecord], viewer: String?, limit: Int
+    ) -> [WaitingReply] {
+        guard !record.isMine, record.state == .open, let detail = record.detail, let viewer else { return [] }
+        let answering = ThreadContext.Answering(
+            answeredUpTo: ThreadRounds.answeredUpTo(runs: runs, threads: detail.threads), limit: limit
+        )
+        return ThreadContext.list(detail: detail, tracked: tracked, viewer: viewer, answering: answering).compactMap { thread in
+            guard thread.awaitingAnswer, let id = thread.replyCommentId,
+                  let comment = detail.threads.first(where: { $0.id == thread.threadId })?.comments.first(where: { $0.id == id })
+            else { return nil }
+            return WaitingReply(threadId: thread.threadId, commentId: id, at: comment.createdAt)
+        }
     }
 
     // MARK: Candidates
@@ -162,49 +204,127 @@ public enum Autopilot {
         upNext(input).first?.settlesAt
     }
 
-    /// Everything the rule says about one pull request, in the order the rule lists it.
+    /// What the rule says about one pull request: the review or re-check that its content calls for, or else the follow-up
+    /// that answers a reply. A pull request is one candidate: when a review or re-check is due, that run reads the same
+    /// threads and answers the replies too, so it stays what it is.
     public static func verdict(for pr: PullRequest, _ input: Input) -> Verdict {
+        let content = contentVerdict(for: pr, input)
+        if case .candidate = content { return content }
+        let reply = followUpVerdict(for: pr, input)
+        switch (content, reply) {
+        case (_, .candidate): return reply
+        case (.settling(_, let contentTime), .settling(_, let replyTime)): return contentTime <= replyTime ? content : reply
+        case (.settling, _): return content
+        case (_, .settling): return reply
+        case (.excluded(let why), .excluded(let reason)):
+            // Where the content has nothing to do, why a waiting reply isn't answered is the more useful thing to say.
+            let idle: [Exclusion] = [.reviewedAtThisContent, .nothingToRecheck, .attemptedAtThisContent, .interruptedTooOften]
+            return idle.contains(why) && reason != .nothingToAnswer ? reply : content
+        default: return content
+        }
+    }
+
+    /// The checks every kind of run shares, up to the content they work from.
+    private struct Basis {
+        var record: PRRecord
+        var settings: EffectiveAutopilot
+        var fingerprint: String
+    }
+
+    private static func shared(by pr: PullRequest, _ input: Input) -> Result<Basis, Exclusion> {
         let record = pr.record
-        guard record.state == .open else { return .excluded(.notOpen) }
-        guard record.eligible else { return .excluded(.notEligible) }
-        guard !record.isMine else { return .excluded(.mine) }
+        guard record.state == .open else { return .failure(.notOpen) }
+        guard record.eligible else { return .failure(.notEligible) }
+        guard !record.isMine else { return .failure(.mine) }
         guard let repository = input.config.repositories.first(where: { RepoRef($0).key == record.repoKey }) else {
-            return .excluded(.notEligible)
+            return .failure(.notEligible)
         }
         let settings = input.config.autopilot(for: repository)
-        guard settings.enabled || input.waive.contains(.autopilotOff) else { return .excluded(.autopilotOff) }
-        guard !repository.muted, pr.preferences?.muted != true else { return .excluded(.muted) }
-        guard pr.preferences?.isSnoozed(headSha: record.headSha, now: input.now) != true else { return .excluded(.snoozed) }
-        guard let fingerprint = record.diffFingerprint else { return .excluded(.noContentFingerprint) }
+        guard settings.enabled || input.waive.contains(.autopilotOff) else { return .failure(.autopilotOff) }
+        guard !repository.muted, pr.preferences?.muted != true else { return .failure(.muted) }
+        guard pr.preferences?.isSnoozed(headSha: record.headSha, now: input.now) != true else { return .failure(.snoozed) }
+        guard let fingerprint = record.diffFingerprint else { return .failure(.noContentFingerprint) }
+        return .success(Basis(record: record, settings: settings, fingerprint: fingerprint))
+    }
 
+    /// A session, a run, or findings that wait for the user, whatever the next run would be.
+    private static func occupied(_ pr: PullRequest, _ basis: Basis) -> Exclusion? {
+        guard !pr.hasSession else { return .busy }
+        // Findings waiting for the user, or held for them, at this content. A review PR Patrol made at older content is
+        // stale and doesn't stand in the way: the fresh review supersedes it. The user's own run never goes stale.
+        let waiting = pr.runs.contains { run in
+            run.isWaiting(atContent: basis.fingerprint, head: basis.record.headSha)
+                || (pr.heldRunIDs.contains(run.id)
+                    && (!run.trigger.isAutomatic || sameContent(run, as: basis.record, fingerprint: basis.fingerprint)))
+        }
+        return waiting ? .findingsWaiting : nil
+    }
+
+    /// Someone approved, or the user has a review pending: nothing more is said on the pull request on its own.
+    private static func quietened(_ pr: PullRequest) -> Exclusion? {
+        if isApproved(pr.record) { return .approved }
+        return pr.hasPendingReview ? .pendingReview : nil
+    }
+
+    /// Everything the rule says about the content of one pull request, in the order the rule lists it.
+    static func contentVerdict(for pr: PullRequest, _ input: Input) -> Verdict {
+        let basis: Basis
+        switch shared(by: pr, input) {
+        case .failure(let exclusion): return .excluded(exclusion)
+        case .success(let found): basis = found
+        }
+        let record = basis.record
         let kind: Kind
         if record.lastReviewedFingerprint == nil {
             kind = .review
-        } else if record.lastReviewedFingerprint != fingerprint {
+        } else if record.lastReviewedFingerprint != basis.fingerprint {
             guard pr.openThreads > 0 else { return .excluded(.nothingToRecheck) }
             kind = .recheck
         } else {
             return .excluded(.reviewedAtThisContent)
         }
 
-        guard !pr.hasSession else { return .excluded(.busy) }
-        // Findings waiting for the user, or held for them, at this content. A review PR Patrol made at older content is
-        // stale and doesn't stand in the way: the fresh review supersedes it. The user's own run never goes stale.
-        let waiting = pr.runs.contains { run in
-            run.isWaiting(atContent: fingerprint, head: record.headSha)
-                || (pr.heldRunIDs.contains(run.id) && (!run.trigger.isAutomatic || sameContent(run, as: record, fingerprint: fingerprint)))
-        }
-        guard !waiting else { return .excluded(.findingsWaiting) }
-        let attempts = attempts(in: pr.runs) { sameContent($0, as: record, fingerprint: fingerprint) }
+        if let exclusion = occupied(pr, basis) { return .excluded(exclusion) }
+        let attempts = attempts(in: pr.runs) { sameContent($0, as: record, fingerprint: basis.fingerprint) }
         guard !attempts.made else { return .excluded(.attemptedAtThisContent) }
         guard !attempts.exhausted else { return .excluded(.interruptedTooOften) }
-        guard !isApproved(record) else { return .excluded(.approved) }
-        guard !pr.hasPendingReview else { return .excluded(.pendingReview) }
+        if let exclusion = quietened(pr) { return .excluded(exclusion) }
 
         if input.waive.contains(.settle) { return .candidate(kind) }
         guard let changedAt = record.contentChangedAt else { return .excluded(.noSettleClock) }
-        let settlesAt = changedAt.addingTimeInterval(settings.settleInterval)
+        let settlesAt = changedAt.addingTimeInterval(basis.settings.settleInterval)
         return input.now >= settlesAt ? .candidate(kind) : .settling(kind, until: settlesAt)
+    }
+
+    /// A reply to one of PR Patrol's threads waits for an answer (`ThreadRounds`), and nothing else is going to answer
+    /// it: a follow-up run, which is the Re-check harness. It waits for the reply to be `replySettleMinutes` old, so that
+    /// an author who is still writing is read once, and, where the content has changed since the last review, for the
+    /// content to settle as well.
+    static func followUpVerdict(for pr: PullRequest, _ input: Input) -> Verdict {
+        let basis: Basis
+        switch shared(by: pr, input) {
+        case .failure(let exclusion): return .excluded(exclusion)
+        case .success(let found): basis = found
+        }
+        guard let newest = pr.waitingReplies.map(\.at).max() else { return .excluded(.nothingToAnswer) }
+        let record = basis.record
+        if let exclusion = occupied(pr, basis) { return .excluded(exclusion) }
+        // The runs that were asked about the replies now waiting and were cut short by a quit or crash. Those that
+        // weren't are already in `waitingReplies`, which leaves out what a run was asked.
+        let asked = attempts(in: pr.runs) { run in
+            pr.waitingReplies.contains { run.repliesAsked?[$0.threadId] == $0.commentId }
+        }
+        guard !asked.made else { return .excluded(.attemptedAtThisContent) }
+        guard !asked.exhausted else { return .excluded(.interruptedTooOften) }
+        if let exclusion = quietened(pr) { return .excluded(exclusion) }
+
+        if input.waive.contains(.settle) { return .candidate(.followUp) }
+        var settlesAt = newest.addingTimeInterval(basis.settings.replySettleInterval)
+        if record.lastReviewedFingerprint != basis.fingerprint {
+            guard let changedAt = record.contentChangedAt else { return .excluded(.noSettleClock) }
+            settlesAt = max(settlesAt, changedAt.addingTimeInterval(basis.settings.settleInterval))
+        }
+        return input.now >= settlesAt ? .candidate(.followUp) : .settling(.followUp, until: settlesAt)
     }
 
     // MARK: Attempts

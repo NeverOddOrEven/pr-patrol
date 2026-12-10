@@ -85,10 +85,12 @@ enum ConfigTemplate {
       defaultHarness: deep-review         # what Review uses; a repository can choose its own
       attributionFooter: true
       resolveFixed: true
+      talkToAuthorAfter: 2                # rounds on one thread before PR Patrol stops drafting answers to it
       # editorApp: Zed                  # opens a finding's file; the system's choice when not set
 
     autopilot:                            # reviews PR Patrol starts on its own, in repositories that turn it on
       settleHours: 4                      # how long a pull request's content must stay unchanged first
+      replySettleMinutes: 30              # how long a reply to a thread of PR Patrol's waits before a run answers it
       # dailyLimit: 10                    # the most automatic reviews started in a day; no limit when not set
       gate: false                         # true holds findings in Ready to Post instead of posting them
       # confidenceFloor: 0.5              # findings below this wait in Ready to Post; none when not set
@@ -117,9 +119,11 @@ enum ConfigTemplate {
     #     muted: false                    # stays listed, with no badge and no notification
     #     instructionExcludes: []         # base-branch instruction files never given to the agent, e.g. ["docs/AGENTS.md", "CLAUDE.local.md"]
     #     stackAware: true                # tell a review of a stacked pull request about the ones above it
+    #     talkToAuthorAfter: 3            # rounds on one thread here before answers stop; review.talkToAuthorAfter when not set
     #     autopilot:                      # off unless enabled; the global autopilot settings fill in what is left out
     #       enabled: true
     #       settleHours: 2
+    #       replySettleMinutes: 10
     #       gate: true
     #       harness: quick-pass           # for a cheaper first pass; the repository's own harness when not set
     #       agent: claude

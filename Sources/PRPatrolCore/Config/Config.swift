@@ -511,6 +511,9 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
     public var defaultHarness = "deep-review"
     public var attributionFooter = true
     public var resolveFixed = true
+    /// Rounds on one of PR Patrol's threads before it stops drafting answers to it: a round is a reply from someone
+    /// else, and the user's answer to it.
+    public var talkToAuthorAfter = ThreadRounds.defaultLimit
     /// An application to open a finding's file in, such as `Zed` or `/Applications/Xcode.app`. Absent means the
     /// system's choice for that kind of file.
     public var editorApp: String?
@@ -519,7 +522,7 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case mode, maxConcurrent, postMode, interactivePost, minSeverity, maxInlineComments, defaultHarness
-        case attributionFooter, resolveFixed, editorApp
+        case attributionFooter, resolveFixed, talkToAuthorAfter, editorApp
     }
 
     public init(from decoder: any Decoder) throws {
@@ -533,6 +536,7 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
         try values.read(.defaultHarness, into: &defaultHarness)
         try values.read(.attributionFooter, into: &attributionFooter)
         try values.read(.resolveFixed, into: &resolveFixed)
+        try values.read(.talkToAuthorAfter, into: &talkToAuthorAfter)
         try values.read(.editorApp, into: &editorApp)
     }
 }
@@ -579,6 +583,8 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     public var stackAware = true
     /// Reviews PR Patrol starts on its own here. Off unless the block says otherwise.
     public var autopilot = RepositoryAutopilot()
+    /// Nil uses `review.talkToAuthorAfter`.
+    public var talkToAuthorAfter: Int?
 
     public init(name: String, host: String = "github.com") {
         self.name = name
@@ -588,7 +594,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case name, host, enabled, requiredLabels, labelMatch, excludedLabels, skipDrafts, skipAuthors
         case defaultHarness, harnesses, agentOverrides, permissions, pathExcludes, muted, instructionExcludes, grok
-        case stackAware, autopilot
+        case stackAware, autopilot, talkToAuthorAfter
     }
 
     public init(from decoder: any Decoder) throws {
@@ -611,6 +617,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
         try values.read(.grok, into: &grok)
         try values.read(.stackAware, into: &stackAware)
         try values.read(.autopilot, into: &autopilot)
+        try values.read(.talkToAuthorAfter, into: &talkToAuthorAfter)
     }
 }
 

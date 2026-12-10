@@ -86,6 +86,30 @@ private func contents(_ url: URL) -> String {
         #expect(!prompt(world, run).contains("## Replies to answer"))
     }
 
+    @Test func theRoundLimitIsTheRepositorysOwnBeforeTheGlobalOne() async throws {
+        let world = try await RunWorld()
+        let marker = Marker(runID: "r0", findingID: "F1", fingerprint: "fp").text
+        await world.github.set(detail: PullRequestDetail(number: 1, threads: [
+            ReviewThread(id: "T1", comments: [
+                ThreadComment(id: "c1", author: "me", body: "Finding.\n\n" + marker),
+                ThreadComment(id: "c2", author: "ana", body: "No."),
+                ThreadComment(id: "c3", author: "me", body: "It is."),
+                ThreadComment(id: "c4", author: "ana", body: "It is not."),
+            ]),
+        ]))
+        try await world.state.save(ThreadRecord(threadId: "T1", prKey: world.key(), origin: .prpatrol, isResolved: false))
+        try await world.config.update { $0.review.talkToAuthorAfter = 1 }
+        let stopped = try await review(world)
+        #expect(stopped.repliesAsked == nil)
+        let held = try #require(try threads(world, stopped).first)
+        #expect(held.rounds == 1 && held.talkToAuthor && !held.awaitingAnswer)
+
+        try await world.config.update { $0.review.talkToAuthorAfter = 1; $0.repositories[0].talkToAuthorAfter = 2 }
+        let run = try await review(world)
+        #expect(run.repliesAsked == ["T1": "c4"])
+        #expect(try threads(world, run).first?.awaitingAnswer == true)
+    }
+
     @Test func nobodyIsAnsweredOnTheUsersOwnPullRequest() async throws {
         let world = try await RunWorld()
         try await seedReply(world)

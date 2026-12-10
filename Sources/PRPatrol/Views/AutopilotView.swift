@@ -37,7 +37,7 @@ struct AutopilotList: View {
                         Label(model.label(next.prKey), systemImage: "clock").lineLimit(1)
                         Spacer()
                         TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text("Reviews in \(Self.countdown(until: next.settlesAt, now: context.date))")
+                            Text("\(next.kind == .followUp ? "Answers" : "Reviews") in \(Self.countdown(until: next.settlesAt, now: context.date))")
                                 .monospacedDigit().foregroundStyle(.secondary)
                         }
                     }

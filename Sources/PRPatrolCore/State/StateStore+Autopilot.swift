@@ -6,7 +6,10 @@ import GRDB
 extension StateStore {
     /// The open pull requests of the given repositories with what the candidate rule needs, from one read.
     /// A session and a pending review of the user's aren't in the database: the caller fills those in.
-    public func autopilotPullRequests(repoKeys: Set<String>) throws -> [Autopilot.PullRequest] {
+    /// - Parameter replyLimit: Rounds on one thread of a repository (its key) before PR Patrol stops answering it.
+    public func autopilotPullRequests(
+        repoKeys: Set<String>, replyLimit: (String) -> Int = { _ in ThreadRounds.defaultLimit }
+    ) throws -> [Autopilot.PullRequest] {
         try database.read { db in
             let records = try PRRecord
                 .filter(repoKeys.contains(Column("repoKey")) && Column("state") == PullRequestState.open.rawValue)
@@ -30,10 +33,18 @@ extension StateStore {
                     .fetchAll(db),
                 by: \.prKey
             )
+            let viewers = Dictionary(
+                try RepoRecord.filter(repoKeys.contains(Column("key"))).fetchAll(db).map { ($0.key, $0.viewerLogin) },
+                uniquingKeysWith: { first, _ in first }
+            )
             return records.map { record in
                 Autopilot.PullRequest(
                     record: record, preferences: preferences[record.key], runs: runs[record.key] ?? [],
-                    heldRunIDs: Set((held[record.key] ?? []).compactMap(\.runId)), openThreads: openThreads[record.key]?.count ?? 0
+                    heldRunIDs: Set((held[record.key] ?? []).compactMap(\.runId)), openThreads: openThreads[record.key]?.count ?? 0,
+                    waitingReplies: Autopilot.waitingReplies(
+                        record: record, tracked: openThreads[record.key] ?? [], runs: runs[record.key] ?? [],
+                        viewer: viewers[record.repoKey] ?? nil, limit: replyLimit(record.repoKey)
+                    )
                 )
             }
         }

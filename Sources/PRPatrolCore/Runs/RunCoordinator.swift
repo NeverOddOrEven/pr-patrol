@@ -359,7 +359,8 @@ public actor RunCoordinator {
         let detail = try await client.pullRequestDetails([pr.number], in: pr.ref.repo).first
         // Only on someone else's pull request are replies answered, and only those no run was asked about before.
         let answering = pr.isMine ? nil : ThreadContext.Answering(
-            answeredUpTo: ThreadRounds.answeredUpTo(runs: try await state.runs(prKey: pr.key), threads: detail?.threads ?? [])
+            answeredUpTo: ThreadRounds.answeredUpTo(runs: try await state.runs(prKey: pr.key), threads: detail?.threads ?? []),
+            limit: config.talkToAuthorAfter(for: repository)
         )
         let threads = ThreadContext.list(detail: detail, tracked: try await state.threads(prKey: pr.key), viewer: viewer, answering: answering)
         let waiting = threads.filter(\.awaitingAnswer)

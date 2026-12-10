@@ -5,6 +5,8 @@ import Foundation
 public struct AutopilotConfig: Codable, Equatable, Sendable {
     /// How long a pull request's content must stay unchanged before it is reviewed, in hours.
     public var settleHours = 4.0
+    /// How long a reply to one of PR Patrol's threads must have waited before a follow-up run answers it, in minutes.
+    public var replySettleMinutes = 30.0
     /// The most automatic reviews started in a local calendar day. Nil is no cap.
     public var dailyLimit: Int?
     /// Hold findings in Ready to Post instead of posting them.
@@ -17,12 +19,13 @@ public struct AutopilotConfig: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case settleHours, dailyLimit, gate, confidenceFloor, permissions
+        case settleHours, replySettleMinutes, dailyLimit, gate, confidenceFloor, permissions
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
         try values.read(.settleHours, into: &settleHours)
+        try values.read(.replySettleMinutes, into: &replySettleMinutes)
         try values.read(.dailyLimit, into: &dailyLimit)
         try values.read(.gate, into: &gate)
         try values.read(.confidenceFloor, into: &confidenceFloor)
@@ -78,6 +81,7 @@ public struct AutopilotPermissionsOverride: Codable, Equatable, Sendable {
 public struct RepositoryAutopilot: Codable, Equatable, Sendable {
     public var enabled = false
     public var settleHours: Double?
+    public var replySettleMinutes: Double?
     public var gate: Bool?
     /// The harness and agent automatic reviews use, for a cheaper first pass. Nil follows the repository's own.
     public var harness: String?
@@ -89,13 +93,14 @@ public struct RepositoryAutopilot: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case enabled, settleHours, gate, harness, agent, permissions
+        case enabled, settleHours, replySettleMinutes, gate, harness, agent, permissions
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
         try values.read(.enabled, into: &enabled)
         try values.read(.settleHours, into: &settleHours)
+        try values.read(.replySettleMinutes, into: &replySettleMinutes)
         try values.read(.gate, into: &gate)
         try values.read(.harness, into: &harness)
         try values.read(.agent, into: &agent)
@@ -108,6 +113,7 @@ public struct RepositoryAutopilot: Codable, Equatable, Sendable {
 public struct EffectiveAutopilot: Equatable, Sendable {
     public var enabled: Bool
     public var settleHours: Double
+    public var replySettleMinutes: Double
     public var gate: Bool
     public var confidenceFloor: Double?
     public var dailyLimit: Int?
@@ -118,6 +124,7 @@ public struct EffectiveAutopilot: Equatable, Sendable {
     public var agent: AgentKind?
 
     public var settleInterval: TimeInterval { settleHours * 3600 }
+    public var replySettleInterval: TimeInterval { replySettleMinutes * 60 }
 }
 
 extension Config {
@@ -125,7 +132,8 @@ extension Config {
     public func autopilot(for repository: RepositoryConfig) -> EffectiveAutopilot {
         let own = repository.autopilot
         return EffectiveAutopilot(
-            enabled: own.enabled, settleHours: own.settleHours ?? autopilot.settleHours, gate: own.gate ?? autopilot.gate,
+            enabled: own.enabled, settleHours: own.settleHours ?? autopilot.settleHours,
+            replySettleMinutes: own.replySettleMinutes ?? autopilot.replySettleMinutes, gate: own.gate ?? autopilot.gate,
             confidenceFloor: autopilot.confidenceFloor, dailyLimit: autopilot.dailyLimit,
             permissions: AutopilotPermissions(
                 mode: own.permissions.mode ?? autopilot.permissions.mode,
@@ -137,5 +145,14 @@ extension Config {
 
     public func autopilot(forRepositoryKey key: String) -> EffectiveAutopilot? {
         repositories.first { RepoRef($0).key == key }.map(autopilot(for:))
+    }
+
+    /// Rounds on one of PR Patrol's threads before it stops drafting answers and says to talk to the author.
+    public func talkToAuthorAfter(for repository: RepositoryConfig) -> Int {
+        repository.talkToAuthorAfter ?? review.talkToAuthorAfter
+    }
+
+    public func talkToAuthorAfter(forRepositoryKey key: String) -> Int {
+        repositories.first { RepoRef($0).key == key }.map(talkToAuthorAfter(for:)) ?? review.talkToAuthorAfter
     }
 }

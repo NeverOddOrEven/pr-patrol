@@ -90,10 +90,13 @@ public actor AutopilotDriver {
 
     /// What the rule works from: the pull requests of the repositories it covers, with which have a session.
     private func input(
-        _ config: Config, repositories: [RepositoryConfig], waive: Autopilot.Waivers = [], kinds: Set<Autopilot.Kind> = [.review, .recheck]
+        _ config: Config, repositories: [RepositoryConfig], waive: Autopilot.Waivers = [],
+        kinds: Set<Autopilot.Kind> = [.review, .recheck, .followUp]
     ) async -> Autopilot.Input? {
         guard !repositories.isEmpty,
-              var pulls = try? await state.autopilotPullRequests(repoKeys: Set(repositories.map { RepoRef($0).key }))
+              var pulls = try? await state.autopilotPullRequests(
+                  repoKeys: Set(repositories.map { RepoRef($0).key }), replyLimit: { config.talkToAuthorAfter(forRepositoryKey: $0) }
+              )
         else { return nil }
         let busy = await starter.busyPRs()
         for index in pulls.indices { pulls[index].hasSession = busy.contains(pulls[index].record.key) }
@@ -131,14 +134,15 @@ public actor AutopilotDriver {
     }
 
     /// The run for a candidate. Always headless and unattended, and in `comment` post mode whatever the repository's own
-    /// is, so that what it finds posts as soon as it validates; the gate holds it where it is on (SPEC §8.1).
+    /// is, so that what it finds posts as soon as it validates; the gate holds it where it is on (SPEC §8.1). A follow-up
+    /// is the Re-check harness as a re-check is, since it reads the same threads and answers the replies in them.
     static func request(for candidate: Autopilot.Candidate, settings: EffectiveAutopilot, trigger: RunTrigger = .autopilot) -> RunRequest {
         var overrides = SettingsOverride()
         overrides.agent = settings.agent
         overrides.mode = .headless
         overrides.postMode = .comment
         return RunRequest(
-            prKey: candidate.prKey, harnessID: candidate.kind == .recheck ? HarnessTemplate.recheckID : settings.harness,
+            prKey: candidate.prKey, harnessID: candidate.kind == .review ? settings.harness : HarnessTemplate.recheckID,
             overrides: overrides, attended: false, trigger: trigger
         )
     }

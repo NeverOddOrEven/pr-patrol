@@ -896,6 +896,37 @@ Built as planned, with these differences:
 - **A run's counters and concessions are told about** as held reviews are: an automatic run that made some announces
   them under `autopilotHeld`.
 
+
+### Phase 4 (2026-12-10): follow-up runs
+Built as planned, with these differences:
+- **`Autopilot.verdict(for:_:)` is the merged verdict.** Queue Autopilot's rule is `contentVerdict` (private to the
+  file's callers), `followUpVerdict` is the new one, and `verdict` asks both, so `candidates`, `upNext`, `nextSettle`
+  and the Autopilot entry need no change. The checks the two share are three helpers (`shared(by:_:)` up to the
+  fingerprint, `occupied` for a session, a run or findings waiting, `quietened` for an approval or a pending review);
+  the order of the review rule's checks is unchanged.
+- **When the two disagree.** A due review or re-check wins and stays what it is. Otherwise a due follow-up, then the
+  earlier of two settle times. When neither is due, the follow-up's reason (busy, held, approved, a crash loop) is
+  said where the content has nothing to do (reviewed at this content, nothing to re-check, already attempted), so the
+  entry doesn't say "reviewed at this content" about a pull request whose reply isn't being answered.
+- **The newest of several waiting replies sets the quiet time**, so an author answering three threads in turn is read
+  once, and where the content changed since the last review the content's own settle time applies as well (the later
+  of the two).
+- **`Autopilot.waitingReplies(record:tracked:runs:viewer:limit:)`** is the pure function behind
+  `Autopilot.PullRequest.waitingReplies`. It reuses `ThreadContext.list`, so the context file, the rule and the poll
+  agree on what waits. `StateStore.autopilotPullRequests(repoKeys:replyLimit:)` fills it from the same read, with the
+  viewer from `repos.viewerLogin`; a repository whose viewer isn't known yet has nothing waiting. `answeredUpTo` stayed
+  in `ThreadRounds` (Phase 2).
+- **The interrupted bound** asks `Autopilot.attempts(in:matching:)` for the automatic runs whose `repliesAsked` holds
+  a waiting comment; a run a quit cut short that spent something counts, one that only waited for a place doesn't. A
+  run by hand that was cut short is not an automatic run and doesn't count.
+- **Configuration.** `autopilot.replySettleMinutes` (30) with a per-repository value, `review.talkToAuthorAfter` (2) with
+  a per-repository `talkToAuthorAfter`, validated (minutes zero or more; rounds at least 1), in the template, and read
+  by `RunCoordinator.stage` for `ThreadContext.Answering.limit` and by the driver for the rule.
+- **`Autopilot.Kind.followUp`** is in the default kinds; a sweep passes `[.review]`, so it never starts one.
+  `AutopilotDriver.request` gives every kind but `review` the Re-check harness. A follow-up put back after a quit
+  is labelled `recheck` in the report: it only names the harness.
+- **The Autopilot entry** says "Answers in" for a follow-up. The rest of the interface is Phase 7.
+
 ## Phases
 1. **Plan, spec and verification.**
    - Confirm the numbers (How to start the build).

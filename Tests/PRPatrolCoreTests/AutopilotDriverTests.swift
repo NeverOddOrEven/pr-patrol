@@ -448,3 +448,151 @@ private struct Rig {
         #expect(await rig.driver().backlog(inRepository: "github.com/org/other") == 0)
     }
 }
+
+extension Rig {
+    /// A pull request reviewed at its current content, with a thread of PR Patrol's that `rounds` exchanges have gone
+    /// back and forth on and whose last comment is a reply from `ana`, written `replyMinutesAgo` ago.
+    func addReplied(_ number: Int = 1, replyMinutesAgo: Double = 45, rounds: Int = 0, eligibleHoursAgo: Double = 30) async throws {
+        var record = try await add(number, eligibleHoursAgo: eligibleHoursAgo, reviewed: "f1", fingerprint: "f1")
+        let thread = "T\(number)"
+        var comments = [ThreadComment(
+            id: "\(thread)-0", author: "me", body: Marker(runID: "r0", findingID: "f-\(number)", fingerprint: "fp").text,
+            createdAt: clock.now.addingTimeInterval(-20 * hour)
+        )]
+        for round in 0..<rounds {
+            let ago = Double(rounds - round) * 600 + replyMinutesAgo
+            comments.append(ThreadComment(id: "\(thread)-a\(round)", author: "ana", body: "no", createdAt: clock.now.addingTimeInterval(-ago * 60)))
+            comments.append(ThreadComment(id: "\(thread)-m\(round)", author: "me", body: "ok", createdAt: clock.now.addingTimeInterval(-(ago - 5) * 60)))
+        }
+        comments.append(ThreadComment(id: "\(thread)-last", author: "ana", body: "still no", createdAt: clock.now.addingTimeInterval(-replyMinutesAgo * 60)))
+        record.detail = PullRequestDetail(number: number, threads: [ReviewThread(id: thread, comments: comments)])
+        try await state.save(record)
+        try await state.save(ThreadRecord(threadId: thread, prKey: record.key, origin: .prpatrol, isResolved: false))
+        var repo = RepoRecord(key: "github.com/org/repo", host: "github.com", name: repoName)
+        repo.viewerLogin = "me"
+        try await state.save(repo)
+    }
+
+    /// The run that was handed the thread's newest reply, as the coordinator records it when it reads the threads.
+    func asked(_ number: Int, comment: String, status: RunStatus, id: String = "asked", startedNothing: Bool? = nil) async throws {
+        var run = RunRecord(
+            id: id, prKey: key(number), harnessId: HarnessTemplate.recheckID, agent: .claude, mode: .headless, status: status,
+            startedAt: clock.now.addingTimeInterval(-60), headSha: "h\(number)"
+        )
+        run.trigger = .autopilot
+        run.fingerprint = "f1"
+        run.repliesAsked = ["T\(number)": comment]
+        run.startedNothing = startedNothing
+        try await state.save(run)
+    }
+}
+
+@Suite struct FollowUpDriverTests {
+    @Test func aSettledReplyStartsAnUnattendedFollowUpWithTheReCheckHarnessAsAnAutopilotRun() async throws {
+        let rig = try await Rig()
+        try await rig.addReplied()
+        let report = await rig.driver().afterPoll()
+        #expect(report.started.map(\.kind) == [.followUp])
+        #expect(report.started.map(\.trigger) == [.autopilot])
+        let request = try #require(await rig.starter.requests.first)
+        #expect(request.harnessID == HarnessTemplate.recheckID)
+        #expect(!request.attended)
+        #expect(request.overrides.mode == .headless)
+        #expect(request.trigger == .autopilot)
+    }
+
+    @Test func aFreshReplyWaitsAndIsListedUpNextWithItsTime() async throws {
+        let rig = try await Rig()
+        try await rig.addReplied(replyMinutesAgo: 10)
+        let report = await rig.driver().afterPoll()
+        #expect(report.started.isEmpty)
+        let standing = await rig.driver().standing()
+        #expect(standing.upNext.map(\.kind) == [.followUp])
+        #expect(standing.upNext.map(\.settlesAt) == [rig.clock.now.addingTimeInterval(20 * 60)])
+        // Time passes, and the same read now has it due.
+        rig.clock.advance(21 * 60)
+        #expect(await rig.driver().afterPoll().started.map(\.kind) == [.followUp])
+    }
+
+    @Test func aFollowUpIsOneOfTheDailyLimitsReviews() async throws {
+        let rig = try await Rig(limit: 1)
+        try await rig.addReplied(1, eligibleHoursAgo: 50)
+        try await rig.addReplied(2, eligibleHoursAgo: 40)
+        let report = await rig.driver().afterPoll()
+        #expect(report.started.map(\.prKey) == [rig.key(1)])
+        #expect(report.heldByLimit.map(\.prKey) == [rig.key(2)])
+        #expect(report.heldByLimit.map(\.kind) == [.followUp])
+    }
+
+    @Test func theRoundLimitIsTheRepositorysOwnBeforeTheGlobalOne() async throws {
+        let rig = try await Rig()
+        try await rig.addReplied(rounds: 2)
+        #expect(await rig.driver().afterPoll().started.isEmpty)
+        try await rig.config.update { $0.review.talkToAuthorAfter = 3 }
+        #expect(await rig.driver().afterPoll().started.count == 1)
+
+        let other = try await Rig { $0.repositories[0].talkToAuthorAfter = 1; $0.review.talkToAuthorAfter = 5 }
+        try await other.addReplied(rounds: 1)
+        #expect(await other.driver().afterPoll().started.isEmpty)
+    }
+
+    @Test func aReplyAlreadyAskedAboutIsNotStartedAgainButANewOneIs() async throws {
+        let rig = try await Rig()
+        try await rig.addReplied()
+        try await rig.asked(1, comment: "T1-last", status: .findingsReady)
+        await rig.starter.set(busy: [])
+        #expect(await rig.driver().afterPoll().started.isEmpty)
+
+        // The run finished and its findings were dealt with; the author writes again, and the user's answer came before it.
+        var record = try #require(try await rig.state.pr(rig.key(1)))
+        var comments = try #require(record.detail?.threads.first?.comments)
+        comments.append(ThreadComment(id: "T1-me", author: "me", body: "reply", createdAt: rig.clock.now.addingTimeInterval(-40 * 60)))
+        comments.append(ThreadComment(id: "T1-new", author: "ana", body: "again", createdAt: rig.clock.now.addingTimeInterval(-35 * 60)))
+        record.detail?.threads[0].comments = comments
+        try await rig.state.save(record)
+        try await rig.state.save({
+            var run = try #require(try await rig.state.run("asked"))
+            run.status = .finished
+            return run
+        }())
+        #expect(await rig.driver().afterPoll().started.map(\.kind) == [.followUp])
+    }
+
+    @Test func aFollowUpACrashCutShortIsStartedAgainOnceAndThenNotAgain() async throws {
+        let rig = try await Rig()
+        try await rig.addReplied()
+        try await rig.asked(1, comment: "T1-last", status: .interrupted, id: "first", startedNothing: false)
+        #expect(await rig.driver().afterPoll().started.map(\.kind) == [.followUp])
+
+        let again = try await Rig()
+        try await again.addReplied()
+        try await again.asked(1, comment: "T1-last", status: .interrupted, id: "first", startedNothing: false)
+        try await again.asked(1, comment: "T1-last", status: .interrupted, id: "second", startedNothing: false)
+        #expect(await again.driver().afterPoll().started.isEmpty)
+    }
+
+    @Test func whereAReviewIsAlsoDueTheOneRunAnswersTheReplyAndNoSecondOneStarts() async throws {
+        let rig = try await Rig()
+        try await rig.addReplied()
+        var record = try #require(try await rig.state.pr(rig.key(1)))
+        record.diffFingerprint = "f2"
+        try await rig.state.save(record)
+        let report = await rig.driver().afterPoll()
+        #expect(report.started.map(\.kind) == [.recheck])
+    }
+
+    @Test func aSweepNeverStartsAFollowUp() async throws {
+        let rig = try await Rig()
+        try await rig.addReplied()
+        #expect(await rig.driver().sweepCandidates().isEmpty)
+        #expect(await rig.driver().sweep().started.isEmpty)
+    }
+
+    @Test func theTimerIsRebuiltAtStartFromTheStoredComments() async throws {
+        let rig = try await Rig()
+        try await rig.addReplied(replyMinutesAgo: 10)
+        let first = await rig.driver().standing().upNext
+        let restarted = AutopilotDriver(state: rig.state, config: rig.config, starter: rig.starter, now: { [clock = rig.clock] in clock.now })
+        #expect(await restarted.standing().upNext == first)
+    }
+}

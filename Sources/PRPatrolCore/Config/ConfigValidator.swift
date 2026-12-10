@@ -36,7 +36,12 @@ public enum ConfigValidator {
         require(config.review.maxConcurrent >= 1, "review.maxConcurrent must be at least 1.")
         require(config.review.maxInlineComments >= 0, "review.maxInlineComments can't be negative.")
         require(isHarnessID(config.review.defaultHarness), "review.defaultHarness: \"\(config.review.defaultHarness)\" isn't a valid harness id.")
+        require(config.review.talkToAuthorAfter >= 1, "review.talkToAuthorAfter must be at least 1.")
         require(config.storage.runRetentionDays >= 0, "storage.runRetentionDays can't be negative.")
+        require(
+            config.autopilot.replySettleMinutes.isFinite && config.autopilot.replySettleMinutes >= 0,
+            "autopilot.replySettleMinutes must be a number of minutes, zero or more."
+        )
         require(
             config.autopilot.settleHours.isFinite && config.autopilot.settleHours >= 0,
             "autopilot.settleHours must be a number of hours, zero or more."
@@ -105,6 +110,11 @@ public enum ConfigValidator {
                 repository.autopilot.settleHours.map { $0.isFinite && $0 >= 0 } ?? true,
                 "\(label): autopilot.settleHours must be a number of hours, zero or more."
             )
+            require(
+                repository.autopilot.replySettleMinutes.map { $0.isFinite && $0 >= 0 } ?? true,
+                "\(label): autopilot.replySettleMinutes must be a number of minutes, zero or more."
+            )
+            require((repository.talkToAuthorAfter ?? 1) >= 1, "\(label): talkToAuthorAfter must be at least 1.")
             if let harness = repository.autopilot.harness {
                 require(isHarnessID(harness), "\(label): autopilot.harness \"\(harness)\" isn't a valid harness id.")
                 require(
