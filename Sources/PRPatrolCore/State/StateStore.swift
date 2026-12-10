@@ -27,6 +27,11 @@ public struct PROverview: Equatable, Sendable, Identifiable {
     public var heldReview: HeldPostRecord?
     /// The worst severity among findings PR Patrol posted that are still open threads.
     public var openSeverity: Severity?
+    /// Answers to authors' replies, from a review or a fix session, that wait in Ready to Post.
+    public var heldAnswers = 0
+    /// Rounds on one of PR Patrol's threads before it says "Talk to the author", for this repository. The app sets it from
+    /// the settings; a store knows only the default.
+    public var talkToAuthorAfter = ThreadRounds.defaultLimit
 
     public var id: String { pr.key }
 
@@ -346,7 +351,10 @@ public actor StateStore {
         // Closed-loop's, registered after v13 because it alters what v13 and v16 made. Every column its plan needs is here,
         // so that no later phase edits a migration that has run.
         migrator.registerMigration("v15") { db in
-            try db.alter(table: "runs") { $0.add(column: "repliesAsked", .text) }
+            try db.alter(table: "runs") {
+                $0.add(column: "repliesAsked", .text)
+                $0.add(column: "answeredCount", .integer)
+            }
             try db.alter(table: "heldPosts") {
                 $0.add(column: "threadId", .text)
                 $0.add(column: "payload", .text)
@@ -586,6 +594,12 @@ public actor StateStore {
                     .order(Column("id")).fetchAll(db).map { ($0.prKey, $0) },
                 uniquingKeysWith: { _, newer in newer }
             )
+            var answers: [String: Int] = [:]
+            for item in try HeldPostRecord
+                .filter(Column("status") == HeldPostStatus.waiting.rawValue && [HeldPostKind.reply.rawValue, HeldPostKind.resolution.rawValue].contains(Column("kind")))
+                .fetchAll(db) {
+                answers[item.prKey, default: 0] += 1
+            }
             let unresolved = Set(try ThreadRecord.filter(Column("isResolved") == false).fetchAll(db).map(\.threadId))
             var open: [String: Severity] = [:]
             for finding in try FindingRecord.filter(Column("status") == FindingStatus.posted.rawValue && Column("threadId") != nil).fetchAll(db)
@@ -607,6 +621,7 @@ public actor StateStore {
                     $0.trigger.isAutomatic && ($0.status == .posted || $0.closedAs != nil) && $0.closedAs != .superseded
                 }
                 overview.heldReview = held[$0.key]
+                overview.heldAnswers = answers[$0.key] ?? 0
                 overview.openSeverity = open[$0.key]
                 return overview
             }

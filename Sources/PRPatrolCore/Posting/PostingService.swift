@@ -98,6 +98,8 @@ public struct PostingResult: Equatable, Sendable {
     /// Brief entries posted with the review.
     public var fromBrief = 0
     public var replied = 0
+    /// Of the replies sent, those that answered an author's reply (a resolve answer), not a fixed finding.
+    public var answered = 0
     public var resolved = 0
     public var heldReplies = 0
     /// Findings left out for their confidence, which wait in Ready to Post.
@@ -568,6 +570,8 @@ public actor PostingService {
             }
         }
         await send(replies, gathered: gathered, into: &result, sent: &sent, resolved: &resolved)
+        let answered = result.answered
+        if answered > 0 { try? await state.modifyRun(runID) { $0.answeredCount = answered } }
         do {
             try await recordDeferrals(findings, replies: replies, sent: sent, gathered: gathered, reviewWent: result.reviewID != nil)
         } catch {
@@ -940,6 +944,7 @@ public actor PostingService {
                     let comment = try await gathered.client.reply(toComment: reply.commentID, body: body, on: gathered.pr.ref)
                     sent.append(.init(thread: reply.threadID, commentID: comment.databaseId))
                     result.replied += 1
+                    if reply.drafted != nil { result.answered += 1 }
                 }
             } catch {
                 result.warnings.append("Couldn't reply to a fixed thread: \(error.localizedDescription)")

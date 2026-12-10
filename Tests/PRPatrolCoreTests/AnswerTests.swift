@@ -127,6 +127,15 @@ import Testing
         #expect(undone.replyEdits.isEmpty)
     }
 
+    @Test func postingAResolveAnswerCountsItOnTheRunForYourMove() async throws {
+        let world = try await World()
+        let run = try await world.review("answer-resolve")
+        let result = try await world.posting.post(runID: run.id)
+        #expect(result.answered == 1 && result.replied == 1)
+        #expect(try await world.run.state.run(run.id)?.answeredCount == 1)
+        #expect(await world.run.github.resolved == ["T1"])
+    }
+
     @Test func aResolveAnswerStillPostsItsReplyWhenResolvingIsOffAndLeavesTheThreadOpen() async throws {
         let world = try await World()
         let run = try await world.review("answer-resolve")

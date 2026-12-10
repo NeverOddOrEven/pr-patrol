@@ -170,6 +170,10 @@ struct ThreadsTab: View {
                         // Under the first post's text, past its picture.
                         .padding(.leading, PostMetrics.pictureSize / 2 - 1)
                     }
+                    // What PR Patrol has ready to say here, not said until the user posts it.
+                    ForEach(model.heldItems.filter { $0.record.prKey == overview.id && $0.record.threadId == thread.id }) { item in
+                        HeldAnswer(item: item)
+                    }
                 }
                 .padding(12)
                 Divider()
@@ -238,6 +242,42 @@ struct ThreadsTab: View {
             .padding(12)
         }
         .cardStyle(edge: nil, heavy: false)
+    }
+}
+
+/// An answer waiting for the user's click, under the thread's last comment: greyed, because it isn't posted.
+private struct HeldAnswer: View {
+    @Environment(AppModel.self) private var model
+    let item: HeldPosts.Item
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "text.bubble").foregroundStyle(.secondary)
+                Text(item.text).font(.callout.weight(.medium))
+                Tag("not posted")
+                    .help("This is waiting for you. Nothing here has been sent to GitHub, apart from what is said below.")
+            }
+            if let answer = item.record.answerText {
+                Text(answer).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // A post that was cut short says which steps landed, such as "Replied; not resolved yet".
+            if let progress = item.record.detail {
+                Label(progress, systemImage: "arrow.clockwise").font(.caption).foregroundStyle(.orange)
+            }
+            HStack(spacing: 14) {
+                if item.isEditable { Button("Edit…") { model.previewHeld(item, editing: true) } }
+                Button(item.record.detail == nil ? "Post…" : "Finish…") { model.previewHeld(item) }
+                Button("Close") { model.closeHeld(item) }
+                    .help("Don't post it. Nothing is sent.")
+            }
+            .buttonStyle(.link)
+            .font(.callout)
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
     }
 }
 

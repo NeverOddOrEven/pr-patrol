@@ -183,6 +183,18 @@ public enum AnswerPlanner {
     }
 }
 
+extension HeldPostRecord {
+    /// For a held answer, what the user will be posting in their own words: their rewrite, or else the agent's draft.
+    /// Nil for any other kind. What the thread shows under its last comment.
+    public var answerText: String? {
+        switch kind {
+        case .reply: editedBody ?? ReplyPayload(json: payload)?.drafted
+        case .resolution: editedBody ?? ResolutionPayload(json: payload)?.drafted
+        default: nil
+        }
+    }
+}
+
 /// The `reply` kind (SPEC §8.3): a counter or a concession, for someone who replied to one of PR Patrol's threads. It
 /// always waits for the user's click, because it argues with a person under the user's name, and it can be edited.
 public struct ReplyAnswers: HeldPostKindHandler {

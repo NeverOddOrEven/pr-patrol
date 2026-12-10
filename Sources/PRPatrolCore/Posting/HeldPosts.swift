@@ -137,10 +137,12 @@ public struct HeldPostPreview: Equatable, Sendable {
     /// For an editable kind: the text as the agent drafted it, and whether the user has rewritten it.
     public var drafted: String?
     public var isEdited = false
+    /// False where the head check can't be overruled: a "Fixed in" whose commit isn't on the pull request's branch yet.
+    public var canPostAnyway = true
 
     public init(
         text: String, headCheck: HeadCheck, safeguards: SafeguardReport = SafeguardReport(), context: String? = nil,
-        drafted: String? = nil, isEdited: Bool = false
+        drafted: String? = nil, isEdited: Bool = false, canPostAnyway: Bool = true
     ) {
         self.text = text
         self.headCheck = headCheck
@@ -148,6 +150,7 @@ public struct HeldPostPreview: Equatable, Sendable {
         self.context = context
         self.drafted = drafted
         self.isEdited = isEdited
+        self.canPostAnyway = canPostAnyway
     }
 }
 
@@ -203,6 +206,9 @@ public actor HeldPosts {
     public struct Item: Equatable, Sendable, Identifiable {
         public var record: HeldPostRecord
         public var text: String
+        /// Whether the user may rewrite what it posts, and the most the rewrite may hold, in characters.
+        public var isEditable = false
+        public var editLimit = ThreadAnswer.replyLimit
         public var id: Int64 { record.id ?? 0 }
     }
 
@@ -241,7 +247,7 @@ public actor HeldPosts {
         var items: [Item] = []
         for record in try await state.heldPosts(status: .waiting) {
             guard let handler = handlers[record.kind] else { continue }
-            items.append(Item(record: record, text: await handler.rowText(record)))
+            items.append(Item(record: record, text: await handler.rowText(record), isEditable: handler.isEditable, editLimit: handler.editLimit))
         }
         return items
     }
@@ -262,6 +268,13 @@ public actor HeldPosts {
             throw HeldPostError("An answer is at most \(handler.editLimit) characters; this one has \(trimmed.count).")
         }
         try await state.editHeldPost(id: id, body: trimmed?.isEmpty == false ? trimmed : nil)
+    }
+
+    /// Closes an item without posting it: the user decided against it. Nothing is sent. False when it had already settled.
+    @discardableResult
+    public func close(id: Int64) async throws -> Bool {
+        guard !posting.contains(id) else { throw HeldPostError("It is being posted.") }
+        return try await state.settleHeldPost(id: id, as: .closed, at: now())
     }
 
     /// After a quit or crash: finds the posts that were cut short, records what reached GitHub and says what is left for

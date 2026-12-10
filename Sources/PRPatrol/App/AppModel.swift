@@ -524,7 +524,11 @@ final class AppModel {
             let watched = Set(config.repositories.filter(\.enabled).map { RepoRef($0).key })
             let stored = try await services.state.overviews()
             // Off the main actor: it grows with every pull request and comment known.
-            let read = await Task.detached { Self.prepare(stored, watched: watched) }.value
+            let limits = Dictionary(
+                config.repositories.map { (RepoRef($0).key, config.talkToAuthorAfter(for: $0)) }, uniquingKeysWith: { first, _ in first }
+            )
+            let fallback = config.review.talkToAuthorAfter
+            let read = await Task.detached { Self.prepare(stored, watched: watched, limits: limits, fallback: fallback) }.value
             // Assigned only when changed, as each assignment redraws every view that reads it.
             if read.overviews != overviews {
                 overviews = read.overviews
@@ -775,15 +779,16 @@ extension AppModel {
     }
 
     private nonisolated static func prepare(
-        _ stored: [PROverview], watched: Set<String>
+        _ stored: [PROverview], watched: Set<String>, limits: [String: Int], fallback: Int
     ) -> (overviews: [PROverview], stacks: [String: PRStack], logins: [String: Set<String>]) {
-        let overviews = stored.map { overview in
+        let overviews = stored.map { stored in
+            var overview = stored
+            overview.talkToAuthorAfter = limits[overview.pr.repoKey] ?? fallback
             guard overview.pr.eligible, !watched.contains(overview.pr.repoKey) else { return overview }
             // No poll will update or close it, so as stored it would wait in Your Move for good.
-            var unwatched = overview
-            unwatched.pr.eligible = false
-            unwatched.pr.exclusion = "its repository isn't watched"
-            return unwatched
+            overview.pr.eligible = false
+            overview.pr.exclusion = "its repository isn't watched"
+            return overview
         }
         var stacks: [String: PRStack] = [:]
         for stack in PRStacks.find(in: overviews.map(\.pr)) {

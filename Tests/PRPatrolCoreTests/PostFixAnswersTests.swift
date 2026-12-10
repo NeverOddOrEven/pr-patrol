@@ -389,6 +389,7 @@ private func entry(
             return
         }
         #expect(why.hasPrefix("Not pushed yet: deadbee isn't on the pull request's branch on GitHub."))
+        #expect(!preview.canPostAnyway)
         await #expect(throws: HeldPostError.self) { try await world.queue.post(id: id) }
         await #expect(throws: HeldPostError.self) { try await world.queue.post(id: id, allowMovedHead: true) }
         #expect(await world.run.github.replies.isEmpty)
@@ -399,7 +400,8 @@ private func entry(
 
     @Test func aPushedCommitPassesAndADeclinedAnswerNeedsNone() async throws {
         let world = try await World()
-        #expect(try await world.queue.preview(id: try await world.item()).headCheck == .current)
+        let pushed = try await world.queue.preview(id: try await world.item())
+        #expect(pushed.headCheck == .current && pushed.canPostAnyway)
         #expect(try await world.queue.preview(id: try await world.item(outcome: .declined)).headCheck == .current)
     }
 
@@ -414,6 +416,21 @@ private func entry(
         #expect(edited.isEdited && edited.text.contains("Fixed, @\u{200B}ana: see the new guard.") && edited.safeguards.mentions == 1)
         try await world.queue.post(id: id)
         #expect(await world.run.github.replies.first?.body.contains("see the new guard.") == true)
+    }
+
+    @Test func anItemIsEditableAndCanBeClosedUnsentAndTheThreadShowsTheUsersWordsOrElseTheDraft() async throws {
+        let world = try await World()
+        let id = try await world.item()
+        let listed = try #require(try await world.queue.waiting().first)
+        #expect(listed.isEditable)
+        #expect(listed.record.answerText == "Done, thanks.")
+        try await world.queue.edit(id: id, body: "Fixed it.")
+        #expect(try await world.row(id).answerText == "Fixed it.")
+        #expect(try await world.queue.close(id: id))
+        #expect(try await world.row(id).status == .closed)
+        #expect(await world.run.github.replies.isEmpty)
+        // Closed already: nothing more to close.
+        #expect(try await world.queue.close(id: id) == false)
     }
 
     @Test func aReplyThatAlreadyLandedIsNotSentAgainButTheThreadIsStillResolved() async throws {

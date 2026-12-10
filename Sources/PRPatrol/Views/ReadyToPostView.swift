@@ -60,6 +60,8 @@ struct ReadyToPostList: View {
                 }
             }
             Spacer()
+            Button("Close") { model.closeHeld(item) }
+                .help("Don't post it. It is kept as closed, and nothing is sent.")
             Button("Post…") { model.previewHeld(item) }
                 .help("See exactly what will be posted, then post it.")
         }
@@ -72,12 +74,39 @@ struct HeldPreviewSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let request: HeldPreviewRequest
+    /// The user's words while they type; kept when they press Save.
+    @State private var text: String?
+    @State private var editing = false
+
+    private var preview: HeldPostPreview { request.preview }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(request.item.text).font(.headline)
-            if case .moved(let why) = request.preview.headCheck {
+            if case .moved(let why) = preview.headCheck {
                 Label(why, systemImage: "arrow.triangle.branch").foregroundStyle(.orange)
+            }
+            if let context = preview.context {
+                // What people wrote is shown as plain text and nothing more.
+                Text("The thread").font(.caption.bold())
+                ScrollView { Text(context).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(maxHeight: 130)
+                    .padding(6)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+            }
+            if editing {
+                Text("Your words").font(.caption.bold())
+                TextEditor(text: Binding(get: { text ?? "" }, set: { text = $0 })).font(.body).frame(minHeight: 90, maxHeight: 160)
+                    .padding(4)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                HStack {
+                    if preview.isEdited { Text("The agent's draft: \(preview.drafted ?? "")").font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                    Spacer()
+                    Button("Cancel Edit") { editing = false; text = nil }
+                    if preview.isEdited { Button("Use the Draft") { model.editHeld(request, body: nil); editing = false; text = nil } }
+                    Button("Save") { model.editHeld(request, body: text); editing = false }
+                        .disabled((text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.map { $0.count > request.item.editLimit } == true)
+                }
             }
             ScrollView {
                 Text(request.preview.text).font(.callout.monospaced()).textSelection(.enabled)
@@ -87,21 +116,33 @@ struct HeldPreviewSheet: View {
             .padding(6)
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
             Text("This is the text exactly as it will be posted, as you.").font(.caption).foregroundStyle(.secondary)
-            if let changed = request.preview.safeguards.summary {
+            if let changed = preview.safeguards.summary {
                 Text("Made safe to send: \(changed).").font(.caption).foregroundStyle(.secondary)
             }
             HStack {
+                if request.item.isEditable, !editing {
+                    Button("Edit…") { text = request.item.record.answerText ?? preview.drafted ?? ""; editing = true }
+                        .help("Say it in your own words. The agent's draft is kept beside it.")
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                let moved = request.preview.headCheck != .current
-                Button(moved ? "Post Anyway" : "Post") {
-                    model.postHeld(request.item, allowMovedHead: moved)
-                    dismiss()
+                let moved = preview.headCheck != .current
+                if !moved || preview.canPostAnyway {
+                    Button(moved ? "Post Anyway" : "Post") {
+                        model.postHeld(request.item, allowMovedHead: moved)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(editing)
                 }
-                .buttonStyle(.borderedProminent)
             }
         }
         .padding()
         .frame(width: 600)
+        .onAppear {
+            guard request.startsEditing, request.item.isEditable, !editing else { return }
+            text = request.item.record.answerText ?? preview.drafted ?? ""
+            editing = true
+        }
     }
 }

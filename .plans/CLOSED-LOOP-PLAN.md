@@ -1000,6 +1000,37 @@ Built as planned, with these differences:
 - **Not yet.** Everything the user clicks (Edit, Post, Close on the Threads tab, the Findings tab, Ready to Post
   context) is Phase 7; the rows already show in Ready to Post with the generic list.
 
+### Phase 7 (2026-12-10): interface
+Built as planned, with these differences:
+- **Your Move reasons.** `AttentionReason` gains `talkToAuthor(threads:)`, `answersReady(count:)` and
+  `autopilotAnswered(count:)`, in that order after the review's own lines. "Talk to the author" counts only PR Patrol's
+  threads (`origin == .prpatrol`) on someone else's pull request whose author has the last word after
+  `talkToAuthorAfter` rounds; those threads leave the plain "replies to answer" count. `PROverview` gains `heldAnswers`
+  (from the store: waiting `reply` and `resolution` items) and `talkToAuthorAfter` (set by the app per repository,
+  since the store has no config).
+- **"Autopilot answered N replies"** needed a count that the plan's list of columns didn't have, so `runs.answeredCount`
+  was added to the v15 migration (still this branch's own). It is set when a run's post sends resolve answers
+  (`PostingResult.answered`), and the line shows for an automatic run that doesn't mark the pull request reviewed (a
+  follow-up or a re-check), until the pull request is opened.
+- **Ready to Post.** Rows gain Close (new `HeldPosts.close`; nothing is sent). The preview sheet shows the thread's last
+  comments for an answer, an editor with Save and Use the Draft (the agent's draft is kept beside the edit), and no
+  Post Anyway where a `resolution`'s commit isn't pushed (`HeldPostPreview.canPostAnyway`).
+- **Threads tab.** A thread with held items shows each greyed under its last comment with Edit, Post (Finish where a
+  post was cut short, which shows "Replied; not resolved yet" in orange) and Close. Edit opens the same sheet with the
+  editor showing.
+- **Findings tab.** A resolve answer shows under its resolution with Edit, which rewrites it through
+  `Triage.editReply`; saving the draft's own words or nothing goes back to the draft.
+- **Settings.** General → Autopilot: reply settle (minutes). General → Review defaults: rounds before "Talk to the
+  author". Repositories: an own reply settle time under Autopilot, and an Answers section with an own round limit.
+- **Briefing.** The summary says "change since your review at <sha> given" when the pull request was reviewed before and
+  has moved, and "N replies to answer"; the preview prompt carries the matching sections (`sinceReview`, `answers`).
+  Whether the change could be worked out is known only once the pull request is fetched, so the line says it is given,
+  not that it was.
+- **Notifications.** Held answers already count toward `autopilotHeld` (Phase 3). Resolve answers posted automatically
+  are in the `autopilotPosted` summary ("1 reply, 1 thread resolved"). A fix session's drafts are told in the session's
+  notice, since the user is in the terminal.
+- **Follow-ups under "Up next"** were Phase 4's.
+
 ## Phases
 1. **Plan, spec and verification.**
    - Confirm the numbers (How to start the build).

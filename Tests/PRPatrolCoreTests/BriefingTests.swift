@@ -88,6 +88,38 @@ import Testing
         #expect(briefing.analysis?.files == prepared.sanitizer)
     }
 
+    @Test func saysWhetherTheChangeSinceTheLastReviewAndWaitingRepliesAreGiven() async throws {
+        let remote = try await FakeRemote()
+        try await remote.write(["a": "1\n"])
+        try await remote.commit("base")
+        try await remote.openPR(1, files: ["a": "2\n"])
+        let prepared = try await remote.prepare(1)
+        let config = Config()
+        let harness = Harness(id: "h", name: "H", body: "x")
+        func briefing(reviewed: String?, waiting: Int) async -> ReviewBriefing {
+            var pr = record(remote, prepared: prepared, config: config)
+            pr.lastReviewedSha = reviewed
+            return await BriefingBuilder.make(
+                pr: pr, harness: harness, settings: SettingsResolver.resolve(config: config), config: config,
+                paths: remote.paths, mirrors: remote.mirrors, waitingReplies: waiting, home: URL(filePath: "/nonexistent")
+            )
+        }
+
+        let plain = await briefing(reviewed: nil, waiting: 0)
+        #expect(!plain.summary.contains("since your review") && !plain.summary.contains("to answer"))
+        #expect(!plain.prompt.contains(PromptRenderer.sinceReviewSection) && !plain.prompt.contains(PromptRenderer.answersSection))
+        // The head hasn't moved since: nothing to give.
+        #expect(await briefing(reviewed: prepared.fetched.headSha, waiting: 0).sinceReview == nil)
+
+        let earlier = String(repeating: "c", count: 40)
+        let moved = await briefing(reviewed: earlier, waiting: 2)
+        #expect(moved.sinceReview == earlier)
+        #expect(moved.summary.contains("change since your review at ccccccc given"))
+        #expect(moved.summary.hasSuffix("2 replies to answer"))
+        #expect(moved.prompt.contains(PromptRenderer.sinceReviewSection) && moved.prompt.contains(PromptRenderer.answersSection))
+        #expect(await briefing(reviewed: nil, waiting: 1).summary.hasSuffix("1 reply to answer"))
+    }
+
     @Test func saysSoWhenThePRHasNotBeenFetchedYet() async throws {
         let remote = try await FakeRemote()
         try await remote.write(["a": "1\n"])

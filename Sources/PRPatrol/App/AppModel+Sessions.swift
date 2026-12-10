@@ -578,13 +578,19 @@ extension AppModel {
         prKey: String, harness: Harness, settings: ResolvedSettings, excluded: Set<String> = [], stackAware: Bool? = nil,
         brief: Bool? = nil
     ) async -> ReviewBriefing? {
-        guard let services, let pr = overviews.first(where: { $0.id == prKey })?.pr else { return nil }
+        guard let services, let overview = overviews.first(where: { $0.id == prKey }) else { return nil }
+        let pr = overview.pr
         let globs = repository(for: pr)?.instructionExcludes ?? []
         let aware = stackAware ?? repository(for: pr)?.stackAware ?? true
+        let runs = (try? await services.state.runs(prKey: prKey)) ?? []
+        let waiting = Autopilot.waitingReplies(
+            record: pr, tracked: overview.trackedThreads, runs: runs, viewer: overview.viewer, limit: overview.talkToAuthorAfter
+        ).count
         return await BriefingBuilder.make(
             pr: pr, harness: harness, settings: settings, config: config, paths: paths, mirrors: services.mirrors,
             listedModels: detectedAgents[settings.agent.value]?.capabilities.models ?? [],
-            excluding: .init(paths: excluded, globs: globs), stack: aware ? stackRequest(for: pr)?.preview : nil, brief: brief
+            excluding: .init(paths: excluded, globs: globs), stack: aware ? stackRequest(for: pr)?.preview : nil, brief: brief,
+            waitingReplies: waiting
         )
     }
 

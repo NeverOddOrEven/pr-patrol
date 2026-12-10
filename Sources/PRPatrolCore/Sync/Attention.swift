@@ -44,6 +44,12 @@ public enum AttentionReason: Equatable, Sendable {
     case recheckedSinceReview(fixed: Int, present: Int)
     /// A thread I'm in whose latest comment is someone else's.
     case unansweredThread(count: Int)
+    /// Threads of PR Patrol's whose author has had the rounds it answers, so the next word is the user's own.
+    case talkToAuthor(threads: Int)
+    /// Answers to authors' replies, and fix sessions' answers to threads, wait for a click.
+    case answersReady(count: Int)
+    /// Autopilot answered authors' replies on its own and posted, and the user hasn't opened the pull request since.
+    case autopilotAnswered(count: Int)
     /// Eligible and not reviewed yet; the date is when PR Patrol first saw it.
     case notReviewed(seenSince: Date?)
     /// A fix that findings were posted as waiting for, in these pull requests higher in the stack, may be gone.
@@ -72,6 +78,9 @@ public enum AttentionReason: Equatable, Sendable {
             "Updated since your review · re-check: " + ([fixed > 0 ? "\(fixed) fixed" : nil, present > 0 ? "\(present) still present" : nil]
                 .compactMap { $0 }.joined(separator: ", ").nilIfEmpty ?? "nothing to settle")
         case .unansweredThread(let count): count == 1 ? "1 reply to answer" : "\(count) replies to answer"
+        case .talkToAuthor(let threads): "Talk to the author: \(threads) \(threads == 1 ? "thread" : "threads")"
+        case .answersReady(let count): "\(count) \(count == 1 ? "answer" : "answers") ready to post"
+        case .autopilotAnswered(let count): "Autopilot answered \(count) \(count == 1 ? "reply" : "replies")"
         case .notReviewed: "Not reviewed yet"
         case .stackFixLost(let numbers): "The fix in \(CommentRenderer.list(numbers)) may be gone"
         case .changesRequested: "Changes requested"
@@ -123,7 +132,14 @@ public struct Attention: Equatable, Sendable {
             move.append(.interruptedRun)
         }
 
+        if overview.heldAnswers > 0 { move.append(.answersReady(count: overview.heldAnswers)) }
+        if !pr.isMine, overview.unseen.contains(where: { $0.type == .autopilotPosted }),
+           let run = overview.latestAutomaticReview, !run.marksReviewed, let answered = run.answeredCount, answered > 0 {
+            move.append(.autopilotAnswered(count: answered))
+        }
+
         let threads = threadsAwaiting(overview)
+        if threads.stopped > 0 { move.append(.talkToAuthor(threads: threads.stopped)) }
         if threads.mine > 0 { move.append(.unansweredThread(count: threads.mine)) }
         let lost = Set(overview.deferrals.filter { $0.status == .lost }.map(\.laterNumber)).sorted()
         if !lost.isEmpty { move.append(.stackFixLost(lost)) }
@@ -160,15 +176,26 @@ public struct Attention: Equatable, Sendable {
     }
 
     /// Unresolved threads I'm in, split by whose comment came last. Unknown when the discussion hasn't been fetched.
-    static func threadsAwaiting(_ overview: PROverview) -> (mine: Int, theirs: Int) {
-        guard let viewer = overview.viewer, let threads = overview.pr.detail?.threads else { return (0, 0) }
-        let tracked = Set(overview.trackedThreads.filter { !$0.isResolved }.map(\.threadId))
-        var mine = 0, theirs = 0
-        for thread in threads where !thread.isResolved && tracked.contains(thread.id) {
+    /// `stopped` are PR Patrol's threads on someone else's pull request whose author has had `talkToAuthorAfter` rounds and
+    /// has the last word: they are not in `mine`, since another answer is no longer PR Patrol's to draft.
+    static func threadsAwaiting(_ overview: PROverview) -> (mine: Int, theirs: Int, stopped: Int) {
+        guard let viewer = overview.viewer, let threads = overview.pr.detail?.threads else { return (0, 0, 0) }
+        let tracked = Dictionary(
+            overview.trackedThreads.filter { !$0.isResolved }.map { ($0.threadId, $0.origin) }, uniquingKeysWith: { first, _ in first }
+        )
+        var mine = 0, theirs = 0, stopped = 0
+        for thread in threads where !thread.isResolved && tracked[thread.id] != nil {
             guard let last = thread.comments.last else { continue }
-            if last.author.caseInsensitiveCompare(viewer) == .orderedSame { theirs += 1 } else { mine += 1 }
+            if last.author.caseInsensitiveCompare(viewer) == .orderedSame {
+                theirs += 1
+            } else if !overview.pr.isMine, tracked[thread.id] == .prpatrol,
+                      ThreadRounds.standing(of: thread.comments, viewer: viewer, answeredUpTo: nil, limit: overview.talkToAuthorAfter).talkToAuthor {
+                stopped += 1
+            } else {
+                mine += 1
+            }
         }
-        return (mine, theirs)
+        return (mine, theirs, stopped)
     }
 }
 

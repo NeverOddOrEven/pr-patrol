@@ -251,6 +251,8 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     /// reads its threads, so that the same reply isn't asked about again (`ThreadRounds.answeredUpTo`). Nil when it wasn't
     /// handed any.
     public var repliesAsked: [String: String]?
+    /// How many authors' replies its post answered on its own, as resolve answers: what Your Move says autopilot did.
+    public var answeredCount: Int?
 
     /// Keeps the summary of the latest findings the run wrote.
     public mutating func summarize(_ document: FindingsDocument) {

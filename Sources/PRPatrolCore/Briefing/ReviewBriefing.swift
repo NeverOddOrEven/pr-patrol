@@ -125,6 +125,10 @@ public struct ReviewBriefing: Equatable, Sendable {
     /// The head the briefing describes.
     public var headSha: String
     public var touchesConfiguration: Bool
+    /// The commit the review would be given the change since, when the pull request was reviewed before and has moved.
+    public var sinceReview: String?
+    /// How many replies to PR Patrol's threads the review would be asked to answer.
+    public var waitingReplies = 0
 
     /// One line that is always visible, e.g. "Deep review + contract v1 · 4 inherited files (2 read by claude)".
     /// The settings a review uses when nothing is changed, e.g. "claude · interactive · post draft".
@@ -146,6 +150,8 @@ public struct ReviewBriefing: Equatable, Sendable {
         } else {
             parts.append("instruction files not fetched yet")
         }
+        if let sinceReview { parts.append("change since your review at \(String(sinceReview.prefix(7))) given") }
+        if waitingReplies > 0 { parts.append("\(waitingReplies) \(waitingReplies == 1 ? "reply" : "replies") to answer") }
         return parts.joined(separator: " · ")
     }
 }
@@ -156,8 +162,11 @@ public enum BriefingBuilder {
         pr: PRRecord, harness: Harness, settings: ResolvedSettings, config: Config, paths: AppPaths,
         mirrors: MirrorManager, listedModels: [String] = [],
         excluding exclusions: AgentConfigSanitizer.Exclusions = .none, stack: StackContext? = nil, brief: Bool? = nil,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        waitingReplies: Int = 0, home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) async -> ReviewBriefing {
+        // Written when there is an earlier review and the head has moved since; whether it can be worked out is known only
+        // once the pull request is fetched.
+        let since = pr.lastReviewedSha.flatMap { $0 != pr.headSha ? $0 : nil }
         let kind = settings.agent.value
         let adapter = AgentAdapters.adapter(for: kind)
         let worktree = paths.worktree(for: pr.ref)
@@ -175,7 +184,8 @@ public enum BriefingBuilder {
         let prompt = PromptRenderer.render(harness, .init(
             repository: pr.repo, number: pr.number, worktree: worktree.path,
             baseSha: pr.baseSha, mergeBase: analysis?.mergeBase ?? "(known once fetched)", headSha: pr.headSha,
-            mode: settings.mode.value, stack: stack, brief: harness.writesBrief(chosen: brief)
+            mode: settings.mode.value, stack: stack, brief: harness.writesBrief(chosen: brief),
+            sinceReview: since != nil, answers: waitingReplies > 0
         ))
         let launch = launchRecord(
             adapter: adapter, settings: settings, config: config, worktree: worktree, sessionID: "<session id>",
@@ -184,7 +194,8 @@ public enum BriefingBuilder {
         return ReviewBriefing(
             harnessID: harness.id, harnessName: harness.name, postMode: settings.postMode.value, prompt: prompt, launch: launch, analysis: analysis,
             unavailable: unavailable, expected: ExpectedInstructionFiles.scan(agent: kind, worktree: worktree, home: home),
-            headSha: pr.headSha, touchesConfiguration: pr.diffSummary?.touchesConfiguration == true
+            headSha: pr.headSha, touchesConfiguration: pr.diffSummary?.touchesConfiguration == true,
+            sinceReview: since, waitingReplies: waitingReplies
         )
     }
 

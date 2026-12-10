@@ -62,6 +62,10 @@ private struct GeneralSettings: View {
             EnumPicker("Minimum severity", selection: model.binding(\.review.minSeverity))
             Toggle("Attribution footer", isOn: model.binding(\.review.attributionFooter))
             Toggle("Reply and resolve fixed findings", isOn: model.binding(\.review.resolveFixed))
+            Stepper(value: model.binding(\.review.talkToAuthorAfter), in: 1...20) {
+                Text("Answer a thread for \(model.config.review.talkToAuthorAfter) rounds, then say \"Talk to the author\"")
+            }
+            .help("A round is a run of comments by others that you answered. After this many on one of PR Patrol's threads, no more answers are drafted until you reply by hand.")
         }
     }
 }
@@ -77,6 +81,10 @@ private struct AutopilotSettings: View {
             Stepper(value: model.binding(\.autopilot.settleHours), in: 0...168, step: 0.5) {
                 Text("Review once the content has been unchanged for \(autopilot.settleHours.formatted()) hours")
             }
+            Stepper(value: model.binding(\.autopilot.replySettleMinutes), in: 0...1_440, step: 5) {
+                Text("Answer replies once they have been quiet for \(autopilot.replySettleMinutes.formatted()) minutes")
+            }
+            .help("How long an author's replies to PR Patrol's threads must have been quiet before a follow-up run answers them.")
             Toggle("Limit reviews started in a day", isOn: Binding(
                 get: { autopilot.dailyLimit != nil },
                 set: { on in model.update { $0.autopilot.dailyLimit = on ? 10 : nil } }

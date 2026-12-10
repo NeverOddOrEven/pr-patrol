@@ -101,9 +101,10 @@ public struct ResolutionAnswers: HeldPostKindHandler {
         let tally = SafeguardTally()
         let text = await text(loaded, tally: tally)
         let edited = loaded.item.editedBody.map { $0 != loaded.payload.drafted } ?? false
+        let check = await pushCheck(loaded)
         return HeldPostPreview(
-            text: text, headCheck: await pushCheck(loaded), safeguards: tally.report, context: context(loaded),
-            drafted: loaded.payload.drafted, isEdited: edited
+            text: text, headCheck: check, safeguards: tally.report, context: context(loaded),
+            drafted: loaded.payload.drafted, isEdited: edited, canPostAnyway: check == .current
         )
     }
 

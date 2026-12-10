@@ -11,7 +11,17 @@ struct FindingsTab: View {
     @State private var sortByConfidence = false
     @State private var selected: String?
     @State private var dismissing: DismissRequest?
+    @State private var answering: AnswerEdit?
     @State private var context = RowContext()
+
+    /// A resolve answer to an author's reply, opened for rewriting. `drafted` is the answer as the agent wrote it.
+    private struct AnswerEdit: Identifiable {
+        var runID: String
+        var threadID: String
+        var drafted: String
+        var current: String
+        var id: String { runID + threadID }
+    }
 
     private struct DismissRequest: Identifiable {
         var runID: String
@@ -59,6 +69,11 @@ struct FindingsTab: View {
         .sheet(item: $editing) { editing in
             FindingEditor(finding: editing.shown) { edited in
                 model.triage(editing.runID, about: editing.original) { $0.edits[edited.id] = edited }
+            }
+        }
+        .sheet(item: $answering) { request in
+            AnswerEditor(drafted: request.drafted, text: request.current) { text in
+                model.triage(request.runID) { $0.editReply(thread: request.threadID, drafted: request.drafted, to: text) }
             }
         }
         .sheet(item: $dismissing) { request in
@@ -355,8 +370,62 @@ struct FindingsTab: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text(resolution.evidence).textSelection(.enabled)
+                // An answer to an author's reply goes with this resolution, in the "Fixed in" form.
+                if let reply, let drafted = reply.drafted {
+                    let shown = model.posts[run.id]?.triage.replyEdits[resolution.threadId] ?? drafted
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(reply.isEdited ? "Your answer to the author" : "Answer to the author").font(.caption.bold())
+                            Text(shown).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                        Spacer()
+                        if run.status == .findingsReady, !excluded {
+                            Button("Edit…") {
+                                answering = AnswerEdit(runID: run.id, threadID: resolution.threadId, drafted: drafted, current: shown)
+                            }
+                            .buttonStyle(.link)
+                            .help("Say it in your own words. The agent's draft is kept beside it.")
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+/// Rewrites a resolve answer. Saving what the draft said, or nothing, goes back to the draft.
+private struct AnswerEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let drafted: String
+    @State var text: String
+    let save: (String?) -> Void
+
+    init(drafted: String, text: String, save: @escaping (String?) -> Void) {
+        self.drafted = drafted
+        _text = State(initialValue: text)
+        self.save = save
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Answer to the author").font(.headline)
+            TextEditor(text: $text).font(.body).frame(minHeight: 110)
+            Text("It posts as \"Fixed in <commit>: …\" with your words after it. The agent's draft: \(drafted)")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+            if text.count > ThreadAnswer.replyLimit {
+                Text("At most \(ThreadAnswer.replyLimit) characters; this has \(text.count).").foregroundStyle(.red).font(.caption)
+            }
+            HStack {
+                Button("Use the Draft") { save(nil); dismiss() }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Save") { save(text); dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.count > ThreadAnswer.replyLimit)
+            }
+        }
+        .padding()
+        .frame(width: 480)
     }
 }
 

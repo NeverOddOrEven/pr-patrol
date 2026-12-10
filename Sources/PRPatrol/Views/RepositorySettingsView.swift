@@ -136,6 +136,7 @@ struct RepositoryEditor: View {
                     }
                     TextField("Excluded paths", text: $excludedPaths)
                 }
+                roundsSection
                 autopilotSection
                 permissionsSection
                 Text("Separate list entries with commas. Per-repository tool and model overrides (agentOverrides) are edited in config.yaml.")
@@ -160,7 +161,7 @@ struct RepositoryEditor: View {
             Text("Every pull request of \(draft.repository.name) that nobody has reviewed and whose content has settled becomes a "
                 + "review at once, a few at a time. Findings are posted as you unless the gate holds them.")
         }
-        .frame(width: 480, height: 560)
+        .frame(width: 480, height: 640)
         .onAppear {
             required = draft.repository.requiredLabels.joined(separator: ", ")
             excluded = draft.repository.excludedLabels.joined(separator: ", ")
@@ -171,6 +172,26 @@ struct RepositoryEditor: View {
             urls = permissions.urls?.joined(separator: ", ") ?? ""
             allowedCommands = permissions.allowedCommands?.joined(separator: ", ") ?? ""
             deniedCommands = permissions.deniedCommands?.joined(separator: ", ") ?? ""
+        }
+    }
+
+    /// How many rounds on one of PR Patrol's threads here before it says "Talk to the author".
+    private var roundsSection: some View {
+        let global = model.config.review.talkToAuthorAfter
+        return Section {
+            Toggle("Own limit on rounds", isOn: Binding(
+                get: { draft.repository.talkToAuthorAfter != nil },
+                set: { draft.repository.talkToAuthorAfter = $0 ? global : nil }
+            ))
+            if let rounds = draft.repository.talkToAuthorAfter {
+                Stepper("Answer for \(rounds) rounds", value: Binding(
+                    get: { rounds }, set: { draft.repository.talkToAuthorAfter = $0 }
+                ), in: 1...20)
+            }
+        } header: {
+            Text("Answers")
+        } footer: {
+            Text("After this many rounds on one of PR Patrol's threads, no more answers are drafted until you reply by hand. The default is \(global).")
         }
     }
 
@@ -188,6 +209,15 @@ struct RepositoryEditor: View {
                     Stepper("Unchanged for \(hours.formatted()) hours", value: Binding(
                         get: { hours }, set: { draft.repository.autopilot.settleHours = $0 }
                     ), in: 0...168, step: 0.5)
+                }
+                Toggle("Own reply settle time", isOn: Binding(
+                    get: { draft.repository.autopilot.replySettleMinutes != nil },
+                    set: { draft.repository.autopilot.replySettleMinutes = $0 ? global.replySettleMinutes : nil }
+                ))
+                if let minutes = draft.repository.autopilot.replySettleMinutes {
+                    Stepper("Replies quiet for \(minutes.formatted()) minutes", value: Binding(
+                        get: { minutes }, set: { draft.repository.autopilot.replySettleMinutes = $0 }
+                    ), in: 0...1_440, step: 5)
                 }
                 Picker("Gate", selection: $draft.repository.autopilot.gate) {
                     Text("The default (\(global.gate ? "on" : "off"))").tag(Bool?.none)
