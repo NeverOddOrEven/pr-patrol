@@ -88,7 +88,7 @@ struct FindingsTab: View {
             HStack {
                 Picker("Run", selection: Binding(get: { run.id }, set: { model.shownRun = $0 })) {
                     ForEach(candidates) { item in
-                        Text("\(item.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(item.harnessId) · @\(shortSHA(item.headSha))")
+                        Text("\(item.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(item.harnessId) · @\(shortSHA(item.headSha))" + (item.trigger.isAutomatic ? " · \(item.trigger.title)" : ""))
                             .tag(item.id)
                     }
                 }

@@ -11,6 +11,9 @@ public struct NotificationPlan: Equatable, Sendable {
     public var offersReview: Bool
     /// Whether "Re-check earlier findings" makes sense: one pull request, and all that happened is a push.
     public var offersRecheck: Bool
+    /// For the notification that follows an unlock or wake: how many pull requests a sweep would review, which it offers
+    /// to do. Zero offers nothing.
+    public var sweepCount = 0
 
     public init(title: String, body: String, prKey: String, prKeys: [String]? = nil, offersReview: Bool, offersRecheck: Bool = false) {
         self.offersRecheck = offersRecheck
@@ -117,10 +120,17 @@ public enum NotificationPlanner {
 
     /// A repository's first sync shows what is there without interrupting.
     /// - Parameter digest: Whether this poll follows an unlock or wake, where one notification beats one per repository.
+    /// - Parameter unreviewed: How many pull requests a sweep would review. The notification that follows an unlock or
+    ///   wake carries it, with the offer to sweep, when it is more than none.
     public static func plan(
-        _ polls: [RepoPollResult], config: NotificationConfig, digest: Bool = false, muted: Set<String> = []
+        _ polls: [RepoPollResult], config: NotificationConfig, digest: Bool = false, muted: Set<String> = [], unreviewed: Int = 0
     ) -> [NotificationPlan] {
         let plans = plan(polls.filter { !$0.isFirstSync }.flatMap(\.events), config: config, muted: muted)
-        return digest ? Self.digest(plans).map { [$0] } ?? [] : plans
+        guard digest, var one = Self.digest(plans) else { return digest ? [] : plans }
+        if unreviewed > 0 {
+            one.sweepCount = unreviewed
+            one.body += " · \(unreviewed) not reviewed yet"
+        }
+        return [one]
     }
 }

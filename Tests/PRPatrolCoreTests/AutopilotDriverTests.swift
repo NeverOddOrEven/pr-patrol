@@ -320,3 +320,131 @@ private struct Rig {
         #expect(try await state.pr("github.com/org/repo#1")?.lastReviewedFingerprint == "new")
     }
 }
+
+@Suite struct SweepTests {
+    @Test func countsTheUnreviewedInEveryWatchedRepositoryWhetherOrNotAutopilotIsOnAndIgnoringTheSettleTime() async throws {
+        let rig = try await Rig(enabled: false)
+        try await rig.add(1, changedHoursAgo: 0.1)
+        try await rig.add(2, eligibleHoursAgo: 90, changedHoursAgo: 20)
+        let found = await rig.driver().sweepCandidates()
+        #expect(found.map(\.prKey) == [rig.key(2), rig.key(1)])
+        // Autopilot's own pass starts nothing there.
+        #expect(await rig.driver().afterPoll().started.isEmpty)
+    }
+
+    @Test func aSweepMakesFirstReviewsOnlyAndNoReChecks() async throws {
+        let rig = try await Rig()
+        try await rig.add(1)
+        try await rig.add(2, reviewed: "old", fingerprint: "new")
+        let found = await rig.driver().sweepCandidates()
+        #expect(found.map(\.prKey) == [rig.key(1)])
+    }
+
+    @Test func aSweepIgnoresTheDailyLimitAndStartsHeadlessRunsTriggeredBySweep() async throws {
+        let rig = try await Rig(limit: 1)
+        for number in 1...3 { try await rig.add(number, eligibleHoursAgo: Double(30 + number)) }
+        let report = await rig.driver().sweep()
+        #expect(report.started.count == 3)
+        #expect(report.started.allSatisfy { $0.trigger == .sweep })
+        let requests = await rig.starter.requests
+        #expect(requests.allSatisfy { $0.trigger == .sweep && !$0.attended && $0.overrides.mode == .headless && $0.overrides.postMode == .comment })
+        #expect(requests.allSatisfy { $0.harnessID == nil })
+    }
+
+    @Test func aSweepOfSomeStartsOnlyThoseThatAreStillCandidates() async throws {
+        let rig = try await Rig()
+        try await rig.add(1)
+        try await rig.add(2)
+        await rig.starter.set(busy: [rig.key(2)])
+        let report = await rig.driver().sweep([rig.key(1), rig.key(2), rig.key(9)])
+        #expect(report.started.map(\.prKey) == [rig.key(1)])
+    }
+
+    @Test func aSweepUsesTheRepositorysAutopilotHarnessAndAgentOrTheGlobalOnes() async throws {
+        let rig = try await Rig { config in
+            config.repositories[0].autopilot.harness = "quick-pass"
+            config.repositories[0].autopilot.agent = .copilot
+        }
+        try await rig.add(1)
+        _ = await rig.driver().sweep()
+        let request = try #require(await rig.starter.requests.first)
+        #expect(request.harnessID == "quick-pass" && request.overrides.agent == .copilot)
+    }
+
+    @Test func aPullRequestWithTheUsersPendingReviewIsLeftForLater() async throws {
+        let rig = try await Rig()
+        try await rig.add(1)
+        let report = await rig.driver(pending: [rig.key(1)]).sweep()
+        #expect(report.started.isEmpty && report.heldByPendingReview == [rig.key(1)])
+    }
+
+    @Test func theSheetGroupsByRepositoryAndSaysWhereEachOnesFindingsGo() {
+        var config = Config()
+        var gated = RepositoryConfig(name: "org/gated")
+        gated.autopilot.gate = true
+        config.repositories = [RepositoryConfig(name: "org/plain"), gated, RepositoryConfig(name: "org/quiet")]
+        func candidate(_ repo: String, _ number: Int) -> Autopilot.Candidate {
+            Autopilot.Candidate(prKey: "github.com/\(repo)#\(number)", repoKey: "github.com/\(repo)", kind: .review, fingerprint: "f", eligibleSince: nil)
+        }
+        let plan = SweepPlan.of([candidate("org/gated", 3), candidate("org/plain", 1), candidate("org/plain", 2)], config: config)
+        #expect(plan.count == 3)
+        #expect(plan.groups.map(\.repoName) == ["org/plain", "org/gated"])
+        #expect(plan.groups.map(\.findings) == [.posted, .readyToPost])
+        #expect(plan.groups[0].prKeys == ["github.com/org/plain#1", "github.com/org/plain#2"])
+        #expect(plan.summary(of: plan.groups[1]) == "Findings wait in Ready to Post.")
+        config.autopilot.gate = true
+        #expect(SweepPlan.of([candidate("org/plain", 1)], config: config).groups[0].findings == .readyToPost)
+    }
+}
+
+@Suite struct AutopilotStandingTests {
+    @Test func upNextCountsDownToTheSettleTimeAndDueSaysWhyItHasntStarted() async throws {
+        let rig = try await Rig(limit: 1)
+        try await rig.add(1, changedHoursAgo: 1)
+        try await rig.add(2, eligibleHoursAgo: 40, changedHoursAgo: 6)
+        try await rig.add(3, eligibleHoursAgo: 30, changedHoursAgo: 6)
+        let standing = await rig.driver(pending: [rig.key(3)]).standing()
+        #expect(standing.upNext.map(\.prKey) == [rig.key(1)])
+        #expect(standing.upNext[0].settlesAt == rig.clock.now.addingTimeInterval(3 * hour))
+        #expect(standing.due.map(\.prKey) == [rig.key(2), rig.key(3)])
+        #expect(standing.dueByPendingReview == [rig.key(3)] && standing.dueByLimit.isEmpty)
+        #expect(standing.dailyLimit == 1 && standing.startedToday == 0)
+    }
+
+    @Test func atTheDailyLimitEveryDueOneSaysSo() async throws {
+        let rig = try await Rig(limit: 1)
+        try await rig.add(1)
+        try await rig.add(2)
+        _ = await rig.driver().afterPoll()
+        let standing = await rig.driver().standing()
+        #expect(standing.startedToday == 1)
+        #expect(Set(standing.dueByLimit) == Set(standing.due.map(\.prKey)))
+    }
+
+    @Test func aPullRequestWithAPendingReviewIsNamedWhenTheLimitIsNotTheReason() async throws {
+        let rig = try await Rig()
+        try await rig.add(1)
+        let standing = await rig.driver(pending: [rig.key(1)]).standing()
+        #expect(standing.dueByPendingReview == [rig.key(1)] && standing.dueByLimit.isEmpty)
+    }
+
+    @Test func nothingIsListedWhereAutopilotIsOff() async throws {
+        let rig = try await Rig(enabled: false)
+        try await rig.add(1)
+        let standing = await rig.driver().standing()
+        #expect(standing.upNext.isEmpty && standing.due.isEmpty)
+    }
+}
+
+@Suite struct AutopilotBacklogTests {
+    @Test func turningItOnWouldReviewTheSettledBacklogAtOnce() async throws {
+        let rig = try await Rig(enabled: false)
+        try await rig.add(1)
+        try await rig.add(2, reviewed: "old", fingerprint: "other")
+        try await rig.add(3, changedHoursAgo: 0.5)
+        let key = RepoRef(RepositoryConfig(name: repoName)).key
+        // One unreviewed that has settled; the re-check has nothing open to re-check; the third is still settling.
+        #expect(await rig.driver().backlog(inRepository: key) == 1)
+        #expect(await rig.driver().backlog(inRepository: "github.com/org/other") == 0)
+    }
+}

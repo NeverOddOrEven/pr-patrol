@@ -53,6 +53,13 @@ struct MenuBarList: View {
             }
         }
         Divider()
+        if !model.sweepCandidates.isEmpty {
+            Button("Review \(model.sweepCandidates.count) Unreviewed…") {
+                model.showMainWindow?()
+                NSApp.activate()
+                model.showSweep()
+            }
+        }
         Button("Open PR Patrol") {
             model.showMainWindow?()
             NSApp.activate()

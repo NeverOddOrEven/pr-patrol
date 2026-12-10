@@ -65,6 +65,12 @@ struct PRListView: View {
                 Button("Mark All Seen", systemImage: "eye") { model.markAllSeen() }
                     .help("Mark every pull request as seen, not only the ones in this list.")
             }
+            if model.sidebar == .yourMove, !model.sweepCandidates.isEmpty {
+                ToolbarItem {
+                    Button("Review \(model.sweepCandidates.count) Unreviewed…", systemImage: "bolt.circle") { model.showSweep() }
+                        .help("Review every pull request nobody has reviewed, in the background, without waiting for the settle time.")
+                }
+            }
             if model.batchCandidates.count > 1 {
                 ToolbarItem {
                     Button("Review \(model.batchCandidates.count) Selected…", systemImage: "play.circle") { model.showBatch() }

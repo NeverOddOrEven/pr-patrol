@@ -452,6 +452,24 @@ public actor RunCoordinator {
         emit(.changed)
     }
 
+    /// Takes over a running headless review: stops the agent and continues the same conversation in a terminal, the way
+    /// Continue in Terminal does for a finished one. The run counts as attended from then on, so what it finds posts as
+    /// a review the user started does (SPEC §7.4).
+    public func takeOver(runID: String) async throws -> TerminalLaunch {
+        guard let run = try await state.run(runID), run.status == .running, run.mode == .headless, !run.isResumed else {
+            throw RunError("Only a review that is running in the background can be taken over.")
+        }
+        guard run.sessionId != nil else {
+            throw RunError("\(AgentAdapters.adapter(for: run.agent).displayName) hasn't given this review a session to continue yet. Try again in a moment.")
+        }
+        guard let stopping = cancel(runID: runID) else { throw RunError("That review isn't running any more.") }
+        await stopping.value
+        // The run is ended by the task that was watching it, which also frees the pull request for the terminal.
+        for _ in 0..<200 where sessions[run.prKey] != nil { try await Task.sleep(for: .milliseconds(50)) }
+        guard sessions[run.prKey] == nil else { throw RunError("The review didn't stop.") }
+        return try await resume(runID: runID)
+    }
+
     /// Reopens a finished run's agent session in a terminal, with the worktree as it was. A run of a Review Stack session
     /// continues the whole session.
     public func resume(runID: String) async throws -> TerminalLaunch {
@@ -1488,9 +1506,11 @@ public actor RunCoordinator {
         guard session.mode == .interactive else { return }
         if snapshot.document != nil {
             // New findings are waiting again, including after an earlier set was posted or closed.
+            let document = snapshot.document
             _ = try? await state.modifyRun(runID) {
                 $0.status = .findingsReady
                 $0.closedAs = nil
+                if let document { $0.summarize(document) }
             }
             await announce(prKey: prKey, event: PatrolEvent(.findingsReady, summary: "Findings are ready"))
         }
@@ -1746,6 +1766,7 @@ public actor RunCoordinator {
                 // Posted since the latest findings arrived, which any ending but a failure leaves true.
                 run.status = run.status == .posted && status != .failed ? .posted : status
             }
+            if let document { run.summarize(document) }
             run.error = error
             run.endedAt = endedAt
             run.sessionId = sessionID ?? run.sessionId

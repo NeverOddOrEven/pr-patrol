@@ -5,6 +5,7 @@ enum SidebarItem: Hashable {
     case needsAttention, myPRs, allEligible, readyToApprove, sessions, history
     case yourMove, waitingOnOthers, done
     case readyToPost
+    case autopilot
     case harnesses
     case repository(key: String, name: String)
     case fromNotification(keys: [String])
@@ -22,6 +23,7 @@ enum SidebarItem: Hashable {
         case .waitingOnOthers: "waitingOnOthers"
         case .done: "done"
         case .readyToPost: "readyToPost"
+        case .autopilot: "autopilot"
         case .harnesses: "harnesses"
         case .repository(let key, let name): "repository:\(key)|\(name)"
         case .fromNotification: nil
@@ -32,7 +34,7 @@ enum SidebarItem: Hashable {
         let simple: [String: SidebarItem] = [
             "needsAttention": .needsAttention, "myPRs": .myPRs, "allEligible": .allEligible, "readyToApprove": .readyToApprove,
             "sessions": .sessions, "history": .history, "yourMove": .yourMove, "waitingOnOthers": .waitingOnOthers,
-            "done": .done, "readyToPost": .readyToPost, "harnesses": .harnesses,
+            "done": .done, "readyToPost": .readyToPost, "autopilot": .autopilot, "harnesses": .harnesses,
         ]
         if let item = simple[kept] {
             self = item
@@ -49,6 +51,7 @@ enum SidebarItem: Hashable {
         case .needsAttention: "Needs Attention"
         case .yourMove: "Your Move"
         case .readyToPost: "Ready to Post"
+        case .autopilot: "Autopilot"
         case .waitingOnOthers: "Waiting on Others"
         case .done: "Done"
         case .myPRs: "My PRs"
@@ -67,6 +70,7 @@ enum SidebarItem: Hashable {
         case .needsAttention: "bell.badge"
         case .yourMove: "arrowshape.turn.up.right"
         case .readyToPost: "tray.and.arrow.up"
+        case .autopilot: "bolt.circle"
         case .waitingOnOthers: "hourglass"
         case .done: "checkmark.circle"
         case .myPRs: "person"
@@ -176,7 +180,7 @@ enum SidebarItem: Hashable {
         case .sessions: .sessions
         case .history: .history
         // Not a list of pull requests.
-        case .harnesses, .readyToPost: .keys([])
+        case .harnesses, .readyToPost, .autopilot: .keys([])
         case .repository(let key, _): .repository(key: key)
         case .fromNotification(let keys): .keys(Set(keys))
         }
@@ -207,6 +211,9 @@ struct MainView: View {
             } else if model.sidebar == .readyToPost {
                 ReadyToPostList()
                     .navigationSplitViewColumnWidth(min: 300, ideal: 380)
+            } else if model.sidebar == .autopilot {
+                AutopilotList()
+                    .navigationSplitViewColumnWidth(min: 340, ideal: 420)
             } else {
                 PRListView()
                     .navigationSplitViewColumnWidth(min: 300, ideal: 380)
@@ -305,6 +312,7 @@ struct MainView: View {
         .sheet(item: $model.stackFixRequest) { StackFixSheet(request: $0) }
         .sheet(item: $model.fixItRequest) { FixItSheet(request: $0) }
         .sheet(item: $model.heldPreview) { HeldPreviewSheet(request: $0) }
+        .sheet(item: $model.sweepRequest) { SweepSheet(request: $0) }
         .sheet(item: $model.splitReady) { CreateStackSheet(result: $0) }
         .alert("PR Patrol", isPresented: .init(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") {}
@@ -353,6 +361,7 @@ private struct Sidebar: View {
                 }
             }
             Section("Activity") {
+                row(.autopilot)
                 row(.sessions)
                 row(.history)
             }

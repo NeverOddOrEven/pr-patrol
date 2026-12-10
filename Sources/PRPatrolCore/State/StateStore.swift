@@ -21,6 +21,12 @@ public struct PROverview: Equatable, Sendable, Identifiable {
     public var briefRun: RunRecord?
     /// The newest run that isn't a re-check, which is the one that would have written a brief.
     public var newestReview: RunRecord?
+    /// The newest review autopilot or a sweep ran on it that came to something: posted, or closed with nothing to post.
+    public var latestAutomaticReview: RunRecord?
+    /// The review of it that waits in Ready to Post, if one does.
+    public var heldReview: HeldPostRecord?
+    /// The worst severity among findings PR Patrol posted that are still open threads.
+    public var openSeverity: Severity?
 
     public var id: String { pr.key }
 
@@ -325,6 +331,11 @@ public actor StateStore {
                 $0.add(column: "trigger", .text).notNull().defaults(to: RunTrigger.manual.rawValue)
                 $0.add(column: "startedNothing", .boolean)
                 $0.add(column: "replacedBy", .text)
+                $0.add(column: "findingCount", .integer)
+                $0.add(column: "worstSeverity", .text)
+                $0.add(column: "worstCount", .integer)
+                $0.add(column: "fixedCount", .integer)
+                $0.add(column: "stillPresentCount", .integer)
             }
             try db.alter(table: "heldPosts") {
                 $0.add(column: "detail", .text)
@@ -560,6 +571,18 @@ public actor StateStore {
                 grouping: try StackDeferralRecord.filter(Column("status") != DeferralStatus.settled.rawValue).order(Column("id")).fetchAll(db),
                 by: \.prKey
             )
+            let held = Dictionary(
+                try HeldPostRecord.filter(Column("status") == HeldPostStatus.waiting.rawValue && Column("kind") == HeldPostKind.review.rawValue)
+                    .order(Column("id")).fetchAll(db).map { ($0.prKey, $0) },
+                uniquingKeysWith: { _, newer in newer }
+            )
+            let unresolved = Set(try ThreadRecord.filter(Column("isResolved") == false).fetchAll(db).map(\.threadId))
+            var open: [String: Severity] = [:]
+            for finding in try FindingRecord.filter(Column("status") == FindingStatus.posted.rawValue && Column("threadId") != nil).fetchAll(db)
+            where finding.threadId.map(unresolved.contains) == true {
+                if let known = open[finding.prKey], Severity.allCases.firstIndex(of: known)! <= Severity.allCases.firstIndex(of: finding.severity)! { continue }
+                open[finding.prKey] = finding.severity
+            }
             return try PRRecord.order(Column("updatedAt").desc).fetchAll(db).map {
                 let standing = PROverview.standing(of: runs[$0.key] ?? [])
                 var overview = PROverview(
@@ -570,6 +593,11 @@ public actor StateStore {
                 overview.deferrals = deferrals[$0.key] ?? []
                 overview.briefRun = runs[$0.key]?.last { $0.briefState == .valid || $0.briefState == .invalid }
                 overview.newestReview = runs[$0.key]?.last { $0.harnessId != HarnessTemplate.recheckID }
+                overview.latestAutomaticReview = runs[$0.key]?.last {
+                    $0.trigger.isAutomatic && ($0.status == .posted || $0.closedAs != nil) && $0.closedAs != .superseded
+                }
+                overview.heldReview = held[$0.key]
+                overview.openSeverity = open[$0.key]
                 return overview
             }
         }

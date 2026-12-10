@@ -81,6 +81,20 @@ private func polled(_ number: Int, _ type: EventType, repo: String = "one", acto
         #expect(plans[0].prKey == plans[0].prKeys[0])
     }
 
+    @Test func theDigestAfterAnUnlockOffersASweepWhenSomethingIsUnreviewed() {
+        var result = RepoPollResult(repo: RepoRef(host: "github.com", owner: "org", name: "one"))
+        result.events = [polled(1, .newEligible), polled(5, .newEligible, repo: "two")]
+        let with = NotificationPlanner.plan([result], config: on, digest: true, unreviewed: 3)
+        #expect(with.count == 1 && with[0].sweepCount == 3)
+        #expect(with[0].body.hasSuffix("· 3 not reviewed yet"))
+        let without = NotificationPlanner.plan([result], config: on, digest: true, unreviewed: 0)
+        #expect(without[0].sweepCount == 0 && !without[0].body.contains("not reviewed"))
+        // Not a digest, nothing offered: it is a poll's own news.
+        #expect(NotificationPlanner.plan([result], config: on, digest: false, unreviewed: 3).allSatisfy { $0.sweepCount == 0 })
+        // No news, no notification to carry it.
+        #expect(NotificationPlanner.plan([RepoPollResult(repo: RepoRef(host: "github.com", owner: "org", name: "one"))], config: on, digest: true, unreviewed: 3).isEmpty)
+    }
+
     @Test func aDigestJoinsRepositoriesOnlyWhenThereIsMoreThanOne() {
         let polls = [polled(1, .newEligible), polled(5, .newEligible, repo: "two"), polled(6, .updated, repo: "two")]
         var result = RepoPollResult(repo: RepoRef(host: "github.com", owner: "org", name: "one"))

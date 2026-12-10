@@ -53,7 +53,9 @@ struct ReadyToPostList: View {
                     Tag(item.record.reason.label)
                 }
                 .font(.caption)
-                if let detail = item.record.detail {
+                if let mark = item.record.mark() {
+                    Label(mark, systemImage: "arrow.clockwise").font(.caption).foregroundStyle(.secondary)
+                } else if let detail = item.record.detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }

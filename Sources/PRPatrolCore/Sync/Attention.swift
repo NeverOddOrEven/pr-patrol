@@ -31,10 +31,17 @@ public enum SnoozeKind: Sendable {
 public enum AttentionReason: Equatable, Sendable {
     /// Findings from a review wait to be posted or closed.
     case findingsWaiting
+    /// A review autopilot or a sweep made was posted, and the user hasn't opened the pull request since. The worst severity
+    /// and how many findings have it; none for a review with nothing to post.
+    case autopilotPosted(worst: Severity?, count: Int)
+    /// A review autopilot or a sweep made waits in Ready to Post.
+    case readyToPost(worst: Severity?, count: Int)
     case failedRun
     /// The latest review was cut short by PR Patrol quitting.
     case interruptedRun
     case updatedSinceReview
+    /// Updated since the review, and autopilot's re-check has already looked at the threads it left.
+    case recheckedSinceReview(fixed: Int, present: Int)
     /// A thread I'm in whose latest comment is someone else's.
     case unansweredThread(count: Int)
     /// Eligible and not reviewed yet; the date is when PR Patrol first saw it.
@@ -54,9 +61,16 @@ public enum AttentionReason: Equatable, Sendable {
     public var title: String {
         switch self {
         case .findingsWaiting: "Findings waiting"
+        case .autopilotPosted(let worst, let count):
+            if let worst, count > 0 { "Autopilot posted \(count) \(worst.rawValue)" } else { "Autopilot: nothing found" }
+        case .readyToPost(let worst, let count):
+            if let worst, count > 0 { "\(count) \(worst.rawValue) ready to post" } else { "Ready to post" }
         case .failedRun: "Review failed"
         case .interruptedRun: "Review interrupted"
         case .updatedSinceReview: "Updated since your review"
+        case .recheckedSinceReview(let fixed, let present):
+            "Updated since your review · re-check: " + ([fixed > 0 ? "\(fixed) fixed" : nil, present > 0 ? "\(present) still present" : nil]
+                .compactMap { $0 }.joined(separator: ", ").nilIfEmpty ?? "nothing to settle")
         case .unansweredThread(let count): count == 1 ? "1 reply to answer" : "\(count) replies to answer"
         case .notReviewed: "Not reviewed yet"
         case .stackFixLost(let numbers): "The fix in \(CommentRenderer.list(numbers)) may be gone"
@@ -96,8 +110,13 @@ public struct Attention: Equatable, Sendable {
         var move: [AttentionReason] = []
         var waiting: [AttentionReason] = []
 
-        if overview.pendingRun != nil {
-            move.append(.findingsWaiting)
+        // What an automatic review did stays news until the pull request is opened; after that the rules below say it.
+        if !pr.isMine, overview.unseen.contains(where: { $0.type == .autopilotPosted }),
+           let run = overview.latestAutomaticReview, run.marksReviewed {
+            move.append(.autopilotPosted(worst: run.worstSeverity, count: run.worstCount ?? 0))
+        }
+        if let pending = overview.pendingRun {
+            move.append(overview.heldReview != nil ? .readyToPost(worst: pending.worstSeverity, count: pending.worstCount ?? 0) : .findingsWaiting)
         } else if overview.latestRun?.status == .failed {
             move.append(.failedRun)
         } else if overview.latestRun?.status == .interrupted {
@@ -122,7 +141,13 @@ public struct Attention: Equatable, Sendable {
             }
         } else {
             switch PRChip.of(overview) {
-            case .updatedSinceReview: move.append(.updatedSinceReview)
+            case .updatedSinceReview:
+                if let run = overview.latestRun, run.trigger.isAutomatic, !run.marksReviewed, run.status == .posted || run.closedAs != nil,
+                   run.isCurrent(for: pr), let fixed = run.fixedCount, let present = run.stillPresentCount {
+                    move.append(.recheckedSinceReview(fixed: fixed, present: present))
+                } else {
+                    move.append(.updatedSinceReview)
+                }
             case .eligible: move.append(.notReviewed(seenSince: pr.eligibleSince))
             default: break
             }
@@ -145,6 +170,10 @@ public struct Attention: Equatable, Sendable {
         }
         return (mine, theirs)
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
 /// When "until tomorrow" ends: the next local 08:00.

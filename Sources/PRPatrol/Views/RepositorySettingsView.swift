@@ -89,6 +89,8 @@ struct RepositoryEditor: View {
     @State private var urls = ""
     @State private var allowedCommands = ""
     @State private var deniedCommands = ""
+    /// How many pull requests turning autopilot on would review now, while that is being asked.
+    @State private var backlog: Int?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -134,6 +136,7 @@ struct RepositoryEditor: View {
                     }
                     TextField("Excluded paths", text: $excludedPaths)
                 }
+                autopilotSection
                 permissionsSection
                 Text("Separate list entries with commas. Per-repository tool and model overrides (agentOverrides) are edited in config.yaml.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -147,7 +150,17 @@ struct RepositoryEditor: View {
             }
             .padding()
         }
-        .frame(width: 480, height: 520)
+        .confirmationDialog(
+            "Autopilot will review \(backlog ?? 0) pull request\(backlog == 1 ? "" : "s") now",
+            isPresented: .init(get: { backlog != nil }, set: { if !$0 { backlog = nil } }), titleVisibility: .visible
+        ) {
+            Button("Turn On Autopilot") { commit() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every pull request of \(draft.repository.name) that nobody has reviewed and whose content has settled becomes a "
+                + "review at once, a few at a time. Findings are posted as you unless the gate holds them.")
+        }
+        .frame(width: 480, height: 560)
         .onAppear {
             required = draft.repository.requiredLabels.joined(separator: ", ")
             excluded = draft.repository.excludedLabels.joined(separator: ", ")
@@ -158,6 +171,57 @@ struct RepositoryEditor: View {
             urls = permissions.urls?.joined(separator: ", ") ?? ""
             allowedCommands = permissions.allowedCommands?.joined(separator: ", ") ?? ""
             deniedCommands = permissions.deniedCommands?.joined(separator: ", ") ?? ""
+        }
+    }
+
+    private var autopilotSection: some View {
+        let global = model.config.autopilot
+        return Section {
+            Toggle("Review pull requests automatically", isOn: $draft.repository.autopilot.enabled)
+                .help("Reviews other people's pull requests once their content has settled, and posts what they find.")
+            if draft.repository.autopilot.enabled {
+                Toggle("Own settle time", isOn: Binding(
+                    get: { draft.repository.autopilot.settleHours != nil },
+                    set: { draft.repository.autopilot.settleHours = $0 ? global.settleHours : nil }
+                ))
+                if let hours = draft.repository.autopilot.settleHours {
+                    Stepper("Unchanged for \(hours.formatted()) hours", value: Binding(
+                        get: { hours }, set: { draft.repository.autopilot.settleHours = $0 }
+                    ), in: 0...168, step: 0.5)
+                }
+                Picker("Gate", selection: $draft.repository.autopilot.gate) {
+                    Text("The default (\(global.gate ? "on" : "off"))").tag(Bool?.none)
+                    Text("On: hold findings in Ready to Post").tag(Bool?.some(true))
+                    Text("Off: post them").tag(Bool?.some(false))
+                }
+                Picker("Harness", selection: $draft.repository.autopilot.harness) {
+                    Text("This repository's harness for Review").tag(String?.none)
+                    let ids = model.library.entries.map(\.id)
+                    if let chosen = draft.repository.autopilot.harness, !ids.contains(chosen) {
+                        Text("\(chosen) (not found)").tag(String?.some(chosen))
+                    }
+                    ForEach(model.library.entries, id: \.id) { entry in
+                        Text(entry.harness?.name ?? entry.id).tag(String?.some(entry.id))
+                    }
+                }
+                Picker("Tool", selection: $draft.repository.autopilot.agent) {
+                    Text("This repository's tool").tag(AgentKind?.none)
+                    ForEach(AgentKind.allCases, id: \.self) { Text(model.toolLabel($0)).tag(AgentKind?.some($0)) }
+                }
+                Picker("Permissions", selection: $draft.repository.autopilot.permissions.mode) {
+                    Text("The default (\(global.permissions.mode.title))").tag(PermissionMode?.none)
+                    ForEach(PermissionMode.allCases, id: \.self) { Text($0.title).tag(PermissionMode?.some($0)) }
+                }
+                Picker("Sandbox commands", selection: $draft.repository.autopilot.permissions.sandbox) {
+                    Text("The default (\(global.permissions.sandbox ? "on" : "off"))").tag(Bool?.none)
+                    Text("On").tag(Bool?.some(true))
+                    Text("Off").tag(Bool?.some(false))
+                }
+            }
+        } header: {
+            Text("Autopilot")
+        } footer: {
+            Text("An automatic review never has looser permissions than a review you start here: of this and the permissions below, the tighter applies.")
         }
     }
 
@@ -207,7 +271,17 @@ struct RepositoryEditor: View {
         text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    /// Asks first when this turns autopilot on for a repository that has pull requests it would review at once.
     private func save() {
+        let wasOn = draft.originalKey.flatMap { key in model.config.repositories.first { $0.key == key } }?.autopilot.enabled ?? false
+        guard draft.repository.autopilot.enabled, !wasOn, let key = draft.originalKey else { return commit() }
+        Task {
+            let count = await model.autopilotBacklog(forRepositoryKey: key)
+            if count > 0 { backlog = count } else { commit() }
+        }
+    }
+
+    private func commit() {
         var repository = draft.repository
         repository.name = repository.name.trimmingCharacters(in: .whitespaces)
         repository.requiredLabels = list(required)

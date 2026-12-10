@@ -4,9 +4,11 @@ import UserNotifications
 
 /// System pop-ups and what happens when one is clicked.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
-    enum Choice: Sendable { case open, review, recheck, web }
+    enum Choice: Sendable { case open, review, recheck, web, sweep }
 
     private static let list = "prpatrol.list"
+    private static let digest = "prpatrol.digest"
+    private static let sweepAction = "prpatrol.sweep"
 
     private static let reviewable = "prpatrol.reviewable"
     private static let updatedCategory = "prpatrol.updated"
@@ -31,7 +33,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let web = UNNotificationAction(identifier: Self.webAction, title: "Open on GitHub", options: [.foreground])
         let review = UNNotificationAction(identifier: Self.reviewAction, title: "Review with default harness", options: [.foreground])
         let recheck = UNNotificationAction(identifier: Self.recheckAction, title: "Re-check earlier findings", options: [.foreground])
+        let sweep = UNNotificationAction(identifier: Self.sweepAction, title: "Review the unreviewed", options: [.foreground])
         center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.digest, actions: [sweep], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.updatedCategory, actions: [recheck, review, web], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.reviewable, actions: [review, web], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.plain, actions: [web], intentIdentifiers: []),
@@ -53,7 +57,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.title = plan.title
             content.body = plan.body
             content.userInfo = [Self.prKey: plan.prKey, Self.prKeys: plan.prKeys]
-            content.categoryIdentifier = plan.prKeys.count > 1
+            content.categoryIdentifier = plan.sweepCount > 0 ? Self.digest : plan.prKeys.count > 1
                 ? Self.list : plan.offersRecheck ? Self.updatedCategory : plan.offersReview ? Self.reviewable : Self.plain
             center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
@@ -79,6 +83,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case Self.reviewAction: onChoice?(keys, .review)
         case Self.recheckAction: onChoice?(keys, .recheck)
         case Self.webAction: onChoice?(keys, .web)
+        case Self.sweepAction: onChoice?(keys, .sweep)
         case UNNotificationDefaultActionIdentifier: onChoice?(keys, .open)
         default: break
         }
@@ -105,6 +110,11 @@ extension AppModel {
                 case .recheck:
                     open(first)
                     recheck(first)
+                case .sweep:
+                    showMainWindow?()
+                    NSApp.activate()
+                    await refreshAutopilot()
+                    showSweep()
                 case .web:
                     if let url = overviews.first(where: { $0.id == first })?.pr.url { openWeb(url) }
                 }

@@ -5,8 +5,18 @@ public enum PRSort: String, CaseIterable, Identifiable, Sendable {
     case created = "Newest"
     case repository = "Repository"
     case size = "Largest change"
+    /// Worst open finding first (SPEC §11).
+    case risk = "Risk"
 
     public var id: String { rawValue }
+}
+
+extension PROverview {
+    /// The worst severity among findings that still need something: those waiting or held for a click, and those PR
+    /// Patrol posted whose threads are open. Nil when none is known.
+    public var riskSeverity: Severity? {
+        [pendingRun?.worstSeverity, openSeverity].compactMap { $0 }.min { Severity.allCases.firstIndex(of: $0)! < Severity.allCases.firstIndex(of: $1)! }
+    }
 }
 
 public enum PRListing {
@@ -39,6 +49,13 @@ public enum PRListing {
                 if a.pr.number != b.pr.number { return a.pr.number < b.pr.number }
             case .size:
                 if size(a) != size(b) { return size(a) > size(b) }
+            case .risk:
+                // Worst severity first, then the larger change, then the one that has waited longest. A pull request
+                // with no findings known comes after every one with findings.
+                func rank(_ overview: PROverview) -> Int { overview.riskSeverity.flatMap { Severity.allCases.firstIndex(of: $0) } ?? Severity.allCases.count }
+                if rank(a) != rank(b) { return rank(a) < rank(b) }
+                if size(a) != size(b) { return size(a) > size(b) }
+                if a.pr.createdAt != b.pr.createdAt { return a.pr.createdAt < b.pr.createdAt }
             }
             return left.offset < right.offset
         }.map(\.element)

@@ -22,8 +22,13 @@ final class AppModel {
     }
     var selectedPR: String?
     var searchText = ""
-    var sort = PRSort.updated {
-        didSet { UserDefaults.standard.set(sort.rawValue, forKey: Self.sortKey) }
+    /// What the toolbar was set to, if it ever was: until then Your Move is sorted by risk and the rest by update.
+    var chosenSort: PRSort? {
+        didSet { UserDefaults.standard.set(chosenSort?.rawValue, forKey: Self.sortKey) }
+    }
+    var sort: PRSort {
+        get { chosenSort ?? (sidebar == .yourMove ? .risk : .updated) }
+        set { chosenSort = newValue }
     }
     /// The thread an Activity entry pointed at, for the Threads tab to scroll to.
     var focusedThread: String?
@@ -110,6 +115,14 @@ final class AppModel {
     /// Pull requests whose split has pull requests still to create, by key.
     var splitPending: [String: Bool] = [:]
     var queuedRuns: [QueuedRun] = []
+    /// What autopilot waits on, and what is due but hasn't started, as of the last reload.
+    var autopilotStanding = AutopilotDriver.Standing()
+    /// The pull requests a sweep would review now.
+    var sweepCandidates: [Autopilot.Candidate] = []
+    var sweepRequest: SweepRequest?
+    /// Polls a repository when its first pull request's content has settled. Rebuilt from the database at every reload, so
+    /// nothing is lost by a quit: the settle clock is `contentChangedAt`.
+    @ObservationIgnored var settleTimer: Task<Void, Never>?
     /// Sessions on the branch that were running when PR Patrol last quit or crashed, newest first, until continued or
     /// dismissed.
     var interruptedSessions: [BranchSessionRecord] = []
@@ -134,7 +147,7 @@ final class AppModel {
     @ObservationIgnored private let sleepGuard = SleepGuard(system: PowerAssertions())
 
     @ObservationIgnored private(set) var services: Services?
-    @ObservationIgnored private var scheduler: PollScheduler?
+    @ObservationIgnored fileprivate(set) var scheduler: PollScheduler?
     @ObservationIgnored private var store: ConfigStore
     @ObservationIgnored private var logger: FileLogger
     @ObservationIgnored private var subscriptions: [Task<Void, Never>] = []
@@ -150,7 +163,7 @@ final class AppModel {
     /// Puts the sidebar and the sort back as they were when PR Patrol last quit. A repository that has since been
     /// removed from the settings isn't gone to.
     private func restoreView() {
-        if let raw = UserDefaults.standard.string(forKey: Self.sortKey), let saved = PRSort(rawValue: raw) { sort = saved }
+        if let raw = UserDefaults.standard.string(forKey: Self.sortKey), let saved = PRSort(rawValue: raw) { chosenSort = saved }
         guard let raw = UserDefaults.standard.string(forKey: Self.sidebarKey), let saved = SidebarItem(kept: raw) else { return }
         if case .repository(let key, _) = saved, !config.repositories.contains(where: { RepoRef($0).key == key }) { return }
         sidebar = saved
@@ -500,7 +513,9 @@ final class AppModel {
         // one that follows to end it.
         let catchingUp = resumedAt.map { Date().timeIntervalSince($0) < 300 } ?? false
         if full { resumedAt = nil }
-        notifier.post(NotificationPlanner.plan(results, config: config.notifications, digest: catchingUp, muted: mutedKeys))
+        notifier.post(NotificationPlanner.plan(
+            results, config: config.notifications, digest: catchingUp, muted: mutedKeys, unreviewed: sweepCandidates.count
+        ))
     }
 
     func reload() async {
@@ -521,6 +536,7 @@ final class AppModel {
             let models = try await services.state.modelsRequested(by: .copilot)
             if models != usedCopilotModels { usedCopilotModels = models }
             await loadHeldPosts()
+            await refreshAutopilot()
         } catch {
             await fail("Couldn't read the state database: \(error.localizedDescription)")
         }
@@ -545,6 +561,7 @@ final class AppModel {
     /// doesn't redraw as someone types.
     func count(in item: SidebarItem) -> Int {
         if item == .readyToPost { return heldItems.count }
+        if item == .autopilot { return automaticRuns.count + queuedRuns.count { $0.trigger.isAutomatic } }
         let now = Date()
         let sessions = Set(activeSessions.map(\.prKey))
         return overviews.count { item.filter.includes($0, hasSession: sessions.contains($0.id), now: now) }
@@ -898,6 +915,11 @@ extension AppModel {
     }
 
     /// The tools to choose between: the installed ones, and the one already chosen even if it isn't.
+    /// How many pull requests turning autopilot on for a repository would review now.
+    func autopilotBacklog(forRepositoryKey key: String) async -> Int {
+        await services?.autopilot.backlog(inRepository: key) ?? 0
+    }
+
     func toolChoices(selected: AgentKind?) -> [AgentKind] {
         AgentKind.allCases.filter { !toolsDetected || detectedAgents[$0] != nil || $0 == selected }
     }

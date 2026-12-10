@@ -276,3 +276,46 @@ public enum Autopilot {
         return (Array(candidates.prefix(room)), Array(candidates.dropFirst(room)))
     }
 }
+
+/// What a sweep's sheet says before the user starts it (SPEC §11): the pull requests by repository, and what happens to
+/// each repository's findings.
+public struct SweepPlan: Equatable, Sendable {
+    public enum Findings: Equatable, Sendable {
+        /// Posted as soon as the review validates.
+        case posted
+        /// Held in Ready to Post, by the repository's gate or the global one.
+        case readyToPost
+    }
+
+    public struct Group: Equatable, Sendable, Identifiable {
+        public var repoKey: String
+        public var repoName: String
+        public var prKeys: [String]
+        public var findings: Findings
+        public var id: String { repoKey }
+    }
+
+    public var groups: [Group]
+    public var count: Int { groups.reduce(0) { $0 + $1.prKeys.count } }
+
+    /// Groups in the order the repositories are listed in the settings, pull requests as given.
+    public static func of(_ candidates: [Autopilot.Candidate], config: Config) -> SweepPlan {
+        var groups: [Group] = []
+        for repository in config.repositories {
+            let key = RepoRef(repository).key
+            let own = candidates.filter { $0.repoKey == key }.map(\.prKey)
+            guard !own.isEmpty else { continue }
+            let gated = config.autopilot(for: repository).gate
+            groups.append(Group(repoKey: key, repoName: repository.name, prKeys: own, findings: gated ? .readyToPost : .posted))
+        }
+        return SweepPlan(groups: groups)
+    }
+
+    /// The sentence the sheet puts by a repository.
+    public func summary(of group: Group) -> String {
+        switch group.findings {
+        case .posted: "Findings are posted when each review finishes."
+        case .readyToPost: "Findings wait in Ready to Post."
+        }
+    }
+}

@@ -157,6 +157,15 @@ public enum RunTrigger: String, Codable, Sendable, CaseIterable {
 
     /// Started by PR Patrol itself, or by a click that runs autopilot's reviews early.
     public var isAutomatic: Bool { self != .manual }
+
+    /// Who started a run, as History and the Findings header say it.
+    public var title: String {
+        switch self {
+        case .manual: "You"
+        case .sweep: "Sweep"
+        case .autopilot: "Autopilot"
+        }
+    }
 }
 
 /// How a run's findings were dealt with, other than by being posted by someone's own hand elsewhere.
@@ -231,6 +240,23 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var startedNothing: Bool?
     /// The run that took this one's place when PR Patrol started again, so that it isn't put back twice.
     public var replacedBy: String?
+    /// What its findings held when they arrived, so that a list can say how bad without reading the file: how many
+    /// findings, the worst severity and how many have it, and how a re-check settled the threads it was asked about.
+    public var findingCount: Int?
+    public var worstSeverity: Severity?
+    public var worstCount: Int?
+    public var fixedCount: Int?
+    public var stillPresentCount: Int?
+
+    /// Keeps the summary of the latest findings the run wrote.
+    public mutating func summarize(_ document: FindingsDocument) {
+        findingCount = document.findings.count
+        let worst = document.findings.map(\.severity).min { Severity.allCases.firstIndex(of: $0)! < Severity.allCases.firstIndex(of: $1)! }
+        worstSeverity = worst
+        worstCount = worst.map { worst in document.findings.count { $0.severity == worst } }
+        fixedCount = document.resolutions.count { $0.status == .fixed || $0.status == .fixedLater }
+        stillPresentCount = document.resolutions.count { $0.status == .stillPresent }
+    }
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus
@@ -247,6 +273,12 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     /// Whether this run's ending marks the pull request reviewed at the content it saw. An automatic re-check doesn't:
     /// it says nothing about new code, so the pull request stays "updated since your review" (Queue Autopilot).
     public var marksReviewed: Bool { !(trigger.isAutomatic && harnessId == HarnessTemplate.recheckID) }
+
+    /// Whether the run saw the content the pull request has now.
+    public func isCurrent(for pr: PRRecord) -> Bool {
+        if let fingerprint, let current = pr.diffFingerprint { return fingerprint == current }
+        return headSha == pr.headSha
+    }
 
     /// Whether the run's findings are waiting for the user, or held for them, at the content `fingerprint` names. A run
     /// made at older content that PR Patrol started itself is stale: a fresh review replaces it (Superseded).

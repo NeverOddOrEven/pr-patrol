@@ -88,15 +88,23 @@ public actor AutopilotDriver {
 
     // MARK: Candidates
 
-    private func startCandidates(into report: inout Report) async {
-        let config = await config.current.config
-        let enabled = config.repositories.filter { config.autopilot(for: $0).enabled }
-        guard !enabled.isEmpty else { return }
-        guard var pulls = try? await state.autopilotPullRequests(repoKeys: Set(enabled.map { RepoRef($0).key })) else { return }
+    /// What the rule works from: the pull requests of the repositories it covers, with which have a session.
+    private func input(
+        _ config: Config, repositories: [RepositoryConfig], waive: Autopilot.Waivers = [], kinds: Set<Autopilot.Kind> = [.review, .recheck]
+    ) async -> Autopilot.Input? {
+        guard !repositories.isEmpty,
+              var pulls = try? await state.autopilotPullRequests(repoKeys: Set(repositories.map { RepoRef($0).key }))
+        else { return nil }
         let busy = await starter.busyPRs()
         for index in pulls.indices { pulls[index].hasSession = busy.contains(pulls[index].record.key) }
-        let at = now()
-        let candidates = Autopilot.candidates(Autopilot.Input(config: config, now: at, pullRequests: pulls))
+        return Autopilot.Input(config: config, now: now(), pullRequests: pulls, waive: waive, kinds: kinds)
+    }
+
+    private func startCandidates(into report: inout Report) async {
+        let config = await config.current.config
+        guard let input = await input(config, repositories: config.repositories.filter { config.autopilot(for: $0).enabled }) else { return }
+        let at = input.now
+        let candidates = Autopilot.candidates(input)
         guard !candidates.isEmpty else { return }
 
         let limit = config.autopilot.dailyLimit
@@ -124,15 +132,107 @@ public actor AutopilotDriver {
 
     /// The run for a candidate. Always headless and unattended, and in `comment` post mode whatever the repository's own
     /// is, so that what it finds posts as soon as it validates; the gate holds it where it is on (SPEC §8.1).
-    static func request(for candidate: Autopilot.Candidate, settings: EffectiveAutopilot) -> RunRequest {
+    static func request(for candidate: Autopilot.Candidate, settings: EffectiveAutopilot, trigger: RunTrigger = .autopilot) -> RunRequest {
         var overrides = SettingsOverride()
         overrides.agent = settings.agent
         overrides.mode = .headless
         overrides.postMode = .comment
         return RunRequest(
             prKey: candidate.prKey, harnessID: candidate.kind == .recheck ? HarnessTemplate.recheckID : settings.harness,
-            overrides: overrides, attended: false, trigger: .autopilot
+            overrides: overrides, attended: false, trigger: trigger
         )
+    }
+
+    // MARK: Sweep
+
+    /// The pull requests a sweep would review now (SPEC §11): those the rule picks in every watched repository, whether
+    /// or not autopilot is on there, ignoring the settle time and the daily limit. Reviews only: a sweep makes the first
+    /// review of what has none.
+    public func sweepCandidates() async -> [Autopilot.Candidate] {
+        let config = await config.current.config
+        guard let input = await input(config, repositories: config.repositories.filter(\.enabled), waive: .sweep, kinds: [.review])
+        else { return [] }
+        return Autopilot.candidates(input)
+    }
+
+    /// Starts a sweep's reviews, headless, through the path autopilot's take, each with its repository's autopilot
+    /// harness, agent and permissions or the global ones. Of the pull requests given, only those that are still candidates
+    /// start: a poll may have changed one since the sheet was shown.
+    @discardableResult
+    public func sweep(_ chosen: [String]? = nil) async -> Report {
+        var report = Report()
+        let config = await config.current.config
+        let allowed = Set(chosen ?? [])
+        for candidate in await sweepCandidates() where chosen == nil || allowed.contains(candidate.prKey) {
+            if await hasPendingReview(candidate.prKey) {
+                report.heldByPendingReview.append(candidate.prKey)
+                continue
+            }
+            guard let settings = config.autopilot(forRepositoryKey: candidate.repoKey) else { continue }
+            do {
+                let start = try await starter.start(Self.request(for: candidate, settings: settings, trigger: .sweep))
+                report.started.append(Started(prKey: candidate.prKey, runID: start.runID, kind: candidate.kind, trigger: .sweep))
+            } catch {
+                report.failures[candidate.prKey] = error.localizedDescription
+            }
+        }
+        return report
+    }
+
+    /// How many pull requests turning autopilot on for a repository would review at once: its settled backlog, which the
+    /// rule then makes candidates together (SPEC §7.4). The daily limit, if there is one, spreads them over days.
+    public func backlog(inRepository key: String) async -> Int {
+        var config = await config.current.config
+        guard let index = config.repositories.firstIndex(where: { RepoRef($0).key == key }) else { return 0 }
+        config.repositories[index].autopilot.enabled = true
+        guard let input = await input(config, repositories: [config.repositories[index]]) else { return 0 }
+        return Autopilot.candidates(input).count
+    }
+
+    // MARK: What it is doing
+
+    /// What the Autopilot list shows besides the runs: what waits for its settle time, and what is past it and why it
+    /// hasn't started.
+    public struct Standing: Equatable, Sendable {
+        public struct Waiting: Equatable, Sendable, Identifiable {
+            public var prKey: String
+            public var repoKey: String
+            public var kind: Autopilot.Kind
+            /// When its content will have settled.
+            public var settlesAt: Date
+            public var id: String { prKey }
+        }
+
+        /// Candidates but for the settle time, soonest first.
+        public var upNext: [Waiting] = []
+        /// Past its settle time and not started: the daily limit, or the user's pending review.
+        public var due: [Autopilot.Candidate] = []
+        public var dueByLimit: [String] = []
+        public var dueByPendingReview: [String] = []
+        /// How many automatic reviews started today, and the limit.
+        public var startedToday = 0
+        public var dailyLimit: Int?
+
+        public init(dailyLimit: Int? = nil) { self.dailyLimit = dailyLimit }
+    }
+
+    public func standing() async -> Standing {
+        let config = await config.current.config
+        var standing = Standing(dailyLimit: config.autopilot.dailyLimit)
+        guard let input = await input(config, repositories: config.repositories.filter { config.autopilot(for: $0).enabled }) else {
+            return standing
+        }
+        standing.startedToday = await startedToday(at: input.now)
+        standing.upNext = Autopilot.upNext(input).map { Standing.Waiting(prKey: $0.prKey, repoKey: $0.repoKey, kind: $0.kind, settlesAt: $0.settlesAt) }
+        standing.due = Autopilot.candidates(input)
+        for candidate in standing.due {
+            if let limit = standing.dailyLimit, standing.startedToday >= limit {
+                standing.dueByLimit.append(candidate.prKey)
+            } else if await hasPendingReview(candidate.prKey) {
+                standing.dueByPendingReview.append(candidate.prKey)
+            }
+        }
+        return standing
     }
 
     private func startedToday(at date: Date) async -> Int {

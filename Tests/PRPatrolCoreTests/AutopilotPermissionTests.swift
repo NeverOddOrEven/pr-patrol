@@ -431,3 +431,96 @@ private func decode(_ yaml: String) throws -> Config {
         #expect(automatic.arguments.contains(["--permission-mode", "auto"]) && automatic.arguments.contains("--settings"))
     }
 }
+
+@Suite(.serialized) struct TakeOverTests {
+    @Test func aRunningBackgroundReviewContinuesInATerminalAndCountsAsAttendedFromThen() async throws {
+        let world = try await RunWorld()
+        try await world.fake("lingers")
+        let request = RunRequest(prKey: world.key(), overrides: SettingsOverride(mode: .headless), attended: false, trigger: .autopilot)
+        let id = try await world.coordinator.start(request).runID
+        _ = try await world.wait(id) { $0.status == .running && $0.sessionId != nil }
+        let launch = try await world.coordinator.takeOver(runID: id)
+        #expect(launch.runID == id)
+        #expect(launch.arguments.prefix(1) == ["--resume"])
+        let run = try #require(try await world.state.run(id))
+        #expect(run.isResumed && run.wasAttended)
+        #expect(run.trigger == .autopilot)
+        #expect(run.beforeResume?.status == .cancelled)
+        #expect(await world.coordinator.openSessions().map(\.runID) == [id])
+        await world.coordinator.terminalEnded(runID: id, exitStatus: 0)
+    }
+
+    @Test func aReviewThatIsntRunningCantBeTakenOver() async throws {
+        let world = try await RunWorld()
+        let id = try await world.headless()
+        _ = try await world.wait(id)
+        try await world.idle()
+        await #expect(throws: RunError.self) { try await world.coordinator.takeOver(runID: id) }
+        await #expect(throws: RunError.self) { try await world.coordinator.takeOver(runID: "nope") }
+    }
+
+    @Test func untilTheToolHasGivenASessionThereIsNothingToContinue() async throws {
+        let world = try await RunWorld()
+        try await world.fake("slow")
+        let id = try await world.headless()
+        _ = try await world.wait(id) { $0.status == .running }
+        _ = try await world.state.modifyRun(id) { $0.sessionId = nil }
+        await #expect(throws: RunError.self) { try await world.coordinator.takeOver(runID: id) }
+        // Nothing was stopped by the refusal.
+        #expect(try await world.state.run(id)?.status == .running)
+        await world.coordinator.cancel(runID: id)?.value
+    }
+}
+
+private let copilotStream = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/copilot-stream.jsonl")
+    .standardizedFileURL
+
+/// A headless Copilot 1.0.124 run that made one shell call, captured with `--output-format json` and trimmed of what has no
+/// bearing here (the loaded skills, instructions and servers).
+@Suite struct CopilotHeadlessViewTests {
+    private func lines() throws -> [Data] {
+        try String(contentsOf: copilotStream, encoding: .utf8).split(separator: "\n").map { Data($0.utf8) }
+    }
+
+    @Test func theViewHasTheAnswerAndOneLineForTheToolCallAndNothingElse() throws {
+        var outcome = HeadlessOutcome()
+        let shown = try lines().compactMap { CopilotAdapter().consume($0, into: &outcome) }
+        #expect(shown == [
+            "Session started",
+            "▸ bash: ls && git status --short",
+            "I saw `a.txt` in the folder and `a.txt` as an untracked file.",
+            "Finished",
+        ])
+    }
+
+    @Test func theViewKeepsTheSessionTheModelAndTheFinalAnswer() throws {
+        var outcome = HeadlessOutcome()
+        for line in try lines() { _ = CopilotAdapter().consume(line, into: &outcome) }
+        #expect(outcome.sessionID == "56fcdb0a-ebb7-43ee-990c-c80751fcef95")
+        #expect(outcome.modelReported == "mai-code-2-flash")
+        #expect(outcome.finalMessage == "I saw `a.txt` in the folder and `a.txt` as an untracked file.")
+        #expect(outcome.deniedCount == 0)
+    }
+
+    @Test func aFencedFindingsBlockInTheAnswerIsStillTheFinalMessage() {
+        var outcome = HeadlessOutcome()
+        let block = "```prpatrol-findings\\n{}\\n```"
+        let line = #"{"type":"assistant.message","data":{"model":"m","content":"Done.\n\#(block)"}}"#
+        #expect(CopilotAdapter().consume(Data(line.utf8), into: &outcome)?.hasPrefix("Done.") == true)
+        #expect(outcome.finalMessage?.contains("prpatrol-findings") == true)
+    }
+
+    @Test func aRefusedAndAFailedToolEachGetALineAndOnlyARefusalCounts() {
+        var outcome = HeadlessOutcome()
+        let refused = #"{"type":"tool.execution_complete","data":{"success":false,"error":{"message":"Permission denied because no interactive user response was available"}}}"#
+        let failed = #"{"type":"tool.execution_complete","data":{"success":false,"error":{"message":"exit 1"}}}"#
+        #expect(CopilotAdapter().consume(Data(refused.utf8), into: &outcome)?.hasPrefix("A command was refused") == true)
+        #expect(CopilotAdapter().consume(Data(failed.utf8), into: &outcome) == "✗ exit 1")
+        #expect(outcome.deniedCount == 1)
+    }
+
+    @Test func aLineThatIsNotJSONIsShownAsItIs() {
+        var outcome = HeadlessOutcome()
+        #expect(CopilotAdapter().consume(Data("warning: something".utf8), into: &outcome) == "warning: something")
+    }
+}

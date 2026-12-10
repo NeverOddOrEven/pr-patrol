@@ -53,6 +53,7 @@ private struct GeneralSettings: View {
             LabeledContent("Right now", value: model.preventingSleep ? "Keeping the Mac awake" : "The Mac may sleep")
         }
         LaunchAtLogin()
+        AutopilotSettings()
         Section("Review defaults") {
             EnumPicker("Mode of automatic reviews", selection: model.binding(\.review.mode))
                 .help("Reviews you start always open a terminal. This is for reviews PR Patrol starts on its own.")
@@ -61,6 +62,52 @@ private struct GeneralSettings: View {
             EnumPicker("Minimum severity", selection: model.binding(\.review.minSeverity))
             Toggle("Attribution footer", isOn: model.binding(\.review.attributionFooter))
             Toggle("Reply and resolve fixed findings", isOn: model.binding(\.review.resolveFixed))
+        }
+    }
+}
+
+/// The global defaults for reviews PR Patrol starts on its own. A repository turns autopilot on, and can replace the
+/// settle time, the gate, the harness, the tool and the permission mode (Settings → Repositories).
+private struct AutopilotSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let autopilot = model.config.autopilot
+        Section {
+            Stepper(value: model.binding(\.autopilot.settleHours), in: 0...168, step: 0.5) {
+                Text("Review once the content has been unchanged for \(autopilot.settleHours.formatted()) hours")
+            }
+            Toggle("Limit reviews started in a day", isOn: Binding(
+                get: { autopilot.dailyLimit != nil },
+                set: { on in model.update { $0.autopilot.dailyLimit = on ? 10 : nil } }
+            ))
+            if let limit = autopilot.dailyLimit {
+                Stepper("At most \(limit) a day", value: Binding(
+                    get: { limit }, set: { value in model.update { $0.autopilot.dailyLimit = value } }
+                ), in: 1...500)
+            }
+            Toggle("Hold findings in Ready to Post (the gate)", isOn: model.binding(\.autopilot.gate))
+                .help("Instead of posting them. Each is one click in Ready to Post.")
+            Toggle("Hold findings below a confidence", isOn: Binding(
+                get: { autopilot.confidenceFloor != nil },
+                set: { on in model.update { $0.autopilot.confidenceFloor = on ? 0.5 : nil } }
+            ))
+            if let floor = autopilot.confidenceFloor {
+                Stepper("Below \(floor.formatted(.number.precision(.fractionLength(2))))", value: Binding(
+                    get: { floor }, set: { value in model.update { $0.autopilot.confidenceFloor = (value * 100).rounded() / 100 } }
+                ), in: 0...1, step: 0.05)
+                .help("Findings that state a confidence below this wait in Ready to Post; the rest are posted. Findings that state none are posted.")
+            }
+            Picker("Permissions", selection: model.binding(\.autopilot.permissions.mode)) {
+                ForEach(PermissionMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            Toggle("Sandbox commands", isOn: model.binding(\.autopilot.permissions.sandbox))
+        } header: {
+            Text("Autopilot")
+        } footer: {
+            Text("A repository turns autopilot on, in Settings → Repositories. Its reviews run in the background and post as you, "
+                + "unless the gate holds them. They never run with looser permissions than a review you start in the same "
+                + "repository: of the two, the tighter applies. A sweep, from Your Move, makes the same reviews at once.")
         }
     }
 }
@@ -94,6 +141,8 @@ private struct NotificationSettings: View {
             Toggle("Review failed", isOn: model.binding(\.notifications.events.reviewFailed))
             Toggle("Findings ready in an interactive session", isOn: model.binding(\.notifications.events.findingsReady))
             Toggle("A fix later in the stack may be gone", isOn: model.binding(\.notifications.events.stackFixLost))
+            Toggle("Autopilot or a sweep posted a review", isOn: model.binding(\.notifications.events.autopilotPosted))
+            Toggle("A review autopilot made waits in Ready to Post", isOn: model.binding(\.notifications.events.autopilotHeld))
         }
     }
 }

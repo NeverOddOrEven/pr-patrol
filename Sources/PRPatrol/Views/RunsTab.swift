@@ -150,6 +150,7 @@ private struct RunRow: View {
                 Text(run.harnessId).bold()
                 Tag(run.agent.rawValue)
                 Tag(run.mode.rawValue)
+                if run.trigger.isAutomatic { Tag(run.trigger.title).help("Started by PR Patrol, not by you.") }
                 Tag(status)
                 if files.harnessEdited { Tag("harness edited").help("The harness has been edited since this run.") }
                 Spacer()

@@ -84,6 +84,24 @@ public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
     public mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
     }
+
+    /// For a row that will post on its own: why it hasn't yet, and that it is tried again (SPEC §11). Nil for a row that
+    /// waits for a click, which says why in its reason.
+    public func mark(timeZone: TimeZone = .current) -> String? {
+        guard retryUntil != nil else { return nil }
+        switch reason {
+        case .pendingReview:
+            return "Waiting for your pending review · posts once it is gone"
+        case .postFailed:
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            formatter.timeZone = timeZone
+            let when = lastTriedAt.map { " at \(formatter.string(from: $0))" } ?? ""
+            return "GitHub didn't answer\(when) · trying again after the next poll"
+        default:
+            return nil
+        }
+    }
 }
 
 /// Whether a held item still fits the pull request.

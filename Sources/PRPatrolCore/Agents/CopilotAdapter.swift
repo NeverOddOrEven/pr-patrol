@@ -135,7 +135,7 @@ public struct CopilotAdapter: AgentAdapter {
         return ["--resume=\(sessionID)"] + Self.terminalMode + (try options(request)) + request.extraArgs
     }
 
-    /// The event schema isn't documented, so this looks only for what it needs, wherever it sits.
+    /// The event schema isn't documented, so the session id and model are taken wherever they sit.
     /// Seen in 1.0.121: `assistant.message` carries the answer in `data.content`, and a denied tool ends in a
     /// failed `tool.execution_complete` whose error starts "Permission to run this tool was denied". Its assisted approval
     /// (`auto`) refuses with "Permission denied because no interactive user response was available" (1.0.122).
@@ -143,21 +143,6 @@ public struct CopilotAdapter: AgentAdapter {
         guard let value = try? JSONSerialization.jsonObject(with: line, options: .fragmentsAllowed) else {
             return String(decoding: line, as: UTF8.self)
         }
-        if let event = value as? [String: Any], let data = event["data"] as? [String: Any] {
-            switch event["type"] as? String {
-            case "assistant.message":
-                if let content = data["content"] as? String, !content.isEmpty { outcome.finalMessage = content }
-            case "tool.execution_complete":
-                let error = (data["error"] as? [String: Any])?["message"] as? String
-                let refusals = ["Permission to run this tool was denied", "Permission denied because no interactive user response"]
-                if data["success"] as? Bool == false, let error, refusals.contains(where: error.hasPrefix) {
-                    outcome.deniedCount += 1
-                }
-            default:
-                break
-            }
-        }
-        var text: [String] = []
         func walk(_ value: Any, key: String) {
             switch value {
             case let object as [String: Any]:
@@ -168,8 +153,8 @@ public struct CopilotAdapter: AgentAdapter {
                 switch key {
                 case "sessionId", "session_id": outcome.sessionID = string
                 case "model": outcome.modelReported = string
+                // The fallback block, wherever the answer carrying it sits.
                 case "content", "text", "message", "result":
-                    text.append(string)
                     if string.contains("prpatrol-findings") { outcome.finalMessage = string }
                 default: break
                 }
@@ -178,6 +163,39 @@ public struct CopilotAdapter: AgentAdapter {
             }
         }
         walk(value, key: "")
-        return text.isEmpty ? nil : text.joined(separator: "\n")
+        guard let event = value as? [String: Any] else { return nil }
+        let data = event["data"] as? [String: Any] ?? [:]
+        // What is shown is what was said and what was done, not the stream: it carries the whole prompt, the loaded
+        // skills and every fragment of every answer too (checked on 1.0.124).
+        switch event["type"] as? String {
+        case "assistant.message":
+            guard let content = data["content"] as? String, !content.isEmpty else { return nil }
+            outcome.finalMessage = content
+            return content
+        case "tool.execution_start":
+            return "▸ " + Self.describe(tool: data["toolName"] as? String ?? "tool", arguments: data["arguments"] as? [String: Any])
+        case "tool.execution_complete":
+            let error = (data["error"] as? [String: Any])?["message"] as? String
+            let refusals = ["Permission to run this tool was denied", "Permission denied because no interactive user response"]
+            if data["success"] as? Bool == false, let error, refusals.contains(where: error.hasPrefix) {
+                outcome.deniedCount += 1
+                return "A command was refused: \(error)"
+            }
+            return data["success"] as? Bool == false ? "✗ " + (error ?? "a tool failed") : nil
+        case "result":
+            let code = event["exitCode"] as? Int ?? 0
+            return code == 0 ? "Finished" : "Finished with exit code \(code)"
+        case "session.start":
+            return "Session started"
+        default:
+            return nil
+        }
+    }
+
+    /// "bash: ls -la", from what the tool was given.
+    static func describe(tool: String, arguments: [String: Any]?) -> String {
+        let detail = (arguments?["command"] ?? arguments?["path"] ?? arguments?["file_path"] ?? arguments?["pattern"] ?? arguments?["description"]) as? String
+        let line = detail?.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init)
+        return tool + (line.map { ": \($0.count > 200 ? String($0.prefix(200)) + "…" : $0)" } ?? "")
     }
 }
