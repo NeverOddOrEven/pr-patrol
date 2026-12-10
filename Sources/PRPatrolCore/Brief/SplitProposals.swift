@@ -76,7 +76,16 @@ public struct SplitProposals: HeldPostKindHandler {
         guard let host = hosts.first(where: { $0.host.caseInsensitiveCompare(loaded.pr.host) == .orderedSame }) else {
             throw HeldPostError("\(loaded.pr.repo) is no longer configured.")
         }
-        _ = try await clients.client(for: host).createIssueComment(await text(loaded), on: loaded.pr.ref)
+        let client = await clients.client(for: host)
+        // A kill between this comment landing and its row being settled would send it again on the next click: GitHub's
+        // copy says whether it is already there. It carries the proposal's marker.
+        let viewer = try await client.viewerLogin()
+        let wanted = Marker(
+            runID: loaded.run.id, findingID: Self.markerID, fingerprint: BriefPosting.fingerprint(loaded.split.prompt, source: Self.markerID)
+        )
+        let comments = try await client.pullRequestDetails([loaded.pr.number], in: loaded.pr.ref.repo).first?.comments ?? []
+        if comments.contains(where: { ThreadRounds.isViewer($0.author, viewer) && Marker.all($0.body).contains(wanted) }) { return }
+        _ = try await client.createIssueComment(await text(loaded), on: loaded.pr.ref)
     }
 
     /// As a run ends: a valid brief that proposes a split replaces any proposal still waiting on the pull request,

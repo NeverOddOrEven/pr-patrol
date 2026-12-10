@@ -51,6 +51,7 @@ struct Services {
         let heldPosts = HeldPosts(state: state, handlers: [
             SplitProposals(paths: paths, state: state, config: configStore, clients: clients),
             ReviewPosts(paths: paths, state: state, config: configStore, posting: posting),
+            ReplyAnswers(paths: paths, state: state, config: configStore, clients: clients),
         ])
         self.heldPosts = heldPosts
         retries = HeldReviewRetries(state: state, heldPosts: heldPosts, posting: posting)

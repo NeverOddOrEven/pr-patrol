@@ -1801,6 +1801,8 @@ public actor RunCoordinator {
         if let run = updated, let pr {
             let brief = sessions[prKey]?.brief?.document
             try? await SplitProposals.runEnded(run, pr: pr, brief: brief, state: state, paths: dependencies.paths, at: endedAt)
+            // The counters and concessions in its findings wait in Ready to Post; one made already isn't made again.
+            _ = try? await AnswerPlanner.sweep(runID: run.id, state: state, paths: dependencies.paths, at: endedAt)
         }
         if nothingToSay, updated?.closedAs == nil {
             _ = try? await state.markReviewed(runID: session.runID, closedAs: .noFindings, status: .finished)

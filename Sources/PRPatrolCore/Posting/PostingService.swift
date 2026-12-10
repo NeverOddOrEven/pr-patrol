@@ -224,7 +224,7 @@ public actor PostingService {
         guard let meta = artifacts.meta, let findings = artifacts.findingsData else {
             throw PostingError.unavailable("This run has no saved findings.")
         }
-        let document = try FindingsParser.parse(findings)
+        let parsed = try FindingsParser.parse(findings)
         let saved = SafeDirectory(artifacts.directory)
         guard let patch = try saved.read("context/diff.patch", limit: RunArtifacts.contextLimit) else {
             throw PostingError.unavailable("This run's saved diff is missing, so nothing can be placed.")
@@ -232,6 +232,8 @@ public actor PostingService {
         let diff = UnifiedDiff.parse(patch)
         let threadData = try saved.read("context/threads.json", limit: 50_000_000) ?? Data("[]".utf8)
         let context = try JSONDecoder().decode([ThreadContext].self, from: threadData)
+        // Only a thread the run was told was waiting takes an answer.
+        let document = parsed.settingAsideAnswers(forThreadsNotIn: Set(context.filter(\.awaitingAnswer).map(\.threadId)))
         let stack = try saved.read("context/stack.json", limit: 10_000_000).flatMap { try? JSONDecoder().decode(StackContext.self, from: $0) }
 
         let client = await clients.client(for: host)

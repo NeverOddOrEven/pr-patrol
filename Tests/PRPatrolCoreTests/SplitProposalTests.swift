@@ -103,6 +103,32 @@ import Testing
         #expect(try await world.held().isEmpty)
     }
 
+    @Test func aProposalThatAlreadyLandedIsNotSentAgainAndTheRowIsSettled() async throws {
+        let world = try await World()
+        try await world.review("split")
+        let item = try await world.waiting()
+        let text = try await world.queue.preview(id: item.id).text
+        // As if the comment landed and PR Patrol was killed before the row was settled.
+        var detail = PullRequestDetail(number: 1)
+        detail.comments = [ThreadComment(id: "IC1", databaseId: 1, author: "me", body: text)]
+        await world.run.github.set(detail: detail)
+        try await world.queue.post(id: item.id)
+        #expect(await world.run.github.issueComments.isEmpty)
+        #expect(try await world.held() == [.posted])
+    }
+
+    @Test func aCommentWithTheSameMarkerFromSomeoneElseDoesNotCount() async throws {
+        let world = try await World()
+        try await world.review("split")
+        let item = try await world.waiting()
+        let text = try await world.queue.preview(id: item.id).text
+        var detail = PullRequestDetail(number: 1)
+        detail.comments = [ThreadComment(id: "IC1", databaseId: 1, author: "someone", body: text)]
+        await world.run.github.set(detail: detail)
+        try await world.queue.post(id: item.id)
+        #expect(await world.run.github.issueComments.count == 1)
+    }
+
     @Test func aFailedPostLeavesItWaiting() async throws {
         let world = try await World()
         try await world.review("split")

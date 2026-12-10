@@ -41,6 +41,10 @@ public struct Triage: Codable, Equatable, Sendable {
     private var basis: [String: ReviewFinding] = [:]
     /// Brief entries left out, by fingerprint, which a rewrite of the brief keeps for the same text.
     public var excludedBrief: Set<String> = []
+    /// Resolve answers as rewritten by hand, by thread id. The answer as drafted is kept beside each, as `basis` keeps a
+    /// finding, so that a run which answers the thread differently doesn't inherit the edit.
+    public var replyEdits: [String: String] = [:]
+    private var replyBasis: [String: String] = [:]
 
     public init(
         excludedFindings: Set<String> = [], excludedResolutions: Set<String> = [], edits: [String: ReviewFinding] = [:],
@@ -53,7 +57,7 @@ public struct Triage: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case excludedFindings, excludedResolutions, edits, basis, excludedBrief
+        case excludedFindings, excludedResolutions, edits, basis, excludedBrief, replyEdits, replyBasis
     }
 
     // Choices saved before brief entries existed are still read.
@@ -64,6 +68,21 @@ public struct Triage: Codable, Equatable, Sendable {
         edits = try values.decode([String: ReviewFinding].self, forKey: .edits)
         basis = try values.decodeIfPresent([String: ReviewFinding].self, forKey: .basis) ?? [:]
         excludedBrief = try values.decodeIfPresent(Set<String>.self, forKey: .excludedBrief) ?? []
+        replyEdits = try values.decodeIfPresent([String: String].self, forKey: .replyEdits) ?? [:]
+        replyBasis = try values.decodeIfPresent([String: String].self, forKey: .replyBasis) ?? [:]
+    }
+
+    /// Rewrites the answer to a thread. `drafted` is the answer as the agent wrote it; an edit that says the same, or
+    /// nothing, goes back to it.
+    public mutating func editReply(thread: String, drafted: String, to text: String?) {
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty, trimmed != drafted {
+            replyEdits[thread] = trimmed
+            replyBasis[thread] = drafted
+        } else {
+            replyEdits[thread] = nil
+            replyBasis[thread] = nil
+        }
     }
 
     /// Applies a choice about a finding, made on it as it was shown. Anything chosen about an
@@ -84,6 +103,13 @@ public struct Triage: Codable, Equatable, Sendable {
             copy.excludedFindings.remove(id)
             copy.edits[id] = nil
             copy.basis[id] = nil
+        }
+        for (thread, drafted) in replyBasis {
+            let now = document.resolutions.first { $0.threadId == thread }?.answer?.reply
+            if now != drafted {
+                copy.replyEdits[thread] = nil
+                copy.replyBasis[thread] = nil
+            }
         }
         return copy
     }
@@ -134,6 +160,9 @@ public struct PlannedReply: Equatable, Sendable, Identifiable {
     public var body: String?
     /// False for a reply that a pull request stacked above deals with it, which leaves the thread open.
     public var resolve = true
+    /// For a resolve answer to someone's reply: what the agent wrote, and whether the user rewrote it.
+    public var drafted: String?
+    public var isEdited = false
 
     public var id: String { threadID }
 }
@@ -376,6 +405,11 @@ public enum PostingPlanner {
                 ignore("not a PR Patrol thread from this run's context")
                 continue
             }
+            if resolution.answer?.verdict == .concede {
+                // Argues with a person under the user's name, so it waits for a click in Ready to Post.
+                ignore("a concession waits for your click in Ready to Post")
+                continue
+            }
             if resolution.status == .fixedLater {
                 guard let number = resolution.number, input.stack?.isAbove(number) == true else {
                     ignore("#\(resolution.number ?? 0) isn't stacked on this pull request")
@@ -399,18 +433,25 @@ public enum PostingPlanner {
                 }
             } else if resolution.status != .fixed {
                 ignore(resolution.status == .stillPresent ? "still present" : "unclear")
-            } else if !input.review.resolveFixed {
+            } else if !input.review.resolveFixed, resolution.answer == nil {
                 ignore("resolveFixed is off")
             } else if thread.isResolved {
                 ignore("already resolved")
             } else if input.triage.excludedResolutions.contains(thread.threadID) {
                 ignore("unchecked")
             } else if let comment = thread.commentID {
+                // An answer to someone's reply stands where the plain evidence would, and can be rewritten by hand.
+                let drafted = resolution.answer?.reply
+                let edited = drafted == nil ? nil : input.triage.replyEdits[thread.threadID]
                 let body = thread.fixedReplyRuns.contains(input.runID) ? nil : CommentRenderer.fixedReply(
-                    sha: input.headSha, evidence: resolution.evidence, footer: footer(input),
+                    sha: input.headSha, evidence: edited ?? drafted ?? resolution.evidence, footer: footer(input),
                     marker: Marker(runID: input.runID, findingID: fixedMarkerID, fingerprint: thread.fingerprint), tally: tally
                 )
-                replies.append(PlannedReply(threadID: thread.threadID, commentID: comment, body: body))
+                // With `resolveFixed` off an answer is still sent, and the thread stays open.
+                var reply = PlannedReply(threadID: thread.threadID, commentID: comment, body: body, resolve: input.review.resolveFixed)
+                reply.drafted = drafted
+                reply.isEdited = edited != nil
+                replies.append(reply)
             } else {
                 ignore("the thread has no comment to reply to")
             }

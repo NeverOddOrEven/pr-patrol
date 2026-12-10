@@ -1,7 +1,8 @@
 #!/bin/bash
 # Stands in for an agent CLI in tests. Behaves like `claude`: interactive unless given -p.
 # `--fake=<mode>` (through extraArgs) picks the behaviour: ok, clean, briefonly (no findings, a claim not found), split,
-# splitsame, splitother, fallback, none, invalid, badbrief, slow, lingers, error.
+# splitsame, splitother, answer-resolve, answer-counter, answer-concede, fallback, none, invalid, badbrief, slow, lingers,
+# error.
 set -eu
 
 case "${1:-}" in
@@ -33,6 +34,12 @@ resolutions='[]'
 if [ -n "$thread" ]; then
     resolutions="[{\"threadId\":\"$thread\",\"status\":\"fixed\",\"evidence\":\"The code changed.\"}]"
 fi
+# The answer modes answer the first thread: `answer-resolve`, `answer-counter` and `answer-concede`.
+case "$mode" in
+answer-resolve) resolutions="[{\"threadId\":\"$thread\",\"status\":\"fixed\",\"evidence\":\"The code changed.\",\"answer\":{\"verdict\":\"resolve\",\"reply\":\"Thanks, that is fixed at the new line.\"}}]" ;;
+answer-counter) resolutions="[{\"threadId\":\"$thread\",\"status\":\"still_present\",\"evidence\":\"Still there.\",\"answer\":{\"verdict\":\"counter\",\"reply\":\"The check is still missing on line 4.\"}}]" ;;
+answer-concede) resolutions="[{\"threadId\":\"$thread\",\"status\":\"unclear\",\"evidence\":\"Upstream guards it.\",\"answer\":{\"verdict\":\"concede\",\"reply\":\"You are right, the guard is upstream.\\nSorry for the noise.\"}}]" ;;
+esac
 file=$(head -1 .prpatrol/context/files.txt | cut -f2)
 quote=$(grep -m1 '^+[^+]' .prpatrol/context/diff.patch | cut -c2- || true)
 findings="{\"schemaVersion\":1,\"summary\":\"Looks mostly fine.\",\"findings\":[{\"id\":\"F1\",\"path\":\"$file\",\"line\":1,\"quote\":\"$quote\",\"severity\":\"high\",\"finding\":\"Something is wrong\",\"problem\":\"p\",\"consequence\":\"c\",\"recommendation\":\"r\",\"category\":\"correctness\"}],\"resolutions\":$resolutions}"
@@ -87,7 +94,7 @@ emit "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"mo
 emit "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Reviewing\"}]}}"
 result="Done."
 case "$mode" in
-ok | badbrief | split | splitsame | splitother) write_findings "$findings" ;;
+ok | badbrief | split | splitsame | splitother | answer-*) write_findings "$findings" ;;
 clean | briefonly) write_findings '{"schemaVersion":1,"summary":"Nothing to report.","findings":[],"resolutions":[]}' ;;
 fallback)
     escaped=${findings//\\/\\\\}

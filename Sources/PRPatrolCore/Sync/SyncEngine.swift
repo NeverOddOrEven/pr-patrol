@@ -361,6 +361,8 @@ public actor SyncEngine {
         }
 
         try await store.commit(pr: record, threads: tracked, seen: seen, events: events, at: now())
+        // An answer waiting for a click is for a thread as it stood: resolved or answered since, it is closed.
+        if let detail { await AnswerPlanner.settle(prKey: ref.key, detail: detail, viewer: viewer, state: store, at: now()) }
         return events
     }
 }

@@ -1,12 +1,15 @@
 import Foundation
 import GRDB
 
-/// What can wait in Ready to Post. Closed-loop rounds add `reply` and `resolution`.
+/// What can wait in Ready to Post. Closed-loop rounds add `reply` here and `resolution` with post-fix answers.
 public enum HeldPostKind: String, Codable, Sendable, CaseIterable {
     /// A proposal to split someone else's pull request into a stack (SPEC §8.5).
     case splitProposal
     /// A run's findings that would have been posted on their own and weren't (SPEC §8.1).
     case review
+    /// An answer to someone's reply to one of PR Patrol's threads: a counter, or a concession (SPEC §8.3). A resolve
+    /// answer isn't one: it goes with its run's resolutions.
+    case reply
 }
 
 /// Why an item waits.
@@ -127,11 +130,22 @@ public struct HeldPostPreview: Equatable, Sendable {
     public var headCheck: HeadCheck
     /// What making the agent's text safe to send changed in it.
     public var safeguards = SafeguardReport()
+    /// For a kind that answers someone: the thread's last comments, to read the answer against.
+    public var context: String?
+    /// For an editable kind: the text as the agent drafted it, and whether the user has rewritten it.
+    public var drafted: String?
+    public var isEdited = false
 
-    public init(text: String, headCheck: HeadCheck, safeguards: SafeguardReport = SafeguardReport()) {
+    public init(
+        text: String, headCheck: HeadCheck, safeguards: SafeguardReport = SafeguardReport(), context: String? = nil,
+        drafted: String? = nil, isEdited: Bool = false
+    ) {
         self.text = text
         self.headCheck = headCheck
         self.safeguards = safeguards
+        self.context = context
+        self.drafted = drafted
+        self.isEdited = isEdited
     }
 }
 
@@ -163,12 +177,23 @@ public protocol HeldPostKindHandler: Sendable {
     /// Tries again an item that posts on its own, as the automatic post that held it would have. Throws, with the new
     /// reason kept on the item, if it still isn't posted. A kind whose items always wait for a click needn't say.
     func retry(_ item: HeldPostRecord) async throws
+    /// Whether the user may rewrite the text before it posts (`HeldPosts.edit`).
+    var isEditable: Bool { get }
+    /// The most an edit may hold, in characters.
+    var editLimit: Int { get }
+    /// After a quit or crash: for an item whose post was cut short, reads GitHub, records which steps landed on the
+    /// item and says so. Sends nothing. Nil when the item wasn't cut short.
+    func recoverInterrupted(_ item: HeldPostRecord) async -> String?
 }
 
 extension HeldPostKindHandler {
     public func retry(_ item: HeldPostRecord) async throws {
         try await post(item, allowMovedHead: false)
     }
+
+    public var isEditable: Bool { false }
+    public var editLimit: Int { ThreadAnswer.replyLimit }
+    public func recoverInterrupted(_ item: HeldPostRecord) async -> String? { nil }
 }
 
 /// Ready to Post: what waits for the user's click, posted each through its kind.
@@ -224,6 +249,29 @@ public actor HeldPosts {
         return try await handler.preview(record)
     }
 
+    /// Keeps the user's version of an item's text, for a kind that can be edited. The draft as first made stays in the
+    /// item, so an edit that says what the draft did, or nothing, goes back to the draft.
+    public func edit(id: Int64, body: String?) async throws {
+        guard !posting.contains(id) else { throw HeldPostError("It is being posted.") }
+        let (record, handler) = try await find(id)
+        guard handler.isEditable else { throw HeldPostError("A \(record.kind.rawValue) item can't be edited.") }
+        let trimmed = body?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, trimmed.count > handler.editLimit {
+            throw HeldPostError("An answer is at most \(handler.editLimit) characters; this one has \(trimmed.count).")
+        }
+        try await state.editHeldPost(id: id, body: trimmed?.isEmpty == false ? trimmed : nil)
+    }
+
+    /// After a quit or crash: finds the posts that were cut short, records what reached GitHub and says what is left for
+    /// a click. Sends nothing. Each is `(item, what to tell the user)`.
+    public func recoverInterrupted() async -> [(item: HeldPostRecord, note: String)] {
+        var found: [(HeldPostRecord, String)] = []
+        for record in (try? await state.heldPosts(status: .waiting)) ?? [] {
+            guard let handler = handlers[record.kind], let note = await handler.recoverInterrupted(record) else { continue }
+            found.append((record, note))
+        }
+        return found
+    }
     public func post(id: Int64, allowMovedHead: Bool = false) async throws {
         guard posting.insert(id).inserted else { throw HeldPostError("It is already being posted.") }
         defer { posting.remove(id) }

@@ -113,6 +113,12 @@ public enum CommentRenderer {
         )
     }
 
+    /// What PR Patrol says to someone who replied to its thread when the code doesn't settle it for them, or when the
+    /// finding was wrong. `reply` is the agent's text, or the user's rewrite of it.
+    public static func answerReply(_ reply: String, footer: String?, marker: Marker, tally: SafeguardTally? = nil) -> String {
+        capped(safe(reply, tally: tally).text, tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n"))
+    }
+
     /// For a PR Patrol thread a pull request stacked above deals with. The thread stays open.
     public static func laterReply(number: Int, evidence: String, footer: String?, marker: Marker, tally: SafeguardTally? = nil) -> String {
         let evidence = safe(evidence, tally: tally).text

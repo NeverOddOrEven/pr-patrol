@@ -870,6 +870,32 @@ Built as planned, with these differences:
 - **`runs.repliesAsked` is written in `stage`** right after the threads are read and before the worktree is prepared.
   An `interrupted` run isn't counted by `answeredUpTo`, so a quit during the prepare asks again at the next run.
 
+### Phase 3 (2026-12-10): answers
+Built as planned, with these differences:
+- **Held-row recovery is `HeldPosts.recoverInterrupted()`**, called by the app's `recoverPosts` right after
+  `PostingService.recoverInterruptedPosts()`, not inside it: the posting service doesn't know the held kinds. Each
+  handler says what its own cut-short rows look like (`HeldPostKindHandler.recoverInterrupted`, nil by default).
+- **The protocol gained three members with defaults**: `isEditable`, `editLimit` and `recoverInterrupted`, besides
+  `HeldPostPreview.context`, `drafted` and `isEdited`. `splitProposal` and `review` are untouched.
+- **Rows keep what a post did in `payload.attempt`** (steps planned, steps done, ended), written with a statement that
+  leaves the row's status alone (`StateStore.updateHeldPost`), since a poll may settle the row meanwhile. The row's
+  `detail` says what landed ("Replied; not resolved yet, not dismissed yet").
+- **The answer's marker is `run=<run> id=answer fp=<thread id>`.** The read-back looks for it among the user's comments in
+  the thread and sends nothing when it is there. Resolving is skipped when the thread is already resolved.
+- **A concession of any status** (`concede` takes any) is left out of the run's plan with the reason "a concession waits
+  for your click", so a `fixed` status never turns it into a "Fixed in" reply.
+- **`resolveFixed` off**: a resolve answer's reply posts and the thread stays open, as Decided 4 says. A plain
+  `fixed` resolution without an answer is still ignored, as before.
+- **The life cycle runs at every poll** (`AnswerPlanner.settle`, from `SyncEngine.process`): a waiting item is closed
+  when its thread is gone or resolved, or the user's own comment is the last of the thread. Superseding is at the sweep:
+  an item for a newer reply replaces the waiting one, and a run older than the newest run's item makes none.
+- **The split-proposal read-back reads GitHub again** (the pull request's conversation comments, by marker) at the
+  click, not the comments stored after a poll: the click is rare and the stored copy can be a poll old.
+- **Not done here**: the poll after a post (the app's `syncAfterChange` does it, as for any held post), the Edit and
+  context in the interface (Phase 7), and the `resolution` kind (Phase 6).
+- **A run's counters and concessions are told about** as held reviews are: an automatic run that made some announces
+  them under `autopilotHeld`.
+
 ## Phases
 1. **Plan, spec and verification.**
    - Confirm the numbers (How to start the build).

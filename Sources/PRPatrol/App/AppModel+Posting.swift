@@ -46,6 +46,16 @@ extension AppModel {
                     }
                 }
             }
+            // Counters and concessions always wait for a click, whatever happened to the rest.
+            let answers = ((try? await services.state.heldPosts(prKey: snapshot.prKey, kind: .reply)) ?? [])
+                .filter { $0.runId == snapshot.runID && $0.status == .waiting }
+            if !answers.isEmpty {
+                await self?.loadHeldPosts()
+                if automatic {
+                    let summary = answers.count == 1 ? "An answer to a reply waits for you." : "\(answers.count) answers to replies wait for you."
+                    await self?.announceAutopilot(PatrolEvent(.autopilotHeld, summary: summary), prKey: snapshot.prKey)
+                }
+            }
         }
     }
 
@@ -86,6 +96,7 @@ extension AppModel {
     func recoverPosts() async {
         guard let services else { return }
         let found = await services.posting.recoverInterruptedPosts()
+        await recoverAnswers(services)
         guard !found.isEmpty else { return }
         for item in found {
             await services.logger.log(.warning, "\(item.runID): \(item.note)")
@@ -95,6 +106,18 @@ extension AppModel {
         runsRevision += 1
         await reload()
         for item in found where posts[item.runID]?.preview != nil { loadPreview(item.runID) }
+    }
+
+    /// After the run journal: a held answer's post was cut short the same way, and nothing is sent either way. Then the
+    /// answers a kill kept from being made are made from their runs' findings.
+    private func recoverAnswers(_ services: Services) async {
+        for (item, note) in await services.heldPosts.recoverInterrupted() {
+            await services.logger.log(.warning, "\(item.prKey): \(note)")
+            heldNotice = note
+        }
+        let made = await AnswerPlanner.sweepAll(state: services.state, paths: services.paths, at: Date())
+        if made > 0 { await services.logger.log(.info, "Made \(made) held answers from earlier reviews.") }
+        await loadHeldPosts()
     }
 
     private func settled(_ runID: String, prKey: String, note text: String) async {
