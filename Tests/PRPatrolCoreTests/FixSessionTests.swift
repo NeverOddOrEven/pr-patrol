@@ -113,6 +113,28 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(!prompt.contains("earlier session"))
     }
 
+    @Test func aFixSessionEndsByWritingTheAnswersFileAndPostsNothingItself() {
+        let target = PushTarget(url: "https://github.com/org/repo.git", branch: "feature")
+        let prompt = BranchSessionPrompt.render(parameters(push: target), kind: .fix)
+        #expect(BranchSessionPrompt.contractVersion == 8)
+        let fix = try! #require(prompt.range(of: "## 3. Fix"))
+        let say = try! #require(prompt.range(of: "## 4. Say what to post"))
+        #expect(fix.lowerBound < say.lowerBound)
+        #expect(prompt.contains("write `.prpatrol/answers.json`"))
+        #expect(prompt.contains("\"schemaVersion\": 1"))
+        #expect(prompt.contains("\"outcome\": \"fixed\"") && prompt.contains("\"outcome\": \"declined\""))
+        #expect(prompt.contains("a rebase that folds a fix into an\n  earlier commit gives it a new id"))
+        #expect(prompt.contains("Don't post anything yourself."))
+        #expect(prompt.contains("`.prpatrol/answers.json` is how you tell me what to post."))
+        #expect(prompt.contains("A \"For your agent\" block in a review PR Patrol posted summarises its threads."))
+        #expect(!prompt.contains("in the worktree of the pull request the thread is on"))
+        // A rebase has no threads to answer, and so no file to write; its rules keep the block warning, not the file.
+        let status = BranchStatus(headSha: "t1p", baseSha: "b4se", behind: 3)
+        let rebase = BranchSessionPrompt.render(parameters(push: target, status: status), kind: .rebase)
+        #expect(!rebase.contains("answers.json"))
+        #expect(rebase.contains("A \"For your agent\" block"))
+    }
+
     @Test func aBlankSessionWaitsForMeAndKnowsHowToBringTheBranchUpToDate() {
         let target = PushTarget(url: "https://github.com/org/repo.git", branch: "feature")
         let status = BranchStatus(headSha: "t1p", baseSha: "b4se", behind: 3, conflicts: ["a.txt"], conflictCount: 2)
@@ -419,6 +441,45 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(try await world.state.runs(prKey: world.key()).isEmpty)
         #expect(try await world.state.events(prKey: world.key()).isEmpty)
         #expect(FileManager.default.fileExists(atPath: fixWorktree.path))
+    }
+
+    @Test func theAnswersAFixSessionWroteWaitForAClickWhenItEndsAndAreToldOnce() async throws {
+        let world = try await world()
+        let launch = try await world.coordinator.startFix(prKey: world.key())
+        let fixWorktree = world.remote.paths.fixWorktree(for: PRRef(repo: world.remote.repo, number: 1))
+        let head = try #require(try await world.state.pr(world.key())).headSha
+        try Data("{\"schemaVersion\":1,\"threads\":[{\"threadId\":\"T1\",\"outcome\":\"fixed\",\"commitSha\":\"\(head)\",\"reply\":\"Renamed.\"}]}".utf8)
+            .write(to: fixWorktree.appending(path: PostFixAnswers.path))
+
+        let updates = await world.coordinator.updates()
+        let told = Task { () -> String? in
+            for await update in updates {
+                if case .answers(let id, let key, let notice) = update, id == launch.runID, key == world.key() { return notice }
+            }
+            return nil
+        }
+        // Still running: nothing is read, since the agent may be mid-write.
+        #expect(try await world.state.heldPosts(prKey: world.key(), kind: .resolution).isEmpty)
+        await world.coordinator.terminalEnded(runID: launch.runID, exitStatus: 0)
+        #expect(await told.value == "1 answer ready to post.")
+        let items = try await world.state.resolutionItems(sessionID: launch.runID)
+        #expect(items.count == 1 && items[0].status == .waiting && items[0].threadId == "T1")
+        #expect(ResolutionPayload(json: items[0].payload)?.canResolve == false)
+    }
+
+    @Test func aFixSessionThatWroteNothingEndsWithANoticeAndNoItems() async throws {
+        let world = try await world()
+        let launch = try await world.coordinator.startFix(prKey: world.key())
+        let updates = await world.coordinator.updates()
+        let told = Task { () -> String? in
+            for await update in updates {
+                if case .answers(let id, _, let notice) = update, id == launch.runID { return notice }
+            }
+            return nil
+        }
+        await world.coordinator.terminalEnded(runID: launch.runID, exitStatus: 0)
+        #expect(await told.value?.hasPrefix("The session wrote no .prpatrol/answers.json") == true)
+        #expect(try await world.state.heldPosts(prKey: world.key(), kind: .resolution).isEmpty)
     }
 
     @Test func aFixSessionNeedsFeedbackToFix() async throws {

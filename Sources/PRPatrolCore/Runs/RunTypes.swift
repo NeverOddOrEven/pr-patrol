@@ -331,6 +331,8 @@ public enum RunUpdate: Sendable {
     case event(prKey: String, PatrolEvent)
     /// Progress from a headless run.
     case output(runID: String, text: String)
+    /// A fix session ended and its answers file was read: what it made, or why nothing is ready to post.
+    case answers(runID: String, prKey: String, notice: String)
 }
 
 public struct RunError: LocalizedError, Equatable {

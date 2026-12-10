@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// What can wait in Ready to Post. Closed-loop rounds add `reply` here and `resolution` with post-fix answers.
+/// What can wait in Ready to Post.
 public enum HeldPostKind: String, Codable, Sendable, CaseIterable {
     /// A proposal to split someone else's pull request into a stack (SPEC §8.5).
     case splitProposal
@@ -10,6 +10,8 @@ public enum HeldPostKind: String, Codable, Sendable, CaseIterable {
     /// An answer to someone's reply to one of PR Patrol's threads: a counter, or a concession (SPEC §8.3). A resolve
     /// answer isn't one: it goes with its run's resolutions.
     case reply
+    /// A fix session's answer to a thread: what it did about it, and the commit (SPEC §8.3).
+    case resolution
 }
 
 /// Why an item waits.

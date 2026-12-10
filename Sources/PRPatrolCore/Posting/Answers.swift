@@ -156,17 +156,28 @@ public enum AnswerPlanner {
     }
 
     /// Closes the waiting items of a pull request whose thread has moved on: resolved by anyone, gone, or answered by the
-    /// user by hand. Read from the pull request as a poll saw it.
+    /// user by hand. Read from the pull request as a poll saw it. This covers counters and concessions and a fix session's
+    /// answers alike.
     public static func settle(prKey: String, detail: PullRequestDetail, viewer: String, state: StateStore, at date: Date) async {
-        for item in (try? await state.waitingHeldPosts(kind: .reply)) ?? [] where item.prKey == prKey {
-            guard let threadID = item.threadId else { continue }
-            guard let thread = detail.threads.first(where: { $0.id == threadID }), !thread.isResolved else {
-                _ = try? await state.settleHeldPost(id: item.id ?? 0, as: .closed, at: date)
-                continue
-            }
-            // A comment of the user's after the reply it answers was typed by hand: the item isn't posted yet.
-            if let last = thread.comments.last(where: { !$0.isBot }), ThreadRounds.isViewer(last.author, viewer) {
-                _ = try? await state.settleHeldPost(id: item.id ?? 0, as: .closed, at: date)
+        for kind in [HeldPostKind.reply, .resolution] {
+            for item in (try? await state.waitingHeldPosts(kind: kind)) ?? [] where item.prKey == prKey {
+                guard let threadID = item.threadId, let id = item.id else { continue }
+                guard let thread = detail.threads.first(where: { $0.id == threadID }), !thread.isResolved else {
+                    _ = try? await state.settleHeldPost(id: id, as: .closed, at: date)
+                    continue
+                }
+                guard let last = thread.comments.last(where: { !$0.isBot }), ThreadRounds.isViewer(last.author, viewer) else { continue }
+                // What this item itself sent, when a post was cut short after the reply: the rest is still to do.
+                let own = kind == .reply
+                    ? item.runId.map { Marker(runID: $0, findingID: ReplyAnswers.markerID, fingerprint: threadID) }
+                    : ResolutionPayload(json: item.payload).map {
+                        Marker(runID: $0.sessionID, findingID: ResolutionAnswers.markerID, fingerprint: threadID)
+                    }
+                if let own, Marker.all(last.body).contains(own) { continue }
+                // A fix session answers a thread that may well end with the user's own comment, such as PR Patrol's
+                // finding with no reply: only one written since the item was made was typed by hand.
+                if kind == .resolution, last.createdAt <= item.createdAt { continue }
+                _ = try? await state.settleHeldPost(id: id, as: .closed, at: date)
             }
         }
     }

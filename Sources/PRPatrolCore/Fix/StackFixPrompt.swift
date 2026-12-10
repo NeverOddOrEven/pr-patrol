@@ -133,6 +133,10 @@ public enum StackFixPrompt {
         - Then tell me, pull request by pull request and item by item, what you did and what is left, including the
           items a pull request above already deals with, so I can answer the threads.
 
+        ## 5. Say what to post
+
+        \(BranchSessionPrompt.answersStep(each: "each pull request"))
+
         """
     }
 
@@ -163,7 +167,7 @@ public enum StackFixPrompt {
 
         \(BranchSessionPrompt.checkoutRules(here: "in these worktrees", folder: "them"))
 
-        \(BranchSessionPrompt.rules)
+        \(BranchSessionPrompt.rules(answers: true))
         """
     }
 }

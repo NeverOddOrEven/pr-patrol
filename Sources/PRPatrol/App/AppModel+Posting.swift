@@ -117,6 +117,8 @@ extension AppModel {
         }
         let made = await AnswerPlanner.sweepAll(state: services.state, paths: services.paths, at: Date())
         if made > 0 { await services.logger.log(.info, "Made \(made) held answers from earlier reviews.") }
+        let fixed = await PostFixAnswers.sweepAll(state: services.state, paths: services.paths, at: Date())
+        if fixed > 0 { await services.logger.log(.info, "Made \(fixed) held answers from earlier fix sessions.") }
         await loadHeldPosts()
     }
 

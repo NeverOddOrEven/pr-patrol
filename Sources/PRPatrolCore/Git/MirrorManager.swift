@@ -204,6 +204,21 @@ public actor MirrorManager {
         }
     }
 
+    /// Whether `commit` (a full or abbreviated id) is in the history of `head`, which is to say pushed to the pull request.
+    /// False for one the mirror doesn't have, or an abbreviation that names more than one.
+    public func contains(_ commit: String, in head: String, repo: RepoRef) async -> Bool {
+        guard commit.wholeMatch(of: /[0-9a-fA-F]{7,64}/) != nil, head.wholeMatch(of: /[0-9a-f]{40,64}/) != nil else { return false }
+        do {
+            return try await exclusively(repo) { [self] in
+                try await restoreConfiguration(of: repo)
+                _ = try await git.run(["--git-dir", paths.mirror(for: repo).path, "merge-base", "--is-ancestor", commit, head])
+                return true
+            }
+        } catch {
+            return false
+        }
+    }
+
     static let lineLimit = 10_000_000
 
     /// The lines of a file at a commit, or nil if there is no such file there.

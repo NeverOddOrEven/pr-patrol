@@ -78,6 +78,10 @@ struct BranchSessionRow: View {
             if session.prKeys.count > 1 {
                 Text("Held \(numbers) too.").font(.caption).foregroundStyle(.secondary)
             }
+            if answersReady > 0 {
+                Text("\(answersReady) \(answersReady == 1 ? "answer" : "answers") ready to post")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 if isActive {
                     Button("Show") { model.detailTab = .terminal }
@@ -95,6 +99,11 @@ struct BranchSessionRow: View {
             .buttonStyle(.link)
         }
         .padding(.vertical, 4)
+    }
+
+    /// Answers this session wrote that wait in Ready to Post.
+    private var answersReady: Int {
+        model.heldItems.count { $0.record.kind == .resolution && ResolutionPayload(json: $0.record.payload)?.sessionID == session.id }
     }
 
     private var status: String {

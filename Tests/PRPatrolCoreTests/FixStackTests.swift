@@ -41,6 +41,12 @@ private func openThread(_ id: String, _ body: String) -> ReviewThread {
         #expect(prompt.contains("git push --force-with-lease='refs/heads/pr-13:h13' 'https://github.com/org/repo.git' 'HEAD:refs/heads/pr-13'"))
         #expect(prompt.contains("Its merge base with the base\n  branch is `m13`."))
         #expect(prompt.contains("## Rules"))
+        // Each pull request's answers go in its own worktree, after the fixes.
+        let say = try! #require(prompt.range(of: "## 5. Say what to post"))
+        #expect(fix.lowerBound < say.lowerBound)
+        #expect(prompt.contains("write `.prpatrol/answers.json`"))
+        #expect(prompt.contains("in the worktree of the pull request the thread is on"))
+        #expect(prompt.contains("`.prpatrol/answers.json` is how you tell me what to post."))
         #expect(BranchSessionPrompt.path(for: .fixStack) == ".prpatrol/fix-stack.md")
         #expect(SessionKind.of(runID: "fixstack-1") == .fixStack)
         #expect(SessionKind.of(runID: "fix-1") == .fix)

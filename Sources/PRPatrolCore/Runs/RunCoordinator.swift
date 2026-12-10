@@ -1707,6 +1707,11 @@ public actor RunCoordinator {
             let held = sessions.values.filter { $0.runID == runID }.map(\.prKey)
             try? await state.endBranchSession(runID, at: dependencies.now(), exitStatus: exitStatus.map(Int.init))
             release(runID)
+            // The agent's answers to the threads, written as the session's last step, wait for the user's click.
+            if let ended = try? await state.branchSession(runID), ended.kind == .fix || ended.kind == .fixStack {
+                let result = await PostFixAnswers.sweep(session: ended, state: state, paths: dependencies.paths, at: dependencies.now())
+                emit(.answers(runID: runID, prKey: ended.prKey, notice: PostFixAnswers.notice(result)))
+            }
             for key in held { await cleanUpIfClosed(key) }
             emit(.changed)
             return

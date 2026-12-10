@@ -75,4 +75,73 @@ extension StateStore {
             return db.changesCount > 0
         }
     }
+
+    // MARK: Post-fix answers
+
+    /// Fix and Fix Stack sessions of any pull request, newest first.
+    public func branchSessions(kinds: Set<SessionKind>) throws -> [BranchSessionRecord] {
+        try database.read { db in
+            try BranchSessionRecord.order(Column("startedAt").desc, Column("id").desc).fetchAll(db)
+        }.filter { kinds.contains($0.kind) }
+    }
+
+    /// The sessions that held a pull request, whichever it was shown on: a Fix Stack session holds each of its pull
+    /// requests but belongs to the lowest.
+    public func branchSessions(holding prKey: String) throws -> [BranchSessionRecord] {
+        try database.read { db in
+            try BranchSessionRecord.order(Column("startedAt").desc, Column("id").desc).fetchAll(db)
+        }.filter { $0.prKey == prKey || $0.prKeys.contains(prKey) }
+    }
+
+    /// Makes the item for a fix session's answer to a thread, unless it would only say again what the session already
+    /// said there. Returns nil when it made none.
+    /// - An item of the same session still waiting with a different answer is superseded: the session was continued and
+    ///   wrote its file again. One already posted, or one the user closed with the same answer, is left as it is.
+    /// - A waiting item of an older session, or a waiting counter or concession, is superseded too. A newer session's item
+    ///   for the thread stands, and this makes none.
+    public func insertResolution(_ item: HeldPostRecord, sessionStartedAt: Date, at date: Date) throws -> HeldPostRecord? {
+        guard let threadId = item.threadId, let new = ResolutionPayload(json: item.payload) else { return nil }
+        return try database.write { db in
+            let existing = try HeldPostRecord
+                .filter(Column("prKey") == item.prKey && Column("threadId") == threadId)
+                .fetchAll(db)
+            var supersede: [Int64] = []
+            for other in existing {
+                guard let otherID = other.id else { continue }
+                switch other.kind {
+                case .resolution:
+                    guard let old = ResolutionPayload(json: other.payload) else { continue }
+                    if old.sessionID == new.sessionID {
+                        if other.status == .posted { return nil }
+                        if old.saysTheSame(as: new), other.status != .superseded { return nil }
+                        if other.status == .waiting { supersede.append(otherID) }
+                    } else if other.status == .waiting {
+                        let started = try BranchSessionRecord.fetchOne(db, key: old.sessionID)?.startedAt ?? .distantPast
+                        if started > sessionStartedAt { return nil }
+                        supersede.append(otherID)
+                    }
+                case .reply:
+                    if other.status == .waiting { supersede.append(otherID) }
+                default:
+                    continue
+                }
+            }
+            for id in supersede {
+                try db.execute(
+                    sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE id = ?",
+                    arguments: [HeldPostStatus.superseded.rawValue, date, id]
+                )
+            }
+            var record = item
+            try record.insert(db)
+            return record
+        }
+    }
+
+    /// The `resolution` items a session made, oldest first, whatever became of them.
+    public func resolutionItems(sessionID: String) throws -> [HeldPostRecord] {
+        try database.read { db in
+            try HeldPostRecord.filter(Column("kind") == HeldPostKind.resolution.rawValue).order(Column("createdAt"), Column("id")).fetchAll(db)
+        }.filter { ResolutionPayload(json: $0.payload)?.sessionID == sessionID }
+    }
 }

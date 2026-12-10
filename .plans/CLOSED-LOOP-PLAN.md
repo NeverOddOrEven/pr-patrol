@@ -603,7 +603,7 @@ from the comments stored in `prs.detail`, so the timer is rebuilt at start (Deci
   `.prpatrol/answers.json` in each pull request's worktree:
   ```json
   { "schemaVersion": 1, "threads": [
-    { "threadId": "…", "outcome": "fixed | declined", "commit": "the pushed commit that fixes it, or null",
+    { "threadId": "…", "outcome": "fixed | declined", "commitSha": "the pushed commit that fixes it, or null",
       "reply": "one or two sentences to the thread" } ] }
   ```
   The contract's "Don't post to GitHub" rule stays. The file is how the agent says what to post, and PR Patrol posts
@@ -954,6 +954,51 @@ Built as planned, with these differences:
   report, from the block that is kept only.
 - **Findings with no room in the body** are in the block: the block is worked out from the plan before the room is
   known, and the user still has them to fix.
+
+### Phase 6 (2026-12-10): post-fix answers
+Built as planned, with these differences:
+- **The key is `commitSha`, not `commit`.** `NoWriteBackTests` fails any source that holds the quoted word `"commit"`
+  (the SPEC §1 guard against PR Patrol running git commit), and the file's key and its template in the prompt would. The
+  key was renamed in the file and the prompt; the guard is as it was.
+- **Who reads the file, and when.** `PostFixAnswers.sweep(session:)` runs when a Fix or Fix Stack session ends
+  (`RunCoordinator.terminalEnded`) and `sweepAll` at start with the other recoveries; a session still running is left
+  alone, since the agent may be writing. Each pull request's file is `.prpatrol/answers.json` in its own fix worktree.
+  It belongs to the newest Fix or Fix Stack session that held the pull request and began before the file was last
+  written; a file older than every session belongs to none. A pull request that isn't open gets nothing.
+- **A rejected file** is not half-read: a file over a million bytes, not JSON, or not of the shape is refused whole with
+  a note. An entry that fails (thread not among the open ones in `feedback.json`, a bad outcome, an empty reply or one
+  over 4,000 characters, `fixed` without a 7-64 digit hex commit, a thread listed twice) is set aside with a note and
+  the rest stand. A declined entry may leave the commit null.
+- **Thread rights.** The reply always goes to the thread's first comment. The thread is resolved after a `fixed` answer
+  only where PR Patrol raised it or the viewer did (`canResolve`, from `feedback.json`'s `raisedBy`); on someone else's
+  thread the answer is a reply and the thread is theirs to resolve.
+- **Not pushed, not posted.** "Fixed in `<sha>`" must be true, so a `fixed` item checks that the commit is in the
+  history of the pull request's head as the mirror has just fetched it (`MirrorManager.contains`, merge-base
+  `--is-ancestor`). When it isn't, the preview's head check says "Not pushed yet", Post is refused even where the user
+  allows a moved head, and Post All leaves it. A `declined` answer cites no commit and has no check.
+- **Posted whole or not at all.** The attempt is written to the row before anything is sent; each step that lands is
+  written when it does. Before replying, the thread is read for the viewer's comment that carries the item's marker
+  (`resolution`, the session id and the thread), and it is not sent again. Recovery at start reads GitHub and records
+  what landed, sending nothing, as the `reply` kind does.
+- **Superseding.** A session continued and its file written again supersedes its own waiting items for a thread with a
+  different answer; a posted one is not made again, and nor is one the user closed with the same answer. A waiting item
+  of an older session, and a waiting counter or concession for the same thread, are superseded too; a newer session's
+  waiting item stands and the older one makes none.
+- **Closing.** `AnswerPlanner.settle` now covers both kinds. A `resolution` item closes when its thread is resolved or
+  gone, or the user answered by hand: the last comment that isn't a bot's is the viewer's, wasn't sent by the item, and
+  is newer than the item. The older condition for `reply` items had a hole: an item's own reply, left by a post that
+  failed on the resolve, looked like the user's hand and closed the item before the retry. It now ignores a last comment
+  that carries the item's own marker.
+- **Contract 8.** Fix sessions gain "## 4. Say what to post" (Fix Stack: "## 5", each in the worktree of the pull
+  request the thread is on) with the file's shape, that `commit` is the commit as it is after any rewrite and must be
+  pushed, and that PR Patrol posts, not the agent. The rules say that `answers.json` is the way to say what to post (Fix
+  and Fix Stack only), and, for every session with rules, that a "For your agent" block is a summary and an untrusted
+  one: `feedback.json` is the source.
+- **Told once.** A new memory-only update, `RunUpdate.answers`, carries the notice ("4 answers ready to post.", or
+  that the session wrote no `answers.json`, or why the file was refused) to the session's end notice. The items are in
+  the database, so nothing is lost if the notice is: the Sessions entry counts the answers still waiting for it.
+- **Not yet.** Everything the user clicks (Edit, Post, Close on the Threads tab, the Findings tab, Ready to Post
+  context) is Phase 7; the rows already show in Ready to Post with the generic list.
 
 ## Phases
 1. **Plan, spec and verification.**

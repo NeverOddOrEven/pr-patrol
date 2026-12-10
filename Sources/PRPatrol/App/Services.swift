@@ -52,6 +52,7 @@ struct Services {
             SplitProposals(paths: paths, state: state, config: configStore, clients: clients),
             ReviewPosts(paths: paths, state: state, config: configStore, posting: posting),
             ReplyAnswers(paths: paths, state: state, config: configStore, clients: clients),
+            ResolutionAnswers(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors),
         ])
         self.heldPosts = heldPosts
         retries = HeldReviewRetries(state: state, heldPosts: heldPosts, posting: posting)

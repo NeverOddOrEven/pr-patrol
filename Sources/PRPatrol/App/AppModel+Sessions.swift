@@ -74,6 +74,9 @@ extension AppModel {
                     notify(event, prKey: prKey)
                 case .output(let runID, let text):
                     appendOutput(text, runID: runID)
+                case .answers(_, _, let notice):
+                    sessionNotice = notice
+                    await loadHeldPosts()
                 }
             }
         })
