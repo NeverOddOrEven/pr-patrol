@@ -227,6 +227,8 @@ public struct PostingInput: Sendable {
     /// For an automatic post: findings that state a confidence below this are left out, and the rest go. A finding that
     /// states none is posted, since nothing says it is doubtful.
     public var confidenceFloor: Double?
+    /// What the "For your agent" block in the review body is made from. Nil where none is written.
+    public var fixBrief: FixBriefInput?
 
     public init(
         runID: String, headSha: String, agent: AgentKind = .claude, model: String? = nil, document: FindingsDocument,
@@ -303,6 +305,7 @@ public enum PostingPlanner {
         }
 
         let (replies, ignored) = resolutions(input, tally)
+        let fixItems = fixBriefItems(planned, replies: replies, input)
         let brief = (input.brief.map(BriefPosting.entries) ?? []).map { entry in
             var entry = entry
             if input.postedBrief.contains(entry.fingerprint) {
@@ -322,8 +325,8 @@ public enum PostingPlanner {
             return plan
         }
         // The fallback says the same in other places, so only the review itself is counted.
-        let review = request(planned, brief, input, inline: true, tally: tally)
-        let fallback = planned.contains { $0.placement == .inline } ? request(planned, brief, input, inline: false) : nil
+        let review = request(planned, brief, input, fixItems: fixItems, inline: true, tally: tally)
+        let fallback = planned.contains { $0.placement == .inline } ? request(planned, brief, input, fixItems: fixItems, inline: false) : nil
         var plan = PostingPlan(
             findings: markingOmitted(planned, from: review), review: review, fallback: fallback,
             replies: replies, ignored: ignored, brief: markingOmitted(brief, from: review, runID: input.runID)
@@ -483,9 +486,32 @@ public enum PostingPlanner {
     static let mismatchHeading = "Description vs. code"
     static let questionsHeading = "Questions for the author"
 
+    /// What the "For your agent" block lists: what this review posts, which is what the user's choices left of the run's
+    /// findings, and PR Patrol's earlier open threads that this run isn't answering. Most severe first, and this review's
+    /// own findings before an earlier thread of the same severity.
+    static func fixBriefItems(_ planned: [PlannedFinding], replies: [PlannedReply], _ input: PostingInput) -> [FixBriefItem] {
+        guard let source = input.fixBrief else { return [] }
+        var items: [FixBriefItem] = []
+        for item in planned {
+            switch item.placement {
+            // Not posted, or fixed in a pull request stacked above this one.
+            case .skipped, .body(.laterInStack): continue
+            default: break
+            }
+            let finding = item.finding
+            items.append(FixBriefItem(
+                location: "\(finding.path):\(item.line)", severity: finding.severity, finding: finding.finding,
+                recommendation: finding.recommendation, suggestion: finding.suggestion, check: finding.check
+            ))
+        }
+        let answered = Set(replies.map(\.threadID))
+        items += source.earlier.filter { !answered.contains($0.threadID) }.map(\.item)
+        return items.enumerated().sorted { (rank($0.element.severity), $0.offset) < (rank($1.element.severity), $1.offset) }.map(\.element)
+    }
+
     private static func request(
-        _ planned: [PlannedFinding], _ brief: [PlannedBriefEntry], _ input: PostingInput, inline: Bool,
-        tally: SafeguardTally? = nil
+        _ planned: [PlannedFinding], _ brief: [PlannedBriefEntry], _ input: PostingInput, fixItems: [FixBriefItem] = [],
+        inline: Bool, tally: SafeguardTally? = nil
     ) -> ReviewRequest {
         func marker(_ item: PlannedFinding) -> Marker {
             Marker(runID: input.runID, findingID: item.finding.id, fingerprint: item.fingerprint)
@@ -535,7 +561,10 @@ public enum PostingPlanner {
         let body = CommentRenderer.body(
             summary: input.document.summary, sections: sections, footer: footer(input),
             marker: Marker(runID: input.runID, findingID: summaryMarkerID, fingerprint: ""),
-            folded: [heading(.laterInStack, input)], tally: tally
+            folded: [heading(.laterInStack, input)], tally: tally,
+            fixBrief: input.fixBrief.map { source in
+                { room in CommentRenderer.fixBrief(fixItems, pullRequest: source.pullRequest, branch: source.branch, room: room, tally: tally) }
+            }
         )
         return ReviewRequest(commitID: input.headSha, body: body, event: input.event, comments: comments)
     }

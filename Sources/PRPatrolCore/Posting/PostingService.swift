@@ -315,6 +315,18 @@ public actor PostingService {
             dismissals: Set(try await state.activeDismissals(prKey: pr.key).map(\.fingerprint)), stack: stack
         )
         input.brief = brief
+        // Not on the user's own pull request, where they are the author, nor on a re-check, which replies and resolves.
+        if !pr.isMine, run.harnessId != HarnessTemplate.recheckID {
+            input.fixBrief = FixBriefInput(
+                pullRequest: "\(pr.repo)#\(pr.number)", branch: pr.headRef,
+                earlier: context.filter { $0.origin == .prpatrol && $0.findingId != nil && !$0.isResolved }.compactMap { thread in
+                    let link = detail.threads.first { $0.id == thread.threadId }?.comments.first?.url
+                    let severity = records.first { $0.threadId == thread.threadId }?.severity
+                    return FixBriefItem.earlier(thread, link: link.flatMap { $0.isEmpty ? nil : $0 }, severity: severity)
+                        .map { FixBriefInput.Earlier(threadID: thread.threadId, item: $0) }
+                }
+            )
+        }
         // Any run's: what one review said, the next needn't say again.
         input.postedBrief = BriefPosting.posted(in: detail.reviews.filter { $0.author.caseInsensitiveCompare(viewer) == .orderedSame }.map(\.body))
         return Gathered(

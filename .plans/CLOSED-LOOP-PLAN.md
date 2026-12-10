@@ -927,6 +927,34 @@ Built as planned, with these differences:
   is labelled `recheck` in the report: it only names the harness.
 - **The Autopilot entry** says "Answers in" for a follow-up. The rest of the interface is Phase 7.
 
+
+### Phase 5 (2026-12-10): fix brief
+Built as planned, with these differences:
+- **Where it lives.** `Posting/FixBrief.swift` holds the item and input types and `CommentRenderer.fixBrief`.
+  `CommentRenderer.body` takes a closure that it asks last, after its "N more entries didn't fit here" note, with the
+  room left in bytes, so the block can't push an entry out or be counted among the entries. `fenced` became internal
+  for it. `PostingInput.fixBrief` is nil where no block is written, and carries the pull request, the branch and the
+  earlier open threads where one is.
+- **Room.** The most it may take is the smaller of the room left and a third of `bodyLimit`. It starts with all items,
+  most severe first (this review's own findings before an earlier thread of the same severity), and drops the least
+  severe until it fits; it is left out when fewer than three would (or all, if there are fewer than three). The note
+  "N more lower-severity items were left out here" is inside the block. A single item's fields are clipped (finding
+  400 characters, recommendation 1,200, suggestion 2,000, check 500) so that none fills the block.
+- **What is in it.** Every planned finding that is posted: not skipped (triaged out, below the confidence floor,
+  duplicate, already posted) and not "addressed later in the stack", with triage edits applied since the plan holds
+  the edited finding. Then PR Patrol's open threads from `threads.json` as the run saw it, minus any thread this run's
+  plan replies to, whatever the reply (fixed, addressed above, or an answer posted with `resolveFixed` off).
+- **Earlier threads** have no stored `check` or suggestion; their title and recommendation are read from the comment
+  the thread began with, the severity from the finding's row (`findings.threadId`) or else the headline, the link from
+  the stored pull request. A thread no longer on GitHub is listed without a link.
+- **Not on** the user's own pull requests, and not on a run of the Re-check harness (`HarnessTemplate.recheckID`, so
+  follow-ups too). A custom harness that re-checks still gets one.
+- **Safeguards.** Every agent field goes through `safe(_:as: .agentBlock:)` (mentions get a zero-width space, a forged
+  marker is broken), and the fence is longer than any run of backticks in it. The counts are in the plan's safeguard
+  report, from the block that is kept only.
+- **Findings with no room in the body** are in the block: the block is worked out from the plan before the room is
+  known, and the user still has them to fix.
+
 ## Phases
 1. **Plan, spec and verification.**
    - Confirm the numbers (How to start the build).

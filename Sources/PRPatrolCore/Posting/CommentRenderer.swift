@@ -44,7 +44,7 @@ public enum CommentRenderer {
         return "**\(emoji(finding.severity)) \(finding.severity.rawValue.capitalized) — \(title)**"
     }
 
-    private static func fenced(_ code: String, info: String) -> String {
+    static func fenced(_ code: String, info: String) -> String {
         var longest = 0
         var current = 0
         for character in code {
@@ -188,10 +188,12 @@ public enum CommentRenderer {
 
     /// The summary, the findings that couldn't be inline under their headings, and the footer.
     /// Entries that don't fit are named in a count rather than dropped without a word.
-    /// - Parameter folded: Titles of sections to show collapsed.
+    /// - Parameters:
+    ///   - folded: Titles of sections to show collapsed.
+    ///   - fixBrief: Asked last, with the room left in bytes, for a block to go after the other sections; nil leaves it out.
     public static func body(
         summary: String, sections: [(title: String, entries: [String])], footer: String?, marker: Marker,
-        folded: Set<String> = [], tally: SafeguardTally? = nil
+        folded: Set<String> = [], tally: SafeguardTally? = nil, fixBrief: ((Int) -> String?)? = nil
     ) -> String {
         // The findings need room too.
         let summary = capped(safe(summary, tally: tally).text, tail: "", limit: bodyLimit / 2)
@@ -221,6 +223,8 @@ public enum CommentRenderer {
         if omitted > 0 {
             text += "\n\n**\(omitted) more entries didn't fit here.** They are listed in PR Patrol."
         }
+        // After the count above, which it isn't one of, into what is left, so it never pushes anything else out.
+        if let block = fixBrief?(room - text.utf8.count - 2) { text += "\n\n\(block)" }
         return capped(text, tail: tail)
     }
 }
