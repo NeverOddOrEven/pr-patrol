@@ -17,6 +17,17 @@ review body's order and who neutralises what are agreed with the others; resolve
 quit or crash does to follow-up runs, drafted answers, held rows and post-fix sessions is in the design, phases and
 tests (Decided 7, 14, 16 and 17).
 
+Brought up to `main` at `6b7d8f2` on 2026-12-10, at the start of the build, with Queue Autopilot's Phases 1–7 on it (see
+"What Queue Autopilot built"). What that changed here:
+- The review contract is at 7, so this plan's is **8**. The branch-session contract is still at 7, so this plan's is
+  **8**.
+- Migration v13 is registered, last, after v22, so v15 is registered after v13, at the end of the migrator.
+- Everything this plan said it "depends on Queue Autopilot" for is built, under the names in "What Queue Autopilot built".
+  Phases 3 and 4 no longer wait for it, and the safeguards' fence option exists.
+- A run's `repliesAsked` is written when the run reads its threads, not in the write that creates it, and for any review
+  run that was handed a waiting thread (Decided 7).
+- `HeldPostKindHandler` has a third requirement with a default, `retry`, which these two kinds never use.
+
 ## How to start the build
 
 - This plan lives on its own branch, `closed-loop-plan`, which stays. At the owner's request (2026-12-09) it is also on
@@ -28,57 +39,61 @@ tests (Decided 7, 14, 16 and 17).
   Re-read this plan after the rebase and adjust it to whatever has landed on `main` since `d87cf6f`, which the
   cross-plan pass read, especially Queue Autopilot.
 - At the end, fast-forward `main` to the branch locally. Don't push. The owner reviews first.
-- **Build order (agreed 2026-12-09): Queue Autopilot, then this plan, then House Standards.** Queue Autopilot has only
-  its Phase 1 on `main`, so it is the first build. The numbers below follow that order. If the order changes, they
+- **Build order (agreed 2026-12-09): Queue Autopilot, then this plan, then House Standards.** Queue Autopilot is built
+  (Phases 1–7 on `main`), so this is the second build. The numbers below follow that order. If the order changes, they
   follow the new one: a plan takes the next number above `main`'s and above any claimed ahead of it, and the plans
   built after it move their claims.
-- **Numbers to confirm before Phase 2** (other plans claim numbers too):
+- **Numbers, confirmed against `main` at `6b7d8f2` on 2026-12-10** (other plans claim numbers too):
   - **Review contract** (`PromptRenderer.contractVersion`): **v8**.
-    - `main` is at 6: Change Brief built it.
-    - Queue Autopilot takes 7 and House Standards 9. Queue Autopilot's plan said 5, which `main` has passed: the
-      cross-plan pass moved its claim to 7, and its build corrects its plan.
-    - When this plan is built, `main` is at 7 if Queue Autopilot has landed. Take the next number above `main`'s.
+    - `main` is at 7: Queue Autopilot built it ("Refused commands" and "Sandbox").
+    - House Standards takes 9.
   - **Branch-session contract** (`BranchSessionPrompt.contractVersion`): **v8**.
     - `main` is at 7: Change Brief took 5, and Attended sessions took 7. 6 is unused: Attended sessions jumped over it
       because this plan's first version claimed it.
     - No other plan changes it.
-  - **State migration**: **v15**, registered after the last migration registered when this plan is built.
-    - `main` registers v1–v12, v14, v16 and v18–v22. v13, v15 and v17 are claimed and unregistered: Queue Autopilot's,
-      this plan's and House Standards'. `StateStore.swift` marks v15 and v17 with comments, and the build replaces
-      v15's.
+  - **State migration**: **v15**, registered after v13, which is the last one registered.
+    - `main` registers v1–v12, v14, v16 and v18–v22, and then v13 (Queue Autopilot's, registered last on purpose, with
+      its own comment saying why). v15 and v17 (House Standards') are claimed and unregistered.
+      `StateStore.swift` has one comment, above v18, that says where they go ("v13 … is registered after v22, and v15
+      and v17 … after that"). The build registers v15 after v13's block, before `return migrator`, and rewrites that
+      comment to say v15 is built and v17 is next.
     - GRDB runs the unapplied migrations in the order they are registered, not in the order of their names
       (`DatabaseMigrator.unappliedExecutions`, House Standards' plan, Numbers). The registered order is the build
-      order: …, v22, then v13 (Queue Autopilot), v15 (this plan) and v17 (House Standards). Registered where the
-      comment is, v15 would run before v18–v22 on a new database and after them on an existing one.
-    - v15 alters `heldPosts`, which v16 creates, so it must come after v16. Registering it last does that.
+      order: …, v22, v13 (Queue Autopilot), v15 (this plan), v17 (House Standards). Registered above v18, v15 would run
+      before v18–v22 and v13 on a new database and after them on an existing one.
+    - v15 alters `heldPosts`, which v16 creates and v13 alters, and `runs`, which v13 alters, so it must come after
+      both. Registering it last does that.
     - What v15 holds: `heldPosts.threadId`, `payload` and `editedBody`, and `runs.repliesAsked` (Decided 7).
-  - **Ready to Post kinds**: **`reply`** and **`resolution`**, both with the reason **`askFirst`**, which Change Brief
-    built. This plan adds no reason.
-    - Who adds what, once all are built. Change Brief built kind `splitProposal` and reason `askFirst`, the only ones on
-      `main`. Queue Autopilot adds kind `review`, with the reasons `gate`, `confidenceFloor`, `headMoved`,
-      `pendingReview`, `postFailed` and `approvedSince`. This plan adds `reply` and `resolution`. House Standards adds
-      none.
+  - **Ready to Post kinds**: **`reply`** and **`resolution`**, both with the reason **`askFirst`**, which exists. This
+    plan adds no reason.
+    - What `main` has: kinds `splitProposal` (Change Brief) and `review` (Queue Autopilot); reasons `askFirst`, `gate`,
+      `confidenceFloor`, `headMoved`, `pendingReview`, `postFailed` and `approvedSince`. This plan adds the kinds
+      `reply` and `resolution`. House Standards adds none.
     - A moved head isn't a reason for these two kinds. It is the kind's live head check (Decided 9), as the split
       proposal's is, worked out when the item is previewed or posted. The gate doesn't apply to them: they always wait.
-    - A kind conforms to `HeldPostKindHandler` as built: `rowText`, `preview` and `post(_:allowMovedHead:)`. Editing a
-      draft and showing its thread need two additions to the protocol, made here with defaults so that the split
-      proposal and `review` are untouched (Design, Answers).
+    - A kind conforms to `HeldPostKindHandler` as built: `rowText`, `preview` and `post(_:allowMovedHead:)`, and
+      `retry(_:)`, which defaults to `post` and which only a row that posts on its own is given (Queue Autopilot's
+      `review` rows). These two kinds always wait for a click, so they never use it. Editing a draft and showing its
+      thread need two additions to the protocol, made here with defaults so that the split proposal and `review` are
+      untouched (Design, Answers). `HeldPostPreview` already carries a `SafeguardReport`, which an answer's preview
+      fills in.
   - **The `heldPosts` table, as it will be**: `id`, `prKey`, `kind`, `runId`, `reason`, `headSha`, `status`,
-    `createdAt` and `settledAt` (v16, built); `detail`, `retryUntil` and `lastTriedAt` (Queue Autopilot, v13);
+    `createdAt` and `settledAt` (v16, built); `detail`, `retryUntil` and `lastTriedAt` (Queue Autopilot, v13, built);
     `threadId`, `payload` and `editedBody` (this plan, v15). House Standards adds none.
 
   Run `git log main` and `git branch --list '*-plan'`, and read each plan there and on `main`. Take the next free
   numbers if any of these are taken by then, and change them here and in SPEC.
-- **Depends on Queue Autopilot** for:
-  - the settle clock (`contentChangedAt`) and `Autopilot.candidates`
-  - `RunRecord.trigger`, the manual-first queue and the daily cap
-  - the gate, its reasons, and holding a run's resolutions in its `review` item
-  - the posting safeguards
-  
-  Build this plan after Queue Autopilot (agreed). If the order is ever changed, Phases 2, 5 and 6 can go first: the
-  contract, the inter-diff, the fix brief and post-fix answers need only `heldPosts`, which is on `main`. Phases 3 and 4
-  wait for Queue Autopilot. Without its safeguards, Phase 5 builds the one that works inside code (Decided 10), and
-  Queue Autopilot reuses it. Without `RunRecord.trigger`, nothing here starts on its own until it lands.
+- **Built on Queue Autopilot** (on `main` since 2026-12-10; the names are the built ones, read from the code on
+  2026-12-10, and "What Queue Autopilot built" says what each does):
+  - the settle clock: `PRRecord.contentChangedAt`, and `Autopilot.candidates` with its `Candidate` and `Kind`
+  - `RunRecord.trigger`, the manual-first queue and the daily cap (`Autopilot.startedToday`)
+  - the gate, its reasons, and holding a run's resolutions in its `review` item (`PostingService.attempt`)
+  - the posting safeguards, with their fence option (`CommentRenderer.safe(_:as:tally:)`, kind `.agentBlock`)
+  - the bound on repeated interrupted automatic runs (`Autopilot.attempts(in:matching:)`)
+
+  Build order is Queue Autopilot, then this plan (agreed, and done: Queue Autopilot is built). Nothing here waits on
+  it any more, and the fallback this section used to give (build Phases 2, 5 and 6 first, and the safeguards' fence
+  option inside this plan) is gone.
 - **Touches Change Brief** (built) in the review body, where its "Description vs. code" and "Questions for the author"
   sections sit beside this plan's "For your agent" block, in `CommentRenderer`, and in the review contract. The order
   is agreed below.
@@ -219,16 +234,30 @@ Owner's decisions (2026-12-08, by interview):
    `threads.json` marks the thread `talkToAuthor` and not waiting, and PR Patrol drops any answer to it.
 7. **No loops, with nothing to undo after a crash.** What a pull request has been answered up to is read from its
    runs, not kept as a mark of its own.
-   - A re-check run, the user's or automatic, records when it is created the newest comment of each thread that waits
-     for an answer: `runs.repliesAsked`, a map of thread id to comment id (migration v15). It is written in the same
-     write that creates the run.
-   - A thread is **answered up to** the highest id that a run of the pull request recorded for it, among the runs that
-     didn't end `interrupted`. A failed, cancelled or empty run counts, so the same comment isn't tried again. The next
-     new reply, or the next content change, makes the pull request a candidate again.
+   - A review run, the user's or automatic, records the newest comment of each thread that waits for an answer:
+     `runs.repliesAsked`, a map of thread id to comment id (migration v15). Any review run that was handed a waiting
+     thread records it, not only a re-check, since the contract asks for answers whenever a thread is waiting
+     (Decided 3).
+   - **When it is written** (corrected 2026-12-10 against the code). Not in the write that creates the run:
+     `RunCoordinator.stage` saves the record first and only then asks GitHub for the pull request's threads, which are
+     what the agent is given. It is written as soon as those threads are known and the waiting ones are worked out,
+     before the worktree is made and the agent launched, so every run that reached its agent has it. A run killed
+     between the two writes is `interrupted` with `startedNothing` set, spent nothing, isn't an attempt, and is put back
+     or found again as a candidate.
+   - A thread is **answered up to** the newest comment that a run of the pull request recorded for it, among the runs
+     that didn't end `interrupted`. "Newest" is by position in the thread's comments: GraphQL node ids don't order, and
+     a recorded comment that is no longer in the thread counts for nothing. A failed, cancelled or empty run counts, so
+     the same comment isn't tried again. The next new reply, or the next content change, makes the pull request a
+     candidate again.
    - A run that a quit or crash cut short is `interrupted`, which isn't an attempt, so its record doesn't count and the
      pull request is a candidate again at the next poll. Nothing is written when a run ends, so no kill can come
-     between a run ending and the mark that stops a repeat. Queue Autopilot's bound on repeated interrupted automatic
-     runs (proposed there, for the owner to confirm) applies to follow-ups too, keyed on the newest reply.
+     between a run ending and the mark that stops a repeat.
+   - **The bound on interrupted runs is built** (`Autopilot.interruptedAttemptLimit`, 2, and
+     `Autopilot.attempts(in:matching:)`, which counts the automatic runs a quit cut short that spent something,
+     `startedNothing` unset). A follow-up asks it with a matcher for the runs that recorded the newest reply. It is
+     still Queue Autopilot's open owner question, built with 2 as proposed, and a follow-up uses whatever is decided
+     there. `attempts` looks at automatic runs only, so "answered up to" (which counts a run by hand too) is a separate
+     pure function beside it, `Autopilot.answeredUpTo`.
 8. **Item life cycle.** `reply` items are only ever counter or concede (Decided 4).
    - A `reply` item is **closed** when the thread is resolved by anyone, or the user replies by hand. It is
      **superseded** when a newer reply arrives and a later run drafts again.
@@ -243,7 +272,7 @@ Owner's decisions (2026-12-08, by interview):
 10. **Fix brief format.**
     - A `<details>` block titled "For your agent", after every other section of the body (after "Description vs. code"
       and "Questions for the author"), just ahead of the footer and marker. It has the same shape as the block in
-      Change Brief's split comment (`CommentRenderer.swift:149`), built by the same code.
+      Change Brief's split comment (`CommentRenderer.splitProposal`), built by the same code.
     - It holds findings and open threads only. Change Brief's mismatches and questions are for the author to answer,
       not tasks for an agent, so they aren't items.
     - Inside, one fenced `text` block:
@@ -262,10 +291,10 @@ Owner's decisions (2026-12-08, by interview):
     - `SplitSession` assumes GitHub allows 65,536 characters in a body. Phase 1 confirms that in GitHub's docs.
     - **@mentions are neutralised inside the block too**, though it is code. The Claude Code Action's docs don't say
       whether a trigger phrase inside a code block starts a run, and a repository's bot must not be woken by agent
-      text. This is the safeguards' option for a block meant to be pasted or read by an agent (Agreed, who neutralises
-      what). Queue Autopilot builds the safeguards and gives its split comment the same option; if this plan is built
-      first, it builds the option. The zero-width space it adds reaches the author's agent, so the option leaves
-      alone anything that isn't shaped like a login or team.
+      text. This is the safeguards' fence option, which Queue Autopilot built: `CommentRenderer.safe(_:as:tally:)` with
+      `.agentBlock`, which the split comment already uses (Agreed, who neutralises what). The zero-width space it adds
+      reaches the author's agent, so the option leaves alone anything that isn't shaped like a login or team (an
+      `@` that follows a letter, digit or underscore, as in an address, is left).
 11. **Which reviews carry it.**
     - Every review PR Patrol posts on someone else's pull request that leaves something open, manual or automatic,
       including Change Brief's body-only reviews.
@@ -282,9 +311,12 @@ Owner's decisions (2026-12-08, by interview):
       whether it was rebased, the note).
 13. **Follow-up runs are autopilot runs.**
     - `trigger: autopilot`, with the Re-check harness and the agent and permissions automatic re-checks get under
-      Queue Autopilot.
-    - They count against the daily cap and queue behind manual runs.
-    - They never mark the pull request reviewed, as Queue Autopilot's automatic re-checks don't.
+      Queue Autopilot (`AutopilotDriver.request(for:settings:)`, which a follow-up candidate goes through as a
+      re-check does).
+    - They count against the daily cap (`Autopilot.startedToday` counts `trigger == .autopilot` rows, `interrupted`
+      ones skipped) and queue behind manual runs.
+    - They never mark the pull request reviewed: `RunRecord.marksReviewed` is false for an automatic run of the
+      Re-check harness, so a follow-up gets that with no new code.
 14. **Post-fix answers file.** At the end of a fix or Fix Stack session, the agent writes `.prpatrol/answers.json` in
     each pull request's own worktree. PR Patrol validates it and caps its size.
     - **When it is read.** Sessions on the branch are now recorded (`branchSessions`), can be continued, and are marked
@@ -322,9 +354,10 @@ Owner's decisions (2026-12-08, by interview):
 17. **Surviving a quit or crash** (the persist-state round, `.plans/PERSIST-STATE-PLAN.md`, built). Everything this
     plan adds is in the database, or in a file written to a temporary name and renamed.
     - **Follow-up runs** are autopilot runs, so Queue Autopilot's start-up put-back of runs that were waiting for a
-      place, its `interrupted` rule and its daily cap skipping `interrupted` rows apply to them unchanged. What has been
-      answered is read from the runs (Decided 7). The reply settle timer is rebuilt from the comment times stored in
-      `prs.detail`, as Queue Autopilot's settle timer is rebuilt from `contentChangedAt`.
+      place (`AutopilotDriver.putBack`, on `RunRecord.startedNothing`), its `interrupted` rule and its daily cap
+      skipping `interrupted` rows apply to them unchanged. What has been answered is read from the runs (Decided 7).
+      The reply settle timer is rebuilt from the comment times stored in `prs.detail`, as Queue Autopilot's settle
+      timer is rebuilt from `contentChangedAt` (`AutopilotDriver.standing()` and `AppModel.armSettleTimer`).
     - **Drafted answers** are made from the run's `findings.json`, which is copied into the run folder on arrival, by
       `AnswerPlanner.sweep`: one `reply` item per run and thread, and nothing added if one exists. It runs when the run
       ends, at start after `recoverInterruptedPosts`, and when the run's findings are opened. So a kill between a run
@@ -372,6 +405,38 @@ before planning".
     review, so Phase 1 corrects it.
   - §15 opens "Nor planned, except where §16 plans part of it".
 
+## What Queue Autopilot built (on `main` since 2026-12-10, read from the code at `6b7d8f2`)
+
+Phases 2–7 of Queue Autopilot are built, 830 tests in 151 suites passing when it landed. What this plan builds on, by
+the names in the code:
+- **The settle clock.** `PRRecord.contentChangedAt` (v13), set when a poll finds a new fingerprint.
+- **Candidates.** `Autopilot.candidates(_:)` returns `[Autopilot.Candidate]` (`prKey`, `repoKey`, `kind`, `fingerprint`,
+  `eligibleSince`), `Autopilot.Kind` is `review` or `recheck`, `Autopilot.verdict(for:_:)` says why a pull request
+  isn't one, `Autopilot.upNext(_:)` and `nextSettle(_:)` give the settle countdown, and `Autopilot.PullRequest` carries
+  what the rule reads (the record, its preferences, its runs, whether it has a session, held run ids, open PR Patrol
+  threads, a pending review). `StateStore.autopilotPullRequests(repoKeys:)` fills it from one database read.
+  Follow-up candidates are added in the same two places: a new field on `Autopilot.PullRequest` for the replies
+  waiting, filled by that read, and a pure `Autopilot.followUps(_:)` beside `candidates`.
+- **Attempts.** `Autopilot.attempts(in:matching:)` returns `Attempts` (`made`, `interrupted`, `exhausted`) over the
+  automatic runs only, and `Autopilot.interruptedAttemptLimit` is 2, built as proposed and still awaiting the owner.
+- **Running.** `AutopilotDriver` (an actor, in `Runs/`): `afterPoll()` puts back what a quit left waiting, then starts
+  candidates under the daily limit and the user's pending review; `request(for:settings:trigger:)` builds the run
+  (always headless, unattended, `comment` post mode, the Re-check harness for a `recheck`); `standing()` gives the
+  Autopilot entry's "Up next" and what is past its time and why. `AppModel+Autopilot` arms the settle timer from
+  `standing().upNext` and polls the repository when it fires.
+- **Runs.** `RunRecord.trigger` (`RunTrigger`: `manual`, `sweep`, `autopilot`, with `isAutomatic` and `priority`),
+  `startedNothing`, `replacedBy`, and `RunRecord.marksReviewed`, which is false for an automatic Re-check.
+- **Posting and the gate.** `PostingService.attempt(_:)` posts a run, or holds it in a `review` item with a reason, and
+  the run's replies and resolutions are part of that one post (`PostingOptions.sendReplies`), so they are held with it.
+  `PostingService.recoverInterruptedPosts()` is the start-up recovery of a post a quit cut short.
+- **Held posts.** The kinds, reasons and columns above, the `retry` requirement, `HeldPostError.pendingReview`, and
+  `StateStore+Autopilot`'s rows for `review` items.
+- **Safeguards.** `CommentRenderer.safe(_:as:tally:)` is the one entry point, with `.prose` and `.agentBlock`;
+  `SafeguardReport` carries the counts and `SafeguardTally` sums them across a rendering.
+- **Contract v7.** "Refused commands" and "Sandbox" sections, conditional, before the findings file.
+- **Not covered by Queue Autopilot's own verification, so not assumed here:** a real agent reviewing automatically,
+  someone else's pull request (every sandbox pull request is the account's own), and the new screens driven by hand.
+
 ## Verified before planning (2026-12-08)
 
 | Fact | Where |
@@ -382,11 +447,11 @@ before planning".
 | Resolutions are `fixed`, `still_present` or `unclear`, with evidence | `Findings.swift:111`, contract in `PromptRenderer.contract` |
 | A re-check is a run with the `recheck` harness; its body confirms or rejects earlier findings only | `HarnessTemplate.recheckID`, `recheckBody` (`HarnessTemplate.swift:32`) |
 | Fix sessions keep no run record, but are kept as sessions on the branch (since 2026-12-09). Their contract forbids posting and ends with "tell me, item by item, what you did" | `BranchSessionPrompt.fixInstructions`, `rules` (`BranchSessionPrompt.swift:321,482`), `BranchSessionRecord` (`Records.swift:259`) |
-| Review contract v6, branch-session contract v7, migrations v1–v12, v14, v16 and v18–v22 on `main` at `c434777`, with v15 marked as this plan's | `PromptRenderer.swift:4`, `BranchSessionPrompt.swift:8`, `StateStore.swift` |
-| `heldPosts` (v16) holds only `splitProposal`, with the reason `askFirst`. It has no column for a draft's text. A kind conforms to `HeldPostKindHandler`: row text, preview with a head check, post | `HeldPosts.swift`, `StateStore.swift` v16 |
+| Review contract v7, branch-session contract v7, migrations v1–v12, v14, v16, v18–v22 and then v13 on `main` at `6b7d8f2` (as of 2026-12-10; was v6 and no v13 at `c434777`). A comment above v18 says where v15 and v17 go | `PromptRenderer.swift:4`, `BranchSessionPrompt.swift:8`, `StateStore.swift` |
+| `heldPosts` (v16, v13) holds `splitProposal` (reason `askFirst`) and `review`, with `detail`, `retryUntil` and `lastTriedAt`. It has no column for a draft's text. A kind conforms to `HeldPostKindHandler`: row text, preview with a head check, post, and `retry` (defaults to post) | `HeldPosts.swift`, `StateStore.swift` v16 and v13 |
 | A held item's post isn't journaled: the handler sends, then `HeldPosts.post` marks the row posted, so a kill between the two leaves a waiting row whose comment is already on GitHub. `splitProposal` has no read-back (its comment carries the marker `split`). Posts are also guarded in memory, one at a time per item | `HeldPosts.post` (`HeldPosts.swift`), `SplitProposals.post` |
 | The review body is the summary, then sections packed in order (each entry capped at a third of `bodyLimit`, a count for what didn't fit), then the footer and marker. The sections are the findings', then "Description vs. code", then "Questions for the author". Only agent text is passed through `clean`, which escapes anything that would pass for a marker | `CommentRenderer.body`, `PostingPlanner.request` |
-| Change Brief's split comment already renders a folded "For your agent" block with a fenced prompt, and body sections are capped at a third of `bodyLimit` (65,000) | `CommentRenderer.swift:20,149` |
+| Change Brief's split comment already renders a folded "For your agent" block with a fenced prompt made safe with `.agentBlock`, and body sections are capped at a third of `bodyLimit` (65,000) | `CommentRenderer.swift:20`, `CommentRenderer.splitProposal` |
 | A post writes a journal row before it sends anything, and a post cut short is recovered from the markers on GitHub, never re-sent on its own | `postJournal` (v20), SPEC §8.1 |
 | The commit last reviewed is pinned in the mirror, and the files changed since it are already listed | `MirrorManager.pinReviewed` (`MirrorManager.swift:158`), `AfterPush.summary` |
 | `merge-tree --write-tree` is already used in the mirror, without a checkout | `BranchStatus.swift:53` |
@@ -461,26 +526,37 @@ revisit needn't redo it. Nothing goes into `docs/agent-cli-notes.md`, since noth
 - Written with the rest of the context for any run where `lastReviewedSha` is set and differs from the head. The
   Briefing line in Run Options says when it was given, or why not.
 
-### Follow-up runs (`Autopilot.followUps`, pure, beside `Autopilot.candidates`)
+### Follow-up runs (`Autopilot.followUpVerdict`, pure, beside `Autopilot.verdict`)
 A pull request is a **follow-up candidate** when every one of these holds:
 - its repository has autopilot on, and it is open, eligible and not the user's own
-- not muted or snoozed, and no session or run waiting, running or holding findings
+- not muted or snoozed, and no session or run waiting, running or holding findings (the same checks as a review
+  candidate's, taken out of `Autopilot.verdict` into a helper both use, so they aren't copied)
 - it has a thread waiting for an answer (Decided 1) under the round limit
-- the newest waiting reply is newer than the id the thread has been answered up to (Decided 7) and at least
-  `replySettleMinutes` old
-- **either** its content hasn't changed since the last review, **or** it has and has settled. When the content has
-  changed and settled, Queue Autopilot's re-check candidate and this one are the same run, so it is started once.
-  Queue Autopilot's Phase 3 returns its re-check candidates in a form this function can add to, so this plan doesn't
-  copy its rules.
+- the newest waiting reply is newer than the comment the thread has been answered up to (Decided 7) and at least
+  `replySettleMinutes` old, and the interrupted-run bound isn't reached for it (`Autopilot.attempts(in:matching:)`)
+- **either** its content hasn't changed since the last review, **or** it has and has settled.
+
+**Merging with the re-check candidate.** `Autopilot.Kind` gains `followUp`. `Autopilot.candidates`, `upNext` and
+`nextSettle` ask both verdicts for each pull request, and a pull request is one candidate: when its re-check verdict is
+a candidate, that run answers the replies too (it reads the same `threads.json`, Decided 3) and the candidate stays
+`recheck`; otherwise a follow-up candidate is `followUp`. A re-check that ran at this content and a reply that came
+after it is the second case. Both start through `AutopilotDriver.request(for:settings:)` with the Re-check harness,
+which a `followUp` takes as a `recheck` does, and a sweep, which asks only for `review`, never starts one.
+
+**What the verdict reads.** `Autopilot.PullRequest` gains `waitingReplies`, one entry per thread that waits (thread id,
+the newest waiting comment's id and time, and the position it is answered up to), worked out by the driver when it
+builds the rule's input from `prs.detail`, the thread rows, the repository's viewer login and the round limit
+(`ThreadRounds`). Nothing about a thread is kept anywhere but the runs (Decided 7).
 
 It is started as Queue Autopilot's re-check is: the re-check harness, headless, `trigger: autopilot`, behind manual
-runs, within the cap. The run records `repliesAsked` when it is created (Decided 7), so nothing is written when it
-ends. It shows in Queue Autopilot's Autopilot entry like any automatic run, with Take Over.
+runs, within the cap. The run records `repliesAsked` when it reads its threads (Decided 7), so nothing is written when
+it ends. It shows in Queue Autopilot's Autopilot entry like any automatic run, with Take Over.
 
-**The reply settle timer.** Like Queue Autopilot's settle timer, it is set for the earliest moment a follow-up
-candidate would pass (its newest waiting reply plus `replySettleMinutes`), and when it fires the app polls just that
-repository, and the poll's end works out candidates as usual. The Autopilot entry's "Up next" lists these with their
-countdown. The times come from the comments stored in `prs.detail`, so the timer is rebuilt at start (Decided 17).
+**The reply settle timer.** Not a second timer: `Autopilot.upNext` and `nextSettle` already feed
+`AutopilotDriver.standing().upNext`, which `AppModel.armSettleTimer` waits on and polls the repository for. A follow-up
+that would pass once its newest waiting reply is `replySettleMinutes` old (and its content settled) is an `Upcoming`
+with that time, so the same timer fires for it, and the entry's "Up next" lists it with its countdown. The times come
+from the comments stored in `prs.detail`, so the timer is rebuilt at start (Decided 17).
 
 ### Answers (`reply` kind, `PRPatrolCore/Posting/Answers.swift`)
 - `AnswerPlanner` (pure) sorts a run's valid answers:
@@ -713,8 +789,8 @@ section has `git merge-tree --write-tree -z --name-only --no-messages <base> <he
      - `__typename` on a comment by a bot, if one can be had there; otherwise from the GraphQL docs
    - Baseline from `state.sqlite`:
      - rounds per PR Patrol thread on others' pull requests (from `prs.detail`)
-     - time from last push to approval, using `contentChangedAt` if Queue Autopilot has landed, otherwise noted as
-       not derivable
+     - time from last push to approval, from `prs.contentChangedAt` (Queue Autopilot's v13, built; it starts at the
+       first poll after the upgrade, so older pull requests begin late)
      
      Write the queries into this plan, as the other plans do.
 2. **Contract and context.**
@@ -724,7 +800,7 @@ section has `git merge-tree --write-tree -z --name-only --no-messages <base> <he
    - `InterDiff` and its context files
    - contract v8 and its two sections
    - the Re-check template step
-   - migration v15, registered last, after whatever is registered then (Numbers): `runs.repliesAsked`, and `heldPosts`
+   - migration v15, registered last, after v13 (Numbers): `runs.repliesAsked`, and `heldPosts`
      `threadId`, `payload` and `editedBody`. All of it is added here, so no later phase edits a migration that has run
      in the build's own home
 3. **Answers.**
@@ -736,9 +812,10 @@ section has `git merge-tree --write-tree -z --name-only --no-messages <base> <he
    - Recovery of a row with an attempt that never ended, in `recoverInterruptedPosts`, and the same read-back for
      `splitProposal`.
    - The head check and the item life cycle.
-4. **Follow-up runs.** `Autopilot.followUps`, merging with the re-check candidate, `runs.repliesAsked` and the answered-up-to
-   rule, the reply settle time and its timer, the round limit, and the configuration for both. A follow-up cut short
-   is `interrupted` and the pull request is a candidate again at the next poll.
+4. **Follow-up runs.** `Autopilot.followUpVerdict` merged with the re-check candidate (`Kind.followUp`),
+   `runs.repliesAsked` written when a run reads its threads, `Autopilot.answeredUpTo`, the reply settle time in
+   `Autopilot.upNext` and so in the timer, the round limit, and the configuration for both. A follow-up cut short is
+   `interrupted` and the pull request is a candidate again at the next poll.
 5. **Fix brief.** `CommentRenderer.fixBrief`: open earlier threads, the cap, neutralising inside the block, triage edits,
    its place after Change Brief's sections, and added after `body` has packed the rest, into the room left.
 6. **Post-fix answers.**
@@ -763,7 +840,8 @@ section has `git merge-tree --write-tree -z --name-only --no-messages <base> <he
    - A Re-check on a pull request with a reply from a second account, if one is available. Every sandbox pull request
      is the owner's own (Change Brief, Phase 1), so answering on someone else's pull request may be testable only
      with mocks. The report says which was the case.
-   - A crash run with `CrashProbe` (README), extended as needed, in the way Queue Autopilot's and House Standards'
+   - A crash run with `CrashProbe` (README; Queue Autopilot's Phase 7 added `autopilot-config`, `others`, `standing` and
+     `autopilot`, which this extends), extended as needed, in the way Queue Autopilot's and House Standards'
      plans do (each kill is a real SIGKILL, then a fresh process on the same home):
      - Kill PR Patrol between a concession's reply and its resolve. At the next start the row says "Replied; not
        resolved yet" and nothing is sent. One click on Post resolves the thread and writes the dismissal, and GitHub
