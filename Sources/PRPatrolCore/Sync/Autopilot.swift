@@ -1,0 +1,273 @@
+import Foundation
+
+/// Queue Autopilot's policy (SPEC §7.4): which pull requests PR Patrol reviews on its own, and when. Pure, so that it
+/// can be tested and so that the run engine stays an engine: the app's poll handler calls it and then starts the runs.
+/// Closed-loop's follow-up runs merge with its re-check candidates, and use `attempts(in:matching:)` for their own bound.
+public enum Autopilot {
+    /// After this many automatic runs cut short by a quit or crash at one content, stop retrying it, so that a crash
+    /// loop can't spend without end. Proposed for the owner to confirm (Phase 3's open question).
+    public static let interruptedAttemptLimit = 2
+
+    public enum Kind: String, Sendable {
+        /// Never reviewed: a full review.
+        case review
+        /// Reviewed, then changed: the "Re-check earlier findings" harness, while it has open PR Patrol threads.
+        case recheck
+    }
+
+    /// Checks a sweep ignores, since the user is choosing: autopilot being on, the settle time and the daily limit.
+    public struct Waivers: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let autopilotOff = Waivers(rawValue: 1)
+        public static let settle = Waivers(rawValue: 2)
+        public static let dailyLimit = Waivers(rawValue: 4)
+        public static let sweep: Waivers = [.autopilotOff, .settle, .dailyLimit]
+    }
+
+    /// Why a pull request isn't a candidate.
+    public enum Exclusion: Equatable, Sendable {
+        case notOpen, notEligible, mine, autopilotOff, muted, snoozed
+        /// No poll has fingerprinted it yet, so its content, and how long it has been the same, isn't known.
+        case noContentFingerprint
+        case noSettleClock
+        case reviewedAtThisContent
+        /// Reviewed, changed since, but nothing of PR Patrol's is open to re-check.
+        case nothingToRecheck
+        /// A session, or a run that is preparing, queued or running.
+        case busy
+        /// A run's findings wait for the user, or sit in Ready to Post.
+        case findingsWaiting
+        /// An automatic review has already been made at this content, whether it finished, failed, was cancelled or was
+        /// set aside. This is what stops retry loops.
+        case attemptedAtThisContent
+        /// Automatic runs cut short by a quit or crash at this content reached `interruptedAttemptLimit`.
+        case interruptedTooOften
+        case approved
+        case pendingReview
+    }
+
+    public enum Verdict: Equatable, Sendable {
+        case candidate(Kind)
+        /// Would be a candidate once its content has settled, at this time.
+        case settling(Kind, until: Date)
+        case excluded(Exclusion)
+    }
+
+    /// What the policy needs to know about one pull request. The caller gathers it from the store and the run engine.
+    public struct PullRequest: Sendable {
+        public var record: PRRecord
+        public var preferences: PRPreferences?
+        /// Every run of the pull request, any order.
+        public var runs: [RunRecord]
+        /// A session is open on it, or a review is preparing, queued or running.
+        public var hasSession: Bool
+        /// A review of it waits in Ready to Post.
+        public var hasHeldReview: Bool
+        /// PR Patrol's own threads on it that are still open.
+        public var openThreads: Int
+        /// The user has a pending review on it. Known only by asking GitHub, so a caller may fill it in for the few
+        /// pull requests that would otherwise be candidates.
+        public var hasPendingReview: Bool
+
+        public init(
+            record: PRRecord, preferences: PRPreferences? = nil, runs: [RunRecord] = [], hasSession: Bool = false,
+            hasHeldReview: Bool = false, openThreads: Int = 0, hasPendingReview: Bool = false
+        ) {
+            self.record = record
+            self.preferences = preferences
+            self.runs = runs
+            self.hasSession = hasSession
+            self.hasHeldReview = hasHeldReview
+            self.openThreads = openThreads
+            self.hasPendingReview = hasPendingReview
+        }
+    }
+
+    public struct Input: Sendable {
+        public var config: Config
+        public var now: Date
+        public var pullRequests: [PullRequest]
+        public var waive: Waivers
+        /// Which kinds count. A sweep takes only reviews of what was never reviewed.
+        public var kinds: Set<Kind>
+
+        public init(
+            config: Config, now: Date, pullRequests: [PullRequest], waive: Waivers = [], kinds: Set<Kind> = [.review, .recheck]
+        ) {
+            self.config = config
+            self.now = now
+            self.pullRequests = pullRequests
+            self.waive = waive
+            self.kinds = kinds
+        }
+    }
+
+    /// A pull request to review now, in a form Closed-loop's follow-ups can merge with.
+    public struct Candidate: Equatable, Sendable, Identifiable {
+        public var prKey: String
+        public var repoKey: String
+        public var kind: Kind
+        /// The content it would be reviewed at.
+        public var fingerprint: String
+        public var eligibleSince: Date?
+        public var id: String { prKey }
+    }
+
+    /// A pull request that would be a candidate but for its settle time.
+    public struct Upcoming: Equatable, Sendable, Identifiable {
+        public var prKey: String
+        public var repoKey: String
+        public var kind: Kind
+        public var settlesAt: Date
+        public var id: String { prKey }
+    }
+
+    // MARK: Candidates
+
+    /// The pull requests to review now, oldest eligible first. The daily limit isn't applied: see `startable`.
+    public static func candidates(_ input: Input) -> [Candidate] {
+        var found: [Candidate] = []
+        for pr in input.pullRequests {
+            guard case .candidate(let kind) = verdict(for: pr, input), input.kinds.contains(kind),
+                  let fingerprint = pr.record.diffFingerprint
+            else { continue }
+            found.append(Candidate(
+                prKey: pr.record.key, repoKey: pr.record.repoKey, kind: kind, fingerprint: fingerprint,
+                eligibleSince: pr.record.eligibleSince
+            ))
+        }
+        return found.sorted { lhs, rhs in
+            switch (lhs.eligibleSince, rhs.eligibleSince) {
+            case (let left?, let right?) where left != right: left < right
+            case (nil, _?): false
+            case (_?, nil): true
+            default: lhs.prKey < rhs.prKey
+            }
+        }
+    }
+
+    /// The pull requests that would be candidates but for the time their content needs to settle, soonest first.
+    public static func upNext(_ input: Input) -> [Upcoming] {
+        input.pullRequests.compactMap { pr -> Upcoming? in
+            guard case .settling(let kind, let until) = verdict(for: pr, input), input.kinds.contains(kind) else { return nil }
+            return Upcoming(prKey: pr.record.key, repoKey: pr.record.repoKey, kind: kind, settlesAt: until)
+        }
+        .sorted { ($0.settlesAt, $0.prKey) < ($1.settlesAt, $1.prKey) }
+    }
+
+    /// When the app should next poll to find a settled candidate: the earliest settle time among the pull requests that
+    /// would otherwise be candidates. Nil when there are none.
+    public static func nextSettle(_ input: Input) -> Date? {
+        upNext(input).first?.settlesAt
+    }
+
+    /// Everything the rule says about one pull request, in the order the rule lists it.
+    public static func verdict(for pr: PullRequest, _ input: Input) -> Verdict {
+        let record = pr.record
+        guard record.state == .open else { return .excluded(.notOpen) }
+        guard record.eligible else { return .excluded(.notEligible) }
+        guard !record.isMine else { return .excluded(.mine) }
+        guard let repository = input.config.repositories.first(where: { RepoRef($0).key == record.repoKey }) else {
+            return .excluded(.notEligible)
+        }
+        let settings = input.config.autopilot(for: repository)
+        guard settings.enabled || input.waive.contains(.autopilotOff) else { return .excluded(.autopilotOff) }
+        guard !repository.muted, pr.preferences?.muted != true else { return .excluded(.muted) }
+        guard pr.preferences?.isSnoozed(headSha: record.headSha, now: input.now) != true else { return .excluded(.snoozed) }
+        guard let fingerprint = record.diffFingerprint else { return .excluded(.noContentFingerprint) }
+
+        let kind: Kind
+        if record.lastReviewedFingerprint == nil {
+            kind = .review
+        } else if record.lastReviewedFingerprint != fingerprint {
+            guard pr.openThreads > 0 else { return .excluded(.nothingToRecheck) }
+            kind = .recheck
+        } else {
+            return .excluded(.reviewedAtThisContent)
+        }
+
+        guard !pr.hasSession else { return .excluded(.busy) }
+        guard !pr.hasHeldReview, PROverview.standing(of: pr.runs.sorted { $0.startedAt < $1.startedAt }).pending == nil else {
+            return .excluded(.findingsWaiting)
+        }
+        let attempts = attempts(in: pr.runs) { sameContent($0, as: record, fingerprint: fingerprint) }
+        guard !attempts.made else { return .excluded(.attemptedAtThisContent) }
+        guard !attempts.exhausted else { return .excluded(.interruptedTooOften) }
+        guard !isApproved(record) else { return .excluded(.approved) }
+        guard !pr.hasPendingReview else { return .excluded(.pendingReview) }
+
+        if input.waive.contains(.settle) { return .candidate(kind) }
+        guard let changedAt = record.contentChangedAt else { return .excluded(.noSettleClock) }
+        let settlesAt = changedAt.addingTimeInterval(settings.settleInterval)
+        return input.now >= settlesAt ? .candidate(kind) : .settling(kind, until: settlesAt)
+    }
+
+    // MARK: Attempts
+
+    /// What the runs of one pull request say about trying again at one content. Closed-loop's follow-ups ask the same
+    /// of the runs that answered a reply, so what counts as the same content is the caller's.
+    public struct Attempts: Equatable, Sendable {
+        /// An automatic run was made and wasn't cut short, whatever became of it. No automatic retry follows.
+        public var made: Bool
+        /// Automatic runs a quit or crash cut short. They aren't attempts, but a crash loop must end.
+        public var interrupted: Int
+        public var exhausted: Bool { interrupted >= Autopilot.interruptedAttemptLimit }
+    }
+
+    /// - Parameter matches: Whether a run is about the content in question.
+    public static func attempts(in runs: [RunRecord], matching matches: (RunRecord) -> Bool) -> Attempts {
+        var result = Attempts(made: false, interrupted: 0)
+        for run in runs where run.trigger.isAutomatic && matches(run) {
+            if run.status == .interrupted {
+                result.interrupted += 1
+            } else if !run.status.isActive {
+                // Finished, failed, cancelled or set aside all count: a cancelled review must not restart at the next
+                // poll. A sweep's run counts too, so that a failed sweep isn't retried as if autopilot hadn't tried.
+                result.made = true
+            }
+        }
+        return result
+    }
+
+    /// A run is at a content when it recorded that fingerprint, or, if it never got as far as computing one, the head.
+    static func sameContent(_ run: RunRecord, as record: PRRecord, fingerprint: String) -> Bool {
+        if let recorded = run.fingerprint { return recorded == fingerprint }
+        return run.headSha == record.headSha
+    }
+
+    /// Someone other than the author approved after the content last changed, so at this content: GitHub doesn't tell
+    /// which commit a review was of, and a rebase leaves `contentChangedAt` as it was. The user's own approval counts.
+    static func isApproved(_ record: PRRecord) -> Bool {
+        let since = record.contentChangedAt ?? .distantPast
+        var verdicts: [String: (state: String, at: Date)] = [:]
+        let reviews = (record.detail?.reviews ?? []).sorted { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+        for review in reviews where review.author.caseInsensitiveCompare(record.author) != .orderedSame {
+            switch review.state {
+            case "APPROVED", "CHANGES_REQUESTED": verdicts[review.author.lowercased()] = (review.state, review.submittedAt ?? .distantPast)
+            case "DISMISSED": verdicts[review.author.lowercased()] = nil
+            default: break
+            }
+        }
+        return verdicts.values.contains { $0.state == "APPROVED" && $0.at >= since }
+    }
+
+    // MARK: The daily limit
+
+    /// Automatic reviews started in the local calendar day of `now`: autopilot's rows, so a restart doesn't reset it.
+    /// A run a quit or crash cut short isn't counted. A sweep's runs aren't either: a sweep ignores the limit.
+    public static func startedToday(_ runs: [RunRecord], now: Date, calendar: Calendar = .current) -> Int {
+        runs.count {
+            $0.trigger == .autopilot && $0.status != .interrupted && calendar.isDate($0.startedAt, inSameDayAs: now)
+        }
+    }
+
+    /// The candidates the daily limit allows to start now, oldest first, and those left for the next poll.
+    public static func startable(
+        _ candidates: [Candidate], limit: Int?, startedToday: Int
+    ) -> (start: [Candidate], deferred: [Candidate]) {
+        guard let limit else { return (candidates, []) }
+        let room = max(0, limit - startedToday)
+        return (Array(candidates.prefix(room)), Array(candidates.dropFirst(room)))
+    }
+}

@@ -38,9 +38,16 @@ public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
     public var status: HeldPostStatus
     public var createdAt: Date
     public var settledAt: Date?
+    /// GitHub's words for a failed post, or what else the user should know about why it waits.
+    public var detail: String?
+    /// While the row will post on its own, until when it is tried. Empty means it waits for a click.
+    public var retryUntil: Date?
+    /// When it was last tried on its own.
+    public var lastTriedAt: Date?
 
     public init(
-        prKey: String, kind: HeldPostKind, runId: String?, reason: HeldPostReason, headSha: String, createdAt: Date
+        prKey: String, kind: HeldPostKind, runId: String?, reason: HeldPostReason, headSha: String, createdAt: Date,
+        detail: String? = nil, retryUntil: Date? = nil, lastTriedAt: Date? = nil
     ) {
         self.prKey = prKey
         self.kind = kind
@@ -49,6 +56,9 @@ public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
         self.headSha = headSha
         status = .waiting
         self.createdAt = createdAt
+        self.detail = detail
+        self.retryUntil = retryUntil
+        self.lastTriedAt = lastTriedAt
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {

@@ -280,11 +280,16 @@ public actor SyncEngine {
             // Pushes to my own PR are taken to be mine.
             let events = changed && !item.isNewlyEligible && !record.isMine
                 ? [PatrolEvent(.updated, summary: "The change was updated")] : []
-            try await store.modifyPR(item.ref.key, adding: events, at: now()) {
+            // The settle clock (Queue Autopilot) restarts when the content differs from what was last fingerprinted, or
+            // when none has been fingerprinted yet. A rebase leaves the fingerprint as it was and so leaves the clock.
+            let contentChanged = record.diffFingerprint != fingerprint || record.contentChangedAt == nil
+            let at = now()
+            try await store.modifyPR(item.ref.key, adding: events, at: at) {
                 $0.diffFingerprint = fingerprint
                 $0.diffSummary = change.summary
                 $0.lastSeenFingerprint = fingerprint
                 $0.fingerprintedRevision = revision
+                if contentChanged { $0.contentChangedAt = at }
             }
             result.events += events.map { PolledEvent(pr: item.ref, title: item.summary.title, event: $0) }
         } catch {
@@ -324,6 +329,8 @@ public actor SyncEngine {
             record.lastReviewedSha = previous.lastReviewedSha
             record.fingerprintedRevision = previous.fingerprintedRevision
             record.branchStatus = previous.branchStatus
+            // One carried over from before the settle clock existed starts it at the first poll that sees it.
+            record.contentChangedAt = previous.contentChangedAt ?? (previous.diffFingerprint == nil ? nil : now())
         }
 
         var events: [PatrolEvent] = []

@@ -320,6 +320,7 @@ public actor RunCoordinator {
             startedAt: dependencies.now(), headSha: pr.headSha
         )
         run.overrides = request.overrides
+        run.trigger = request.trigger
         run.excludedInstructions = request.excludedInstructions.isEmpty ? nil : request.excludedInstructions.sorted()
         run.stackAware = request.stackAware ?? repository.stackAware
         run.brief = harness.writesBrief(chosen: request.brief)

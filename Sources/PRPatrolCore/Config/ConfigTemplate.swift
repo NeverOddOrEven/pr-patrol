@@ -84,6 +84,12 @@ enum ConfigTemplate {
       resolveFixed: true
       # editorApp: Zed                  # opens a finding's file; the system's choice when not set
 
+    autopilot:                            # reviews PR Patrol starts on its own, in repositories that turn it on
+      settleHours: 4                      # how long a pull request's content must stay unchanged first
+      # dailyLimit: 10                    # the most automatic reviews started in a day; no limit when not set
+      gate: false                         # true holds findings in Ready to Post instead of posting them
+      # confidenceFloor: 0.5              # findings below this wait in Ready to Post; none when not set
+
     storage:
       runRetentionDays: 90
 
@@ -105,6 +111,12 @@ enum ConfigTemplate {
     #     muted: false                    # stays listed, with no badge and no notification
     #     instructionExcludes: []         # base-branch instruction files never given to the agent, e.g. ["docs/AGENTS.md", "CLAUDE.local.md"]
     #     stackAware: true                # tell a review of a stacked pull request about the ones above it
+    #     autopilot:                      # off unless enabled; the global autopilot settings fill in what is left out
+    #       enabled: true
+    #       settleHours: 2
+    #       gate: true
+    #       harness: quick-pass           # for a cheaper first pass; the repository's own harness when not set
+    #       agent: claude
     #     grok:                           # Grok Build only; all off unless set
     #       trust: false                  # --trust, so base-branch AGENTS.md is read; records a grant for each worktree folder
     #       hardened: false               # --no-memory, and deny reads of .grok/auth.json

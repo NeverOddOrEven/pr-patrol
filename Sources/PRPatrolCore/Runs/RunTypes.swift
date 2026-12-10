@@ -15,10 +15,12 @@ public struct RunRequest: Codable, Sendable {
     /// Started by the user, who is there to steer it: it runs in a terminal whatever `review.mode`, the harness or the
     /// overrides say. Only reviews PR Patrol starts on its own go by those.
     public var attended: Bool
+    /// Who is starting it. It sets the run's place in the queue: the user's runs go ahead of waiting automatic ones.
+    public var trigger: RunTrigger
 
     public init(
         prKey: String, harnessID: String? = nil, overrides: SettingsOverride = SettingsOverride(), excludedInstructions: [String] = [],
-        stackAware: Bool? = nil, brief: Bool? = nil, attended: Bool = true
+        stackAware: Bool? = nil, brief: Bool? = nil, attended: Bool = true, trigger: RunTrigger = .manual
     ) {
         self.prKey = prKey
         self.harnessID = harnessID
@@ -27,6 +29,20 @@ public struct RunRequest: Codable, Sendable {
         self.stackAware = stackAware
         self.brief = brief
         self.attended = attended
+        self.trigger = trigger
+    }
+
+    // A request kept before a trigger existed (a review waiting for a terminal) is still read: it was the user's.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        prKey = try values.decode(String.self, forKey: .prKey)
+        harnessID = try values.decodeIfPresent(String.self, forKey: .harnessID)
+        overrides = try values.decode(SettingsOverride.self, forKey: .overrides)
+        excludedInstructions = try values.decode([String].self, forKey: .excludedInstructions)
+        stackAware = try values.decodeIfPresent(Bool.self, forKey: .stackAware)
+        brief = try values.decodeIfPresent(Bool.self, forKey: .brief)
+        attended = try values.decode(Bool.self, forKey: .attended)
+        trigger = try values.decodeIfPresent(RunTrigger.self, forKey: .trigger) ?? .manual
     }
 }
 

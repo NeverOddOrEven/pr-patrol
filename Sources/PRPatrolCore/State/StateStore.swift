@@ -247,7 +247,7 @@ public actor StateStore {
                 table.primaryKey(["runId", "itemId"])
             }
         }
-        // Ready to Post, built ahead of Queue Autopilot with only Change Brief's kind. v15 is the closed-loop plan's.
+        // Ready to Post, built ahead of Queue Autopilot with only Change Brief's kind.
         migrator.registerMigration("v16") { db in
             try db.create(table: "heldPosts") { table in
                 table.autoIncrementedPrimaryKey("id")
@@ -261,7 +261,7 @@ public actor StateStore {
                 table.column("settledAt", .datetime)
             }
         }
-        // v17 is the House Standards plan's.
+        // v13 (Queue Autopilot) is registered after v22, and v15 and v17 (Closed-loop, House Standards) after that.
         migrator.registerMigration("v18") { db in
             try db.alter(table: "runs") { $0.add(column: "sessionGroup", .text) }
             try db.create(table: "branchSessions") { table in
@@ -314,6 +314,21 @@ public actor StateStore {
         migrator.registerMigration("v22") { db in
             try db.alter(table: "branchSessions") { table in
                 table.add(column: "startHeads", .text).notNull().defaults(to: "{}")
+            }
+        }
+        // Queue Autopilot's, registered last on purpose: GRDB applies migrations in the order they are registered, not by
+        // name, and v13 was claimed before v14 to v22 were built. Every column the plan needs is here, so that no later
+        // phase edits a migration that has run. `heldPosts` was made by v16; this only adds columns to it.
+        migrator.registerMigration("v13") { db in
+            try db.alter(table: "prs") { $0.add(column: "contentChangedAt", .datetime) }
+            try db.alter(table: "runs") {
+                $0.add(column: "trigger", .text).notNull().defaults(to: RunTrigger.manual.rawValue)
+                $0.add(column: "startedNothing", .boolean)
+            }
+            try db.alter(table: "heldPosts") {
+                $0.add(column: "detail", .text)
+                $0.add(column: "retryUntil", .datetime)
+                $0.add(column: "lastTriedAt", .datetime)
             }
         }
         return migrator
@@ -461,6 +476,7 @@ public actor StateStore {
             if let current = try PRRecord.fetchOne(db, key: pr.key) {
                 pr.lastReviewedSha = current.lastReviewedSha
                 pr.lastReviewedFingerprint = current.lastReviewedFingerprint
+                pr.contentChangedAt = pr.contentChangedAt ?? current.contentChangedAt
             }
             // Noted the first time it is seen eligible, and not moved by later polls.
             pr.eligibleSince = try PRRecord.fetchOne(db, key: pr.key)?.eligibleSince ?? (pr.eligible ? date : nil)
@@ -856,6 +872,8 @@ public actor StateStore {
                     run.endedAt = before.endedAt ?? date
                     run.error = before.error
                 } else {
+                    // Kept before the status is lost: a run still waiting for a place or being prepared spent nothing.
+                    run.startedNothing = run.status != .running
                     run.status = .interrupted
                     run.endedAt = date
                     run.error = Self.interruptedRunError

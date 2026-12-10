@@ -37,6 +37,15 @@ public enum ConfigValidator {
         require(config.review.maxInlineComments >= 0, "review.maxInlineComments can't be negative.")
         require(isHarnessID(config.review.defaultHarness), "review.defaultHarness: \"\(config.review.defaultHarness)\" isn't a valid harness id.")
         require(config.storage.runRetentionDays >= 0, "storage.runRetentionDays can't be negative.")
+        require(
+            config.autopilot.settleHours.isFinite && config.autopilot.settleHours >= 0,
+            "autopilot.settleHours must be a number of hours, zero or more."
+        )
+        require((config.autopilot.dailyLimit ?? 1) >= 1, "autopilot.dailyLimit must be at least 1, or left out for no limit.")
+        require(
+            config.autopilot.confidenceFloor.map { (0...1).contains($0) } ?? true,
+            "autopilot.confidenceFloor must be between 0 and 1, or left out."
+        )
 
         for kind in AgentKind.allCases {
             let agent = config.agents[kind]
@@ -92,6 +101,17 @@ public enum ConfigValidator {
                 repository.grok.sandbox.isEmpty || GrokSettings.sandboxProfiles.contains(repository.grok.sandbox),
                 "\(label): grok.sandbox must be empty or one of \(GrokSettings.sandboxProfiles.joined(separator: ", "))."
             )
+            require(
+                repository.autopilot.settleHours.map { $0.isFinite && $0 >= 0 } ?? true,
+                "\(label): autopilot.settleHours must be a number of hours, zero or more."
+            )
+            if let harness = repository.autopilot.harness {
+                require(isHarnessID(harness), "\(label): autopilot.harness \"\(harness)\" isn't a valid harness id.")
+                require(
+                    repository.harnesses.isEmpty || repository.harnesses.contains(harness),
+                    "\(label): autopilot.harness isn't in the harnesses allow-list."
+                )
+            }
             // Only a repository's own choice: one that follows review.defaultHarness is checked when a review starts.
             require(
                 repository.harnesses.isEmpty || repository.defaultHarness.map(repository.harnesses.contains) != false,

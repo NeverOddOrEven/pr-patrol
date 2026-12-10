@@ -52,6 +52,10 @@ public struct PRRecord: Codable, Equatable, Sendable, FetchableRecord, Persistab
     public var eligibleSince: Date?
     /// How the branch stands against its base, for the head and base it names.
     public var branchStatus: BranchStatus?
+    /// When a poll last found the change content (the diff fingerprint) different from before, which is what Queue
+    /// Autopilot's settle time counts from. A rebase leaves the fingerprint, and so this, as it was. Nil until the
+    /// first poll that fingerprints it: commit dates can be anything, so the real last push isn't trusted.
+    public var contentChangedAt: Date?
 
     public var id: String { key }
 
@@ -137,6 +141,24 @@ public enum RunStatus: String, Codable, Sendable {
     public var isActive: Bool { self == .preparing || self == .queued || self == .running }
 }
 
+/// Who started a run, in the order a queue serves them: the user's own first, then a sweep the user asked for, then
+/// autopilot's. Closed-loop's follow-up runs are autopilot's; House Standards' metrics filter by it.
+public enum RunTrigger: String, Codable, Sendable, CaseIterable {
+    case manual, sweep, autopilot
+
+    /// Smaller goes first when a place frees up.
+    public var priority: Int {
+        switch self {
+        case .manual: 0
+        case .sweep: 1
+        case .autopilot: 2
+        }
+    }
+
+    /// Started by PR Patrol itself, or by a click that runs autopilot's reviews early.
+    public var isAutomatic: Bool { self != .manual }
+}
+
 /// How a run's findings were dealt with, other than by being posted by someone's own hand elsewhere.
 public enum RunClosure: String, Codable, Sendable {
     /// The findings went to GitHub, or a pending review holds them.
@@ -145,6 +167,9 @@ public enum RunClosure: String, Codable, Sendable {
     case nothingToPost
     /// The run ended with a valid findings file that had no findings and no resolutions.
     case noFindings
+    /// A later automatic review of the pull request posted or was held, so these findings were set aside. Not
+    /// dismissed: they can be raised again.
+    case superseded
 }
 
 public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord, Identifiable {
@@ -199,6 +224,11 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var postNoteAt: Date?
     /// The digest of the findings whose banner was dismissed; findings that differ bring the banner back.
     public var bannerDismissed: String?
+    /// Who started it. Runs from before this was kept are the user's.
+    public var trigger = RunTrigger.manual
+    /// Set when a quit or crash found it still waiting for a place or being prepared, so that it spent nothing and may
+    /// be started again. A run that was running isn't: it spent tokens, and what it found is kept.
+    public var startedNothing: Bool?
 
     public struct Standing: Codable, Equatable, Sendable {
         public var status: RunStatus

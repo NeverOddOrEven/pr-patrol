@@ -44,13 +44,14 @@ public struct Config: Codable, Equatable, Sendable {
     public var ownPRs = OwnPRConfig()
     public var agents = AgentsConfig()
     public var review = ReviewConfig()
+    public var autopilot = AutopilotConfig()
     public var storage = StorageConfig()
     public var repositories: [RepositoryConfig] = []
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case pollIntervalMinutes, power, notifications, github, ownPRs, agents, review, storage, repositories
+        case pollIntervalMinutes, power, notifications, github, ownPRs, agents, review, autopilot, storage, repositories
     }
 
     public init(from decoder: any Decoder) throws {
@@ -62,6 +63,7 @@ public struct Config: Codable, Equatable, Sendable {
         try values.read(.ownPRs, into: &ownPRs)
         try values.read(.agents, into: &agents)
         try values.read(.review, into: &review)
+        try values.read(.autopilot, into: &autopilot)
         try values.read(.storage, into: &storage)
         try values.read(.repositories, into: &repositories)
         // A file written before review.defaultHarness existed names a harness in every repository, so one that
@@ -545,6 +547,8 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     public var grok = GrokSettings()
     /// Tell a review of a stacked pull request about the ones above it, and post what they fix as fixed later.
     public var stackAware = true
+    /// Reviews PR Patrol starts on its own here. Off unless the block says otherwise.
+    public var autopilot = RepositoryAutopilot()
 
     public init(name: String, host: String = "github.com") {
         self.name = name
@@ -554,7 +558,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case name, host, enabled, requiredLabels, labelMatch, excludedLabels, skipDrafts, skipAuthors
         case defaultHarness, harnesses, agentOverrides, permissions, pathExcludes, muted, instructionExcludes, grok
-        case stackAware
+        case stackAware, autopilot
     }
 
     public init(from decoder: any Decoder) throws {
@@ -576,6 +580,7 @@ public struct RepositoryConfig: Codable, Equatable, Sendable {
         try values.read(.instructionExcludes, into: &instructionExcludes)
         try values.read(.grok, into: &grok)
         try values.read(.stackAware, into: &stackAware)
+        try values.read(.autopilot, into: &autopilot)
     }
 }
 
