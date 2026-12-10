@@ -21,6 +21,7 @@ A review never approves, requests changes, labels, commits, or pushes. PR Patrol
 | Keychain token authentication | Not exercised against a live host |
 | The app's screens added in the improvements round (briefing, findings checking, Your move, after-a-push, recovery, batches, instruction switches) | Compiled and covered through the logic they call; **not driven by hand in the running app** (the app does launch, on a fresh home, with every migration applied and the shipped harnesses seeded; nothing could be clicked through). Replying to and resolving a thread was exercised against the sandbox repository |
 | Change Brief: the brief, its posted sections, split proposals in Ready to Post, Split into Stack and Create Stack | Partly exercised in the app against the sandbox repository with Claude Code; see [Change Brief, as verified](#change-brief-as-verified) |
+| Queue Autopilot: the settle clock, candidates, the queue and its put-back after a quit, the gate and held reviews, `auto` permissions and Sandbox commands, Settings, the Autopilot list, a sweep, Take Over | The core is covered by tests with a fake agent and a mock GitHub. `auto` and Sandbox commands were run headless with the real Claude Code 2.1.341, Copilot 1.0.123 to 1.0.124 and Cursor 2026.12.04 in throwaway folders (Grok Build has no `auto` or sandbox here, and was never signed in). `CrashProbe autopilot` killed autopilot with one automatic run going and two waiting, and again once GitHub had taken a review, against the sandbox repository with the fake agent (see [Autopilot after a crash](#autopilot-after-a-crash)). The app launched on a fresh home with autopilot on, applied migration v13 and read the sandbox's pull requests. **No real agent has reviewed a pull request automatically, nothing of someone else's has been reviewed (every sandbox pull request is this account's own), and the new screens, the Autopilot list, the sweep sheet, Take Over and the Settings sections, haven't been driven by hand** |
 | Rebase through GitHub, Review Stack choices, Fix Stack | Compiled, and covered by tests against a local git remote and a mock GitHub that rebases as GitHub's Update with rebase does. **GitHub's `updatePullRequestBranch` mutation hasn't been called against a real host, and the sheets and buttons haven't been driven by hand** |
 | Attended reviews, batches in terminals, Review Stack as one session, unrestricted Open Session, kept sessions on the branch | Compiled, and the core covered by tests with a fake agent and a mock GitHub; **not driven by hand in the running app, and no real agent has run a Review Stack session** |
 
@@ -85,6 +86,16 @@ $P post --home $H --run <id> --die after-review          # killed once GitHub ha
 $P report --home $H --pr 4
 ```
 
+For autopilot, `CrashProbe` has four more commands. The sandbox has no one else's pull requests, and autopilot never reviews the account's own, so `others` marks chosen pull requests as someone else's in the private home only (GitHub isn't told; the next poll undoes it):
+
+```sh
+$P autopilot-config --home $H --settle-hours 0.1 --max-concurrent 1
+$P others --home $H --pr 7,8,9                          # open sandbox pull requests, labelled ready for review, with nothing posted on them
+$P standing --home $H                                   # what waits for its settle time, and for how many more seconds
+$P autopilot --home $H --fake lingers --die running     # recover, put back, start what is due; killed with one run going and the rest waiting
+$P autopilot --home $H --fake ok --die after-review     # killed once GitHub has taken the first review
+```
+
 To try the app without touching `~/PRPatrol`:
 
 ```sh
@@ -97,6 +108,7 @@ A copy on another home names it in its window's subtitle and at the top of its m
 
 - **Every review you start runs in a terminal** inside the app, where you can steer the agent: Review, Review Again, Re-check, Retry, Run Options, a batch and Review Stack alike, whatever `review.mode` or a harness says. When it writes its findings you get a banner with **Preview** and **Post**. Nothing is posted until you press Post, unless `review.interactivePost` is `auto`.
 - **Headless** reviews are for reviews PR Patrol starts on its own (`review.mode`, a harness's `mode` and a repository's `mode` are for those only). They run in the background and post according to the post mode when they finish. **Continue in Terminal** reopens one.
+- **Autopilot** (Settings → Repositories, per repository; defaults in Settings → General) reviews other people's open pull requests in the background once their content has been unchanged for the settle time, and posts what it finds as you would, unless the gate holds it in Ready to Post. A pull request reviewed before, then changed and settled, gets a re-check of the earlier findings, only while it has open PR Patrol threads; the new code waits for you. The **Autopilot** entry under Activity shows what is reviewing now (with Show, **Take Over**, which stops the background review and continues the same conversation in a terminal, and Cancel), what waits for a place, and what is up next with a countdown. **Review N unreviewed** (Your Move's toolbar, the menu bar item, the notification after an unlock) runs the same reviews now for every unreviewed pull request, in every watched repository, ignoring the settle time and the daily limit. Your Move sorts by risk; its rows say what autopilot did ("Autopilot posted 3 high", "3 high ready to post", "Updated since your review · re-check: 2 fixed, 1 still present"). Automatic reviews never run with looser permissions than one you start; see `autopilot.permissions`.
 - **Checking findings:** each one shows the diff lines it is about, its confidence, and what its suggestion would change. Before posting you can leave findings out, edit them, or dismiss them so they aren't raised again on that pull request; the next review is told about dismissals.
 - **Post modes:** `comment` posts a review straight away; `pending` creates a review only you can see, to submit on GitHub (replies to fixed threads wait for you); `triage` posts nothing until you pick findings and press **Post Selected**.
 - **Preview Payload** shows the exact JSON that Post will send.
@@ -107,7 +119,7 @@ A copy on another home names it in its window's subtitle and at the top of its m
 - **Fix Feedback** (Overview, Threads, or an idle Terminal tab) opens a terminal session on the pull request's open feedback: every unresolved review thread and every review with a body, from PR Patrol or anyone else. The agent opens by grilling you, one question at a time with its recommended answer, until it is clear what to fix and how. Then it fixes on the pull request's own branch. A fix to code from one of your commits is folded into that commit (`--fixup` and an autosquash rebase); a fix to anyone else's code is committed on top. It asks before rewriting someone else's commit, and it pushes once you agree, with a lease when history was rewritten. Which commits are yours comes from GitHub. The session works in a **branch worktree** of its own, which reviews and cleanup leave alone while it holds anything not committed or pushed; Overview shows it, with **Discard**. A fix session isn't a review: it doesn't post, reply or resolve threads, and doesn't count as reviewing the pull request. **Re-check Earlier Findings** afterwards resolves PR Patrol's own fixed threads.
 - **Change Brief:** every full review also writes `brief.json` first (Run Options' **Change Brief** switch turns it off for a run, a harness's `brief: false` for every run of it, and Re-check never writes one). Overview opens with the **Brief**: the description's and commits' claims checked against the code, not found and partial first; the change in reading order, each group expanding into the diff lines it covers, with anything the map left out listed as "Not in the agent's map"; "verify yourself" places, which Approve's tooltip names until you have opened them; questions for the author; and a proposed split. A brief written for an earlier version of the pull request says so. A list row says "2 claims not found · split proposed". The brief is the agent's reading of an untrusted pull request: the review still covers the whole diff.
 - **What a review posts from the brief:** on someone else's pull request, claims not found or only partly found go in the review body under "Description vs. code", with where they were claimed and what the agent found, and the brief's questions under "Questions for the author". Each is posted once per pull request, and new ones alone make a review. The Findings tab lists them under **From the brief**, each with a switch to leave it out. Nothing from the brief is posted on your own pull requests.
-- **Ready to Post**, under Your Move in the sidebar, lists what waits for your click before it goes to GitHub, with why. **Post** shows the text exactly as it will be posted first; **Post All** posts every item whose pull request hasn't changed since and leaves the rest, saying why. For now it holds split proposals.
+- **Ready to Post**, under Your Move in the sidebar, lists what waits for your click before it goes to GitHub, with why. **Post** shows the text exactly as it will be posted first; **Post All** posts every item whose pull request hasn't changed since and leaves the rest, saying why. It holds split proposals, and reviews that autopilot or a sweep would have posted but didn't (the gate, the confidence floor, a branch that moved, your pending review, a failed post), with the reason and when it is next tried.
 - **Split proposals:** when the brief of someone else's pull request proposes a split, a conversation comment headed "Suggested split into a stack" waits in Ready to Post: the reason, the parts, and a folded instruction for the author's agent. It always waits for your click. A later review replaces it, and one whose brief proposes no split closes it.
 - **Split into Stack** (in the Brief of your own pull request, when its brief proposes a split; ⌥-click for Run Options) opens a session that grills you about the split, one question at a time, then rebuilds your branch as part 1 and each further part as a new branch on the one below, named `<your branch>-part-2`, `-part-3` and so on. It checks that nothing was lost, and pushes once you agree, each push with a lease. The button says why when it can't start: a branch in a fork, a pull request stacked on yours, an open session, or a part's branch name already taken on GitHub. When the session ends, PR Patrol checks the branches on GitHub, and the **Create Stack** sheet shows the pull requests it would open and your pull request's new title and description, all editable, with any warnings (which make Create take a second click). **Create** opens them from the bottom up, each saying which part of the stack it is, then updates yours with the list of the new ones. If GitHub refuses one, it stops and says so, and **Retry** carries on. Nothing is closed or deleted, and no labels are added. Until everything is created, the Brief offers **Create Stack…** to open the sheet again.
 - **Ready to Approve**, below All Eligible in the sidebar, lists other people's open pull requests that you have reviewed at least once and that have nothing left open: every review thread is resolved, whoever started it, no findings of yours wait to be posted, and you haven't approved it yet. The list's help button says exactly what counts.
@@ -148,6 +160,15 @@ Run in the app (on a scratch home) against the sandbox repository with Claude Co
 
 Polling stops while the screen is locked, the session is inactive, or the Mac is asleep. Sessions already running keep going.
 
+### Autopilot after a crash
+
+Run on 2026-12-10 against `NeverOddOrEven/pr-patrol-sandbox` with the fake agent, a settle time of 0.1 h and one review at a time, on three new pull requests (#7 to #9):
+
+- **The settle clock:** `standing` in two separate processes counted down the same time from the pull requests' `contentChangedAt` (353 s, then 347 s six seconds later), so it is read back from the database, not restarted.
+- **Killed with one running and two waiting:** autopilot started #9, #8 and #7 oldest first. Killed with #9 running and its findings written, a fresh start found #9 interrupted with its findings kept, and #8 and #7, which had never started, interrupted too. Nothing was on GitHub.
+- **Started again:** #8 and #7 came back in their original order, then #9 as a new attempt (one cut-short attempt is under the limit of two).
+- **Killed once GitHub had the first review:** #8 has exactly one review (the one GitHub took); the next start recorded it ("They had reached GitHub, and are recorded now") and sent nothing more. #9, put back and finished, posted once. #7's findings had arrived but its post hadn't begun, so they stay under **Findings waiting** for a click; nothing posts them at the next start.
+
 ### Stacked pull requests
 
 Authors often split work across a stack on purpose, leaving something in one pull request for a later one to finish. A review that only sees one of them flags what the next one fixes. So a review of a stacked pull request is told about the stack (on by default; `stackAware: false` turns it off for a repository, and Run Options has a switch for one run):
@@ -173,7 +194,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `notifications.dockBadgeCounts` | `yourMove` | What the badge counts: `yourMove` (pull requests that need you) or `unseen` (the old behaviour) |
 | `notifications.systemNotifications` | `false` | Master switch for pop-ups |
 | `notifications.menuBarExtra` | `false` | Menu bar item |
-| `notifications.events.*` | on, except `findingsReady` | `newPR`, `prUpdated`, `threadReply`, `threadResolved`, `mentioned`, `reviewFinished`, `reviewFailed`, `findingsReady`, `stackFixLost` (a fix a finding was posted as waiting for, higher in the stack, may be gone), and, for your own pull requests, `reviewSubmitted` and `newFeedback`, which follow `threadReply` until you set them |
+| `notifications.events.*` | on, except `findingsReady` | `newPR`, `prUpdated`, `threadReply`, `threadResolved`, `mentioned`, `reviewFinished`, `reviewFailed`, `findingsReady`, `stackFixLost` (a fix a finding was posted as waiting for, higher in the stack, may be gone), and, for your own pull requests, `reviewSubmitted` and `newFeedback`, which follow `threadReply` until you set them, and `autopilotPosted` and `autopilotHeld` (autopilot or a sweep posted a review, or one waits in Ready to Post; several at once are one notification) |
 | `github.hosts[]` | github.com | `host`, and `auth`: `ghCLI` or `keychainToken` |
 | `ownPRs.enabled` | `true` | Include your own pull requests |
 | `ownPRs.requireLabel` / `includeDrafts` | `false` / `true` | Gates for your own |
@@ -185,12 +206,13 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `agents.<agent>.timeoutMinutes` | `60` | Headless runs only |
 | `agents.cursor.modelSlugs[]` | `[]` | `{ model, effort, context, slug }`, since Cursor encodes effort and context in the model name. Not needed where `cursor-agent` lists `<model>-<effort>` itself |
 | `agents.<agent>.modelEfforts[]` | `[]` | `{ model, efforts }`: the effort levels a model takes, for a model PR Patrol's built-in list doesn't know or has wrong. `*` in `model` matches any run of characters, and `default` is the model the CLI picks. Read before the built-in list |
-| `agents.permissions.mode` | `standard` | What every tool may do without asking. `standard`: every command but the denied ones. `allowAll`: also every folder and website, which only changes Copilot. `restricted`: only `allowedCommands`, plus writing PR Patrol's own files and `mv`; a terminal session asks about the rest and a headless run refuses it (not yet tried in real sessions) |
+| `agents.permissions.mode` | `standard` | What every tool may do without asking. `auto`: the tool's own classifier decides what runs and a headless run asks nothing (Claude Code `--permission-mode auto`, Copilot `--assisted-approval`, Cursor `--auto-review` with Sandbox commands, otherwise the same as `standard`; Grok Build has none and runs as `standard`). `standard`: every command but the denied ones. `allowAll`: also every folder and website, which only changes Copilot. `restricted`: only `allowedCommands`, plus writing PR Patrol's own files and `mv`; a terminal session asks about the rest and a headless run refuses it (not yet tried in real sessions) |
+| `agents.permissions.sandbox` | `false` | Sandbox commands: the agent's shell commands run in the tool's own OS sandbox where PR Patrol has checked it. Claude Code blocks the network too; Copilot's sandbox protects the filesystem only; Cursor takes it only with `auto`, and then blocks the network; Grok Build has none and runs unsandboxed. Settings say which applies |
 | `agents.permissions.directories` | `[]` | Folders outside the worktree the agent may use (absolute or `~/`), passed as `--add-dir` to every tool |
 | `agents.permissions.urls` | `[]` | Sites Copilot may fetch without asking, and in restricted mode Claude Code too |
 | `agents.permissions.allowedCommands` | `git diff, git log, git show, git blame, rg, ls` | The commands restricted mode lets run |
 | `agents.permissions.deniedCommands` | `gh, curl, wget, git push` | Passed to each CLI as deny rules, in every mode. A file that still has `agents.deniedCommands` is read as this |
-| `review.mode` | `interactive` | Or `headless`. Only for reviews PR Patrol starts on its own: every review you start runs in a terminal |
+| `review.mode` | `interactive` | Or `headless`. Only for reviews PR Patrol starts on its own: every review you start runs in a terminal. Autopilot's and a sweep's are always headless |
 | `review.maxConcurrent` | `2` | Limit on headless runs and on a batch's terminals; a single review you start only warns |
 | `review.postMode` | `comment` | `comment`, `pending`, or `triage` |
 | `review.defaultHarness` | `deep-review` | The harness Review uses where a repository doesn't choose its own; starred under **Review Harnesses** |
@@ -200,6 +222,11 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `review.maxInlineComments` | `30` | The rest go in the review body |
 | `review.attributionFooter` | `true` | The "AI-assisted review" line |
 | `review.resolveFixed` | `true` | Reply to and resolve fixed findings |
+| `autopilot.settleHours` | `4` | How long a pull request's content (its diff, so a rebase doesn't count) must stay unchanged before autopilot reviews it |
+| `autopilot.dailyLimit` | none | The most automatic reviews started in a local calendar day, counted from the runs themselves |
+| `autopilot.gate` | `false` | Hold what autopilot finds in Ready to Post for a click instead of posting it |
+| `autopilot.confidenceFloor` | none | Findings that state a confidence below this wait in Ready to Post and the rest post; findings that state none post |
+| `autopilot.permissions` | `mode: auto`, `sandbox: false` | What automatic reviews ask for. Never looser than a review you start in the same repository: of the two, the tighter applies, and the review's Run Options say so |
 | `storage.runRetentionDays` | `90` | How long run history is kept after a pull request closes |
 
 Each entry in `repositories`:
@@ -218,6 +245,7 @@ Each entry in `repositories`:
 | `defaultHarness`, `harnesses` | not set, `[]` | `defaultHarness` is this repository's own harness for Review; not set, it follows `review.defaultHarness`. `harnesses` is an allow-list; empty allows all |
 | `agentOverrides` | `{}` | `agent`, `orchestrator`, `mode`, `postMode` |
 | `permissions` | `{}` | Replaces the parts of `agents.permissions` it names, for this repository |
+| `autopilot` | off | `enabled: true` turns autopilot on for the repository (the app asks first when that makes a backlog of reviews). Optionally its own `settleHours`, `gate`, `harness`, `agent` and `permissions` (`mode`, `sandbox`), each replacing the global value for this repository |
 | `pathExcludes` | lock files, `vendor/`, generated files | Findings there go in the review body |
 
 Precedence for agent, model, effort, context, mode, and post mode: this run, then the repository, then the harness's front matter (agent, model, effort, context, mode), then the global defaults. Model settings belong to an agent and are ignored for any other.

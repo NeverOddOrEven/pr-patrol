@@ -15,6 +15,15 @@ private home. Writes to GitHub: use only a repository whose name ends in `-sandb
   post    --run ID [--die point]                            post a run's findings. point is one of before-review,
                                                             after-review, after-comments, after-reply:N, after-resolve:N
   report  [--pr N]                                          do what the app does at start, then print what is there
+  autopilot-config [--settle-hours H] [--max-concurrent N]  turn autopilot on for the repository with its own harness
+  others  --pr N[,N...]                                     treat these pull requests as someone else's, in this home
+                                                            only (the account's own are never autopilot's); GitHub is
+                                                            not told, and the next poll undoes it
+  standing                                                  what autopilot waits on, with the time left to each settle
+  autopilot [--fake mode] [--die running|<post point>]      do what the app does after a poll: recover what a quit left,
+                                                            put back the runs that were waiting, start what is due, and
+                                                            post what the runs find, as the app does. --die running
+                                                            kills this process once a run has written findings
 """
 
 let (command, options) = parseArguments()
@@ -297,6 +306,97 @@ do {
                 }
                 print("  pending review: \(try await client.pendingReviewID(on: PRRef(repo: repo, number: number), by: viewer).map(String.init) ?? "none")")
             }
+        }
+
+    case "autopilot-config":
+        let hours = options["settle-hours"].flatMap(Double.init) ?? 0.1
+        let concurrent = options["max-concurrent"].flatMap(Int.init) ?? 1
+        try await rig.store.update {
+            $0.review.maxConcurrent = concurrent
+            $0.autopilot.settleHours = hours
+            for index in $0.repositories.indices {
+                $0.repositories[index].autopilot.enabled = true
+                $0.repositories[index].autopilot.harness = "single"
+            }
+        }
+        print("autopilot on, settle time \(hours) h, \(concurrent) at a time")
+
+    case "others":
+        // The account's own pull requests are never autopilot's, and the sandbox has no one else's. In this home only.
+        let numbers = try require("pr").split(separator: ",").compactMap { Int($0) }
+        for number in numbers {
+            let key = try await rig.prKey(number)
+            var record = try need(try await rig.state.pr(key))
+            record.isMine = false
+            try await rig.state.save(record)
+            print("\(key): treated as someone else's")
+        }
+
+    case "standing":
+        let driver = AutopilotDriver(state: rig.state, config: rig.store, starter: rig.runs)
+        let standing = await driver.standing()
+        let now = Date()
+        print("startedToday=\(standing.startedToday) dailyLimit=\(standing.dailyLimit.map(String.init) ?? "none")")
+        for next in standing.upNext {
+            let record = try await rig.state.pr(next.prKey)
+            print("up next: \(next.prKey) settles in \(Int(next.settlesAt.timeIntervalSince(now))) s (contentChangedAt \(record?.contentChangedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "-"))")
+        }
+        for due in standing.due { print("due: \(due.prKey)") }
+        print("dueByLimit=\(standing.dueByLimit) dueByPendingReview=\(standing.dueByPendingReview)")
+
+    case "autopilot":
+        let dying = Dying(options["die"] == "running" ? nil : options["die"])
+        let posting = PostingService(
+            paths: rig.paths, state: rig.state, config: rig.store, clients: DyingClients(base: rig.clients, dying: dying), mirrors: rig.mirrors
+        )
+        if let fake = options["fake"] { try await rig.store.update { $0.agents.claude.extraArgs = ["--fake=\(fake)"] } }
+        // What the app does at start, then after a poll.
+        let recovery = try await rig.runs.recoverAtStart()
+        print("agents an earlier process left running, now ended: \(recovery.agentsEnded)")
+        for item in await posting.recoverInterruptedPosts() { print("interrupted post found for \(item.runID): \(item.note)") }
+        await rig.runs.onFindings { snapshot in
+            switch await posting.automatic(snapshot) {
+            case .posted(let result): print("posted \(snapshot.runID) (\(snapshot.prKey)): \(result.summary) \(result.warnings)")
+            case .held(let why): print("held \(snapshot.runID) (\(snapshot.prKey)): \(why)")
+            }
+            fflush(stdout)
+        }
+        let driver = AutopilotDriver(
+            state: rig.state, config: rig.store, starter: rig.runs, hasPendingReview: { await posting.hasPendingReview(prKey: $0) }
+        )
+        let report = await driver.afterPoll()
+        for start in report.putBack { print("put back: \(start.prKey) \(start.runID) (\(start.trigger.rawValue))") }
+        for start in report.started { print("started: \(start.prKey) \(start.runID) (\(start.trigger.rawValue), \(start.kind.rawValue))") }
+        for (key, message) in report.failures.sorted(by: { $0.key < $1.key }) { print("failed to start \(key): \(message)") }
+        print("held by the daily limit: \(report.heldByLimit.map(\.prKey)); by a pending review: \(report.heldByPendingReview)")
+        fflush(stdout)
+        let ids = (report.putBack + report.started).map(\.runID)
+        if options["die"] == "running" {
+            for _ in 0..<600 {
+                for id in ids {
+                    guard let run = try await rig.state.run(id), run.status == .running else { continue }
+                    let ref = try need(try await rig.state.pr(run.prKey)).ref
+                    if FileManager.default.fileExists(atPath: rig.paths.worktree(for: ref).appending(path: ".prpatrol/findings.json").path) {
+                        try await Task.sleep(for: .seconds(2))
+                        die("\(run.prKey) is running with findings.json in its worktree; the others wait")
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            throw ProbeError("No run got as far as findings.json.")
+        }
+        let deadline = Date().addingTimeInterval(Double(options["wait"] ?? "") ?? 300)
+        while Date() < deadline {
+            var open = false
+            for id in ids where try await rig.state.run(id)?.endedAt == nil { open = true }
+            if !open { break }
+            try await Task.sleep(for: .seconds(1))
+        }
+        // Posting follows the end of a run by a moment.
+        try await Task.sleep(for: .seconds(3))
+        for id in ids {
+            let run = try need(try await rig.state.run(id))
+            print("ended: \(run.prKey) \(run.status.rawValue) closedAs=\(run.closedAs?.rawValue ?? "-") trigger=\(run.trigger.rawValue) reviewId=\(run.reviewId.map(String.init) ?? "-") \(run.error ?? "")")
         }
 
     default:
