@@ -246,6 +246,41 @@ it names the permission needed instead.
 - `git for-each-ref refs/prpatrol/split/5/` (`git help for-each-ref`: a literal pattern matches "completely or from the
   beginning up to a slash"): tried with and without the trailing slash, it lists `split/5/…` and not `split/50/…`.
 
+## GitHub replies, resolving, bot authors and the inter-diff, for Closed-loop (checked 2026-12-10)
+
+Tried on the private sandbox repository (`NeverOddOrEven/pr-patrol-sandbox`, pull request #10, made for this) with gh's
+stored token, as the account's only user. The REST page is
+[rest/pulls/comments](https://docs.github.com/en/rest/pulls/comments) and the GraphQL one
+[graphql/reference/pulls](https://docs.github.com/en/graphql/reference/pulls), neither re-read on this date: the
+docs' words below are as the plan quoted them on 2026-12-08, and the rows are what GitHub did.
+
+| What | Request | What GitHub did |
+|---|---|---|
+| Reply to a top-level review comment | `POST /repos/{o}/{r}/pulls/{n}/comments/{id}/replies`, `body` | **201**. The new comment's `in_reply_to_id` is the top-level comment's id |
+| Reply to a reply's id | the same, with the reply's id | **201, not refused**, against the docs ("Replies to replies are not supported"). GitHub put it in the thread with `in_reply_to_id` set to the **top-level** comment, so the thread shows it after the first reply. PR Patrol still replies to a thread's first comment and doesn't rely on this |
+| Resolve a thread | GraphQL `resolveReviewThread(input: {threadId})`, selecting `thread { isResolved resolvedBy { login } }` | `isResolved: true`, `resolvedBy` the account's login |
+| Resolve it a second time | the same mutation | **No error**: the same answer, `isResolved: true`. Resolving is safe to repeat, so a post that carries on after a cut-short one can't fail on it |
+| Reply to a resolved thread | the reply endpoint, to the first comment | **201**. The thread stays resolved and gains the comment. GitHub doesn't stop it, so closing an answer item when the thread is resolved is PR Patrol's rule (Decided 8), not GitHub's |
+| Thread fields | GraphQL `reviewThreads { id isResolved isOutdated viewerCanReply viewerCanResolve resolvedBy { login } }` | All exist. After resolving, `viewerCanResolve` read **false** (it is whether the viewer can resolve it now) and `viewerCanReply` stayed true |
+| A comment by a bot | a workflow on the probe branch (`on: pull_request`, `permissions: pull-requests: write`) posting an inline comment with `gh api` and `GITHUB_TOKEN` | GraphQL `author { login __typename }` read `{"login":"github-actions","__typename":"Bot"}`. REST read `user.login` `github-actions[bot]` and `user.type` `Bot`, `author_association` `NONE`. A person's comment read `__typename` `User`. **The login differs between the two APIs** (no `[bot]` in GraphQL), so a bot is told by `__typename`, never by a login compared across them |
+| Body length | `POST .../issues/{n}/comments` and `.../pulls/{n}/reviews` | The error is `Body is too long (maximum is 65536 characters)` (422, resource `IssueComment`), but a body of 262,144 ASCII characters was **accepted**, 262,145 refused, 131,072 `é` (262,144 bytes) accepted and 131,073 refused. A review body of 65,537 characters was accepted too. So the enforced limit is **262,144 UTF-8 bytes**, and the documented one is 65,536 characters. `CommentRenderer.bodyLimit` (65,000, counted in bytes) and `SplitSession`'s 65,536 stay on the safe side of both |
+
+Not tried: a reply or a resolve from a second account (the sandbox has one, so every comment is the account's own),
+and what a reply costs against the secondary rate limits (the docs say it notifies, and that fast writes may hit
+them). The large comments were deleted afterwards and the one large review body was shortened; #10 was left open with
+its resolved thread and the bot's, the workflow on its branch (`closed-loop-probe`) posting once on each push.
+
+**git, for the inter-diff** (2.54.0, `git help merge-tree`, tried in a scratch repository):
+- `git merge-tree --write-tree --merge-base=<old merge base> <new merge base> <reviewed>` prints the merged tree's id,
+  exit 0. `git diff <tree> <head>` then shows only the change since the commit reviewed: with the branch rebased onto a
+  base that had moved, the diff of `reviewed` against `head` showed the upstream change as well and this one didn't.
+- A conflict: exit **1**, the tree id first, then the conflicted entries as `<mode> <object> <stage><TAB><path>` lines,
+  a blank line, and the informational messages ("CONFLICT (content): Merge conflict in f.txt"). The plain
+  `--write-tree` form with `-z --name-only --no-messages` is already above, under Sessions on the branch.
+- `--merge-base` takes one base and "cannot be used together" with `--stdin` (`fatal: options '--merge-base' and
+  '--stdin' cannot be used together`).
+- A commit that isn't in the repository: `fatal: unable to read tree (…)`, a non-zero exit with no tree.
+
 ## Claude Code (verified)
 
 | Use | Arguments |

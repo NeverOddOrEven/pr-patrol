@@ -229,9 +229,12 @@ Owner's decisions (2026-12-08, by interview):
      - held with the run in `triage` and `pending`
    - A headless follow-up the user takes over (Queue Autopilot's Take Over) is attended from then on, and posts the
      same way.
-6. **Rounds** are counted by a pure function over the thread's comments: each comment by someone else that is followed
-   later by one from the user is one round. PR Patrol posts as the user, so its answers count. At the limit,
-   `threads.json` marks the thread `talkToAuthor` and not waiting, and PR Patrol drops any answer to it.
+6. **Rounds** are counted by a pure function over the thread's comments: a run of consecutive comments by others
+   that is followed by a comment from the user is one round (decided at the build, 2026-12-10: the first version of
+   this line counted each comment of a burst, which would put an author who writes three comments in a row at "Talk
+   to the author" after one exchange, against "a reply from someone else followed by one from the user"). PR Patrol
+   posts as the user, so its answers count, and bots' comments are skipped. At the limit, `threads.json` marks the
+   thread `talkToAuthor` and not waiting, and PR Patrol drops any answer to it.
 7. **No loops, with nothing to undo after a crash.** What a pull request has been answered up to is read from its
    runs, not kept as a mark of its own.
    - A review run, the user's or automatic, records the newest comment of each thread that waits for an answer:
@@ -777,6 +780,70 @@ section has `git merge-tree --write-tree -z --name-only --no-messages <base> <he
 - **git, inter-diff:** `merge-tree --write-tree --merge-base`, its single-base limit and its exit status on a
   conflict, and `git diff <tree> <commit>`, from git 2.54's help. Only the `--merge-base` form is new: the plain
   `--write-tree` form is already in the file.
+
+## Phase 1 results (2026-12-10)
+
+### What GitHub does (sandbox, pull request #10; details in `docs/agent-cli-notes.md`)
+Each was tried on `NeverOddOrEven/pr-patrol-sandbox` as the account's only user, and is **not** what the plan expected in
+the first three rows.
+
+| Plan expected | What happened | Effect on the design |
+|---|---|---|
+| A reply to a reply's id is refused | **201.** GitHub put it in the thread with `in_reply_to_id` set to the top-level comment | None: replies still go to the thread's first comment. PR Patrol doesn't rely on the acceptance |
+| Resolving twice may fail | **No error**: the same answer, `isResolved: true` | A post that carries on after a cut-short one can resolve without first reading `isResolved` and can't fail on it; reading it first only saves a call |
+| A reply to a resolved thread may be refused | **201**; the thread stays resolved | GitHub doesn't stop it, so "closed when the thread is resolved" (Decided 8) is PR Patrol's rule. A concession whose reply landed after someone resolved the thread is not an error |
+| `__typename` on a bot's comment | `Bot`, from a workflow's `GITHUB_TOKEN` comment; GraphQL login `github-actions`, REST login `github-actions[bot]` | `isBot` is `__typename == "Bot"`, never a login; the two APIs' logins differ |
+| A body is limited to 65,536 characters | The error says so, but **262,144 UTF-8 bytes** were accepted and 262,145 refused | `bodyLimit` (65,000 bytes) and `SplitSession`'s 65,536 stay on the safe side of both |
+
+Not tried: a reply or resolve from a second account (the sandbox has one account).
+
+### Baseline
+Read-only queries of `~/PRPatrol/state.sqlite` (opened `mode=ro&immutable=1`, so nothing was written; the file's
+timestamp was unchanged). It holds only `pr-patrol-sandbox`, whose 9 pull requests are all the owner's own, so there is
+**no baseline on this machine**, as Queue Autopilot found: 0 pull requests of others', so no rounds and no approvals.
+The queries were checked on a synthetic database (a thread of two rounds, the second answered, and a trailing reply
+unanswered, gave 2; an approval four hours after `contentChangedAt` gave 4.0). They are to be run on the work machine
+before this is turned on there.
+
+```sql
+-- Rounds per PR Patrol thread on others' pull requests. A round is a run of comments by someone else followed by a
+-- comment from the user (PR Patrol posts as the user), so a burst of replies counts once.
+with viewer as (select key as repoKey, lower(viewerLogin) as login from repos),
+threads as (
+  select p.key as prKey, p.repoKey, json_extract(t.value, '$.id') as threadId, t.value as thread
+  from prs p, json_each(p.detail, '$.threads') t
+  where p.isMine = 0 and p.detail is not null
+    and json_extract(t.value, '$.comments[0].body') like '%<!-- prpatrol%'
+),
+comments as (
+  select th.prKey, th.threadId, c.key as pos,
+         coalesce(lower(json_extract(c.value, '$.author')) = v.login, 0) as byUser
+  from threads th left join viewer v on v.repoKey = th.repoKey, json_each(th.thread, '$.comments') c
+),
+closing as (
+  select u.prKey, u.threadId, u.pos from comments u
+  where u.byUser = 1 and (select byUser from comments p where p.threadId = u.threadId and p.pos = u.pos - 1) = 0
+)
+select prKey, threadId, count(*) as rounds from closing group by prKey, threadId order by rounds desc;
+
+-- Hours from the last content change to the first approval after it, others' pull requests only. contentChangedAt
+-- starts at the first poll that fingerprints a pull request, so older ones begin late.
+select p.key, p.contentChangedAt,
+       min(json_extract(r.value, '$.submittedAt')) as firstApprovalAfter,
+       round((julianday(min(json_extract(r.value, '$.submittedAt'))) - julianday(p.contentChangedAt)) * 24, 1) as hours
+from prs p, json_each(p.detail, '$.reviews') r
+where p.isMine = 0 and p.contentChangedAt is not null
+  and json_extract(r.value, '$.state') = 'APPROVED'
+  and lower(json_extract(r.value, '$.author')) <> lower(p.author)
+  and json_extract(r.value, '$.submittedAt') >= p.contentChangedAt
+group by p.key order by hours;
+```
+Open with `sqlite3 "file:$HOME/PRPatrol/state.sqlite?mode=ro&immutable=1"`.
+
+### Probe left on the sandbox
+Pull request #10 (`closed-loop-probe`) is open: a resolved thread of the account's own comments, and a thread whose
+only comment is the Actions bot's. The workflow `bot-probe.yml` on its branch comments once on each push to it. It is
+useful for Phase 8 (a bot's comment must never start a follow-up) and is for the owner to close.
 
 ## Phases
 1. **Plan, spec and verification.**
