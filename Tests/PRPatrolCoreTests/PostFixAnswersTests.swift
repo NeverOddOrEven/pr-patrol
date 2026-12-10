@@ -291,6 +291,47 @@ private func entry(
         #expect(await world.sweep().made == 0)
     }
 
+    @Test func theNewerOfARunsAnswerAndAFixSessionsAnswerToAThreadIsTheOneThatWaits() async throws {
+        let world = try await World()
+        try await world.session(startedAgo: 120)
+        try await world.leave(answers: String(decoding: file(entry()), as: UTF8.self))
+        _ = await world.sweep()
+        let counter = HeldPostRecord(
+            prKey: world.run.key(), kind: .reply, runId: "r-later", reason: .askFirst, headSha: "h", createdAt: Date(), threadId: "T1", payload: "{}"
+        )
+        // A run that began before the session: its answer is the older, and isn't made.
+        #expect(try await world.run.state.insertAnswer(counter, runStartedAt: Date().addingTimeInterval(-600), at: Date()) == nil)
+        #expect(try await world.items().map(\.status) == [.waiting])
+        // A run that began after it: the fix answer is superseded by it.
+        #expect(try await world.run.state.insertAnswer(counter, runStartedAt: Date(), at: Date()) != nil)
+        #expect(try await world.items().map(\.status) == [.superseded])
+        #expect(try await world.run.state.heldPosts(prKey: world.run.key(), kind: .reply, threadId: "T1").map(\.status) == [.waiting])
+    }
+
+    @Test func anAnswerThatWasSupersededByANewerOneIsNotMadeAgainBySweepingAgain() async throws {
+        let world = try await World()
+        try await world.session(startedAgo: 120)
+        try await world.leave(answers: String(decoding: file(entry()), as: UTF8.self))
+        _ = await world.sweep()
+        // A later run answered the thread, which superseded the session's answer.
+        var run = RunRecord(
+            id: "r-later", prKey: world.run.key(), harnessId: "h", agent: .claude, mode: .headless, effort: "default", context: "default",
+            postMode: .comment, status: .posted, startedAt: Date(), headSha: "h"
+        )
+        run.trigger = .autopilot
+        try await world.run.state.save(run)
+        let counter = HeldPostRecord(
+            prKey: world.run.key(), kind: .reply, runId: "r-later", reason: .askFirst, headSha: "h", createdAt: Date(), threadId: "T1", payload: "{}"
+        )
+        #expect(try await world.run.state.insertAnswer(counter, runStartedAt: run.startedAt, at: Date()) != nil)
+        #expect(try await world.items().map(\.status) == [.superseded])
+        // Starting again must not bring the session's answer back, over the newer one.
+        #expect(await world.sweep().made == 0)
+        #expect(await PostFixAnswers.sweepAll(state: world.run.state, paths: world.run.remote.paths, at: Date()) == 0)
+        #expect(try await world.items().map(\.status) == [.superseded])
+        #expect(try await world.run.state.heldPosts(prKey: world.run.key(), kind: .reply, threadId: "T1").map(\.status) == [.waiting])
+    }
+
     @Test func aFixAnswerMakesAWaitingCounterOrConcessionForTheThreadObsolete() async throws {
         let world = try await World()
         try await world.session()

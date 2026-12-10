@@ -1,6 +1,6 @@
 # PR Patrol — Closed-loop rounds
 
-Status: **planned 2026-12-08, not started; Phase 1 next.** Proposal 4 of `.plans/PRODUCT-PROPOSALS.md`, settled by
+Status: **built 2026-12-10, Phases 1 to 8 (see the Build log).** Proposal 4 of `.plans/PRODUCT-PROPOSALS.md`, settled by
 interview. Written against `941f2ff` on `main`, on branch `closed-loop-plan` (made from `deb5785`). Brought up to
 `main` at `c434777` on 2026-12-09 (see "What had landed by 2026-12-09"), the day it was also put on `main` at the
 owner's request. At `c434777`:
@@ -1030,6 +1030,46 @@ Built as planned, with these differences:
   are in the `autopilotPosted` summary ("1 reply, 1 thread resolved"). A fix session's drafts are told in the session's
   notice, since the user is in the terminal.
 - **Follow-ups under "Up next"** were Phase 4's.
+
+### Phase 8 (2026-12-10): docs, SPEC check, app run and crash run
+Built as planned, with these differences:
+- **`CrashProbe` extended** (README lists the commands): `held`, `post-held --id N | --all yes [--die point]`
+  (`after-reply`, `after-resolve`, `after-comment`, any of them as `point:N` for the Nth time), `fix-session` (stands in
+  for a fix session that has just ended or is still running, having written `answers.json`, without running an agent),
+  `autopilot-config --reply-settle`, and `--other LOGIN`. `report` now also does what the app does at start for
+  answers: recovers held posts, `AnswerPlanner.sweepAll`, `PostFixAnswers.sweepAll`. `--other` is how the sandbox's one
+  account stands in for an author: a comment the account wrote on a thread, with no PR Patrol marker, is read as
+  `LOGIN`'s, in the private home only.
+- **A bug the crash run found, fixed here.** After the drafts of a follow-up run were lost and the next start made them
+  again, `PostFixAnswers.sweepAll` also made a fix session's answer again though a newer run's answer had superseded
+  it, and `insertResolution` then superseded the newer answer. `insertResolution` now makes none when an item with the
+  same answer exists whatever became of it (waiting, posted, closed or superseded), and none when a counter or
+  concession from a run that began after the session is waiting; `insertAnswer` supersedes a waiting fix answer only
+  when its session began before the run, and makes none when it began after. Tests: a sweep after supersession makes
+  nothing, and the newer of a run's answer and a session's answer is the one that waits.
+- **`HeldPostRecord.answerEvidence`** (a counter's or concession's evidence from its payload), shown in the Threads tab
+  under a held answer. The plan listed the text only.
+- **SPEC:** every "not built yet" mark of this plan is gone (the stale ones on `main` went in `a4a1a35`), §15 no longer
+  lists replying to or resolving threads after a fix session or passing the inter-diff, §16's Closed loop entry is
+  removed, and the quality-bar sentence claims only what was tested (see below).
+- **Crash run** (sandbox pull requests #7 to #9, fake agent, real SIGKILLs, then a fresh process): a concession killed
+  after its reply: one reply on GitHub, "Replied; not resolved yet, not dismissed yet", nothing sent at start, one Post
+  resolved it and wrote the dismissal. A fix session's answer killed the same way: the same. A Post All killed during
+  its second reply: the first posted once, the second said what landed, the next Post All sent no reply. A follow-up run
+  killed while running: `interrupted`, the agent it left ended, due again, the reply not counted, answered by the next
+  follow-up. A fix session killed after it ended (and one left `running`): nothing held, the first start made one
+  answer, the second none. A split proposal killed after its comment landed: one comment on GitHub, nothing more sent
+  by Post.
+- **Not done for real:** a kill between a run's end and its drafts being made (the rows were deleted instead; the tests
+  cover the kill), a kill between a resolve and its dismissal (`after-resolve` exists in the probe but wasn't run; the
+  tests cover it with a client that fails there), and replies from a second account (simulated with `--other`).
+- **App run** on an empty home with this branch's build: every migration applied (21, v15 included, with
+  `runs.answeredCount`), the shipped harnesses seeded, the sandbox's ten pull requests read. On a home copied from the
+  probe's, with autopilot off, the poll closed the waiting answer on a pull request that had become the account's own
+  (the probe's `others` marking undone), as it should. Nothing could be clicked through. A copy of a home needs its
+  worktrees repaired (git records absolute paths), which is the `cp -R`, not the app.
+- **Left on the sandbox:** pull request #10 and its `bot-probe.yml` workflow (Phase 1), and the replies, answers,
+  resolved threads and one split comment this run wrote on #7 to #9.
 
 ## Phases
 1. **Plan, spec and verification.**

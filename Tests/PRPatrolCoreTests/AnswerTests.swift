@@ -76,6 +76,7 @@ import Testing
         #expect(item.record.headSha == run.headSha)
         let payload = try #require(ReplyPayload(json: item.record.payload))
         #expect(payload.verdict == .counter && payload.drafted == "The check is still missing on line 4." && payload.attempt == nil)
+        #expect(item.record.answerText == payload.drafted && item.record.answerEvidence == payload.evidence && !payload.evidence.isEmpty)
         #expect(try await AnswerPlanner.sweep(runID: run.id, state: world.run.state, paths: world.run.remote.paths, at: Date()) == 0)
         #expect(try await world.items().count == 1)
         #expect(await world.run.github.replies.isEmpty)

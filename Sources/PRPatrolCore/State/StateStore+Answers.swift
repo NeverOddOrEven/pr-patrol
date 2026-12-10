@@ -22,7 +22,9 @@ extension StateStore {
     }
 
     /// Makes the item for a run's answer to a thread, unless one is there already for the run, or a newer run has
-    /// answered the thread. An item still waiting for an older reply is superseded. Returns nil when it made none.
+    /// answered the thread. An item still waiting for an older reply is superseded, and so is a fix session's answer that
+    /// began before the run did; one from a session that began after it makes this answer obsolete. Returns nil when it
+    /// made none.
     public func insertAnswer(_ item: HeldPostRecord, runStartedAt: Date, at date: Date) throws -> HeldPostRecord? {
         guard let threadId = item.threadId, let runId = item.runId else { return nil }
         return try database.write { db in
@@ -33,6 +35,22 @@ extension StateStore {
             for other in existing {
                 guard let otherRun = other.runId, let started = try RunRecord.fetchOne(db, key: otherRun)?.startedAt else { continue }
                 if started > runStartedAt { return nil }
+            }
+            var fixAnswers: [Int64] = []
+            for fix in try HeldPostRecord
+                .filter(Column("prKey") == item.prKey && Column("kind") == HeldPostKind.resolution.rawValue && Column("threadId") == threadId
+                    && Column("status") == HeldPostStatus.waiting.rawValue)
+                .fetchAll(db) {
+                guard let id = fix.id, let session = ResolutionPayload(json: fix.payload)?.sessionID,
+                      let started = try BranchSessionRecord.fetchOne(db, key: session)?.startedAt else { continue }
+                if started > runStartedAt { return nil }
+                fixAnswers.append(id)
+            }
+            for id in fixAnswers {
+                try db.execute(
+                    sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE id = ?",
+                    arguments: [HeldPostStatus.superseded.rawValue, date, id]
+                )
             }
             try db.execute(
                 sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE prKey = ? AND kind = ? AND threadId = ? AND status = ?",
@@ -96,9 +114,11 @@ extension StateStore {
     /// Makes the item for a fix session's answer to a thread, unless it would only say again what the session already
     /// said there. Returns nil when it made none.
     /// - An item of the same session still waiting with a different answer is superseded: the session was continued and
-    ///   wrote its file again. One already posted, or one the user closed with the same answer, is left as it is.
-    /// - A waiting item of an older session, or a waiting counter or concession, is superseded too. A newer session's item
-    ///   for the thread stands, and this makes none.
+    ///   wrote its file again. One already posted, or one with the same answer whatever became of it (closed by the user,
+    ///   or superseded by a newer answer), is left as it is and this makes none.
+    /// - A waiting item of an older session, and a waiting counter or concession from a run that began before the session,
+    ///   is superseded too. A newer session's item, or a counter or concession from a run that began after it, stands,
+    ///   and this makes none.
     public func insertResolution(_ item: HeldPostRecord, sessionStartedAt: Date, at date: Date) throws -> HeldPostRecord? {
         guard let threadId = item.threadId, let new = ResolutionPayload(json: item.payload) else { return nil }
         return try database.write { db in
@@ -112,8 +132,7 @@ extension StateStore {
                 case .resolution:
                     guard let old = ResolutionPayload(json: other.payload) else { continue }
                     if old.sessionID == new.sessionID {
-                        if other.status == .posted { return nil }
-                        if old.saysTheSame(as: new), other.status != .superseded { return nil }
+                        if other.status == .posted || old.saysTheSame(as: new) { return nil }
                         if other.status == .waiting { supersede.append(otherID) }
                     } else if other.status == .waiting {
                         let started = try BranchSessionRecord.fetchOne(db, key: old.sessionID)?.startedAt ?? .distantPast
@@ -121,7 +140,10 @@ extension StateStore {
                         supersede.append(otherID)
                     }
                 case .reply:
-                    if other.status == .waiting { supersede.append(otherID) }
+                    guard other.status == .waiting else { continue }
+                    let started = try other.runId.flatMap { try RunRecord.fetchOne(db, key: $0)?.startedAt } ?? .distantPast
+                    if started > sessionStartedAt { return nil }
+                    supersede.append(otherID)
                 default:
                     continue
                 }

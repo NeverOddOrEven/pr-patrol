@@ -193,6 +193,11 @@ extension HeldPostRecord {
         default: nil
         }
     }
+
+    /// For a counter or a concession: what the run found in the code, which the answer rests on.
+    public var answerEvidence: String? {
+        kind == .reply ? ReplyPayload(json: payload)?.evidence : nil
+    }
 }
 
 /// The `reply` kind (SPEC §8.3): a counter or a concession, for someone who replied to one of PR Patrol's threads. It

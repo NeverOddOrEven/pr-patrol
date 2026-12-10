@@ -262,6 +262,10 @@ private struct HeldAnswer: View {
                 Text(answer).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let evidence = item.record.answerEvidence {
+                Text("The run's evidence: \(evidence)").font(.caption).foregroundStyle(.tertiary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             // A post that was cut short says which steps landed, such as "Replied; not resolved yet".
             if let progress = item.record.detail {
                 Label(progress, systemImage: "arrow.clockwise").font(.caption).foregroundStyle(.orange)

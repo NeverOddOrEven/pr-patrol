@@ -8,6 +8,11 @@ Kills a real process at a chosen step and reports what a fresh one finds, using 
 private home. Writes to GitHub: use only a repository whose name ends in `-sandbox`.
 
   setup   --repo owner/x-sandbox --agent <fake-agent.sh>   make the home, configure it, poll the repository
+
+Any command takes --other LOGIN: the sandbox has one account, so a comment in a PR Patrol thread that carries no PR Patrol
+marker (one typed by hand, by that account) is read as written by LOGIN, to stand in for the author's reply. Nothing is
+told to GitHub; it is a simulation of a second account, and only for the commands of this process.
+
   poll    --repo owner/x-sandbox                            poll again (reads back what was posted)
   run     --pr N [--fake mode] [--post-mode mode] [--die findings]
                                                             start a headless review with the fake agent; --die kills
@@ -15,10 +20,23 @@ private home. Writes to GitHub: use only a repository whose name ends in `-sandb
   post    --run ID [--die point]                            post a run's findings. point is one of before-review,
                                                             after-review, after-comments, after-reply:N, after-resolve:N
   report  [--pr N]                                          do what the app does at start, then print what is there
-  autopilot-config [--settle-hours H] [--max-concurrent N]  turn autopilot on for the repository with its own harness
+  autopilot-config [--settle-hours H] [--reply-settle M] [--max-concurrent N]
+                                                            turn autopilot on for the repository with its own harness
+                                                            (M is minutes the replies must have been quiet)
   others  --pr N[,N...]                                     treat these pull requests as someone else's, in this home
                                                             only (the account's own are never autopilot's); GitHub is
                                                             not told, and the next poll undoes it
+  held                                                      what waits in Ready to Post, and how far a post of it got
+  post-held --id N [--die point]                            post a held item (an answer to a reply, or a fix session's):
+                                                            point is after-reply, after-resolve or after-comment (a
+                                                            split proposal's comment); name the nth one as after-reply:2
+  post-held --all yes [--die point]                         Post All: every waiting item, one after another
+  fix-session --pr N [--answers-file F] [--status ended|running] [--die before-sweep]
+                                                            stand in for a fix session that has just ended (or is
+                                                            running), having written .prpatrol/answers.json in the pull
+                                                            request's fix worktree: by default every open thread, fixed
+                                                            in the pull request's head. --die kills before its answers
+                                                            are made. No agent runs.
   standing                                                  what autopilot waits on, with the time left to each settle
   autopilot [--fake mode] [--die running|<post point>]      do what the app does after a poll: recover what a quit left,
                                                             put back the runs that were waiting, start what is due, and
@@ -76,12 +94,28 @@ actor Dying {
 struct DyingClient: GitHubClient {
     let base: any GitHubClient
     let dying: Dying
+    /// See `--other` in the usage.
+    var other: String?
 
     func viewerLogin() async throws -> String { try await base.viewerLogin() }
     func openPullRequests(in repo: RepoRef) async throws -> RepositorySnapshot { try await base.openPullRequests(in: repo) }
     func checkContentsAccess(in repo: RepoRef) async throws { try await base.checkContentsAccess(in: repo) }
     func pullRequestDetails(_ numbers: [Int], in repo: RepoRef) async throws -> [PullRequestDetail] {
-        try await base.pullRequestDetails(numbers, in: repo)
+        let details = try await base.pullRequestDetails(numbers, in: repo)
+        guard let other else { return details }
+        let viewer = try await base.viewerLogin()
+        return details.map { detail in
+            var detail = detail
+            for thread in detail.threads.indices {
+                for comment in detail.threads[thread].comments.indices where comment > 0 {
+                    let written = detail.threads[thread].comments[comment]
+                    if written.author.caseInsensitiveCompare(viewer) == .orderedSame, Marker.parse(written.body) == nil {
+                        detail.threads[thread].comments[comment].author = other
+                    }
+                }
+            }
+            return detail
+        }
     }
     func serverVersion() async throws -> String? { try await base.serverVersion() }
     func rateLimit() async -> RateLimit? { await base.rateLimit() }
@@ -109,7 +143,12 @@ struct DyingClient: GitHubClient {
         print("GitHub resolved thread \(id)")
         await dying.step("after-resolve")
     }
-    func createIssueComment(_ body: String, on pr: PRRef) async throws -> PostedComment { try await base.createIssueComment(body, on: pr) }
+    func createIssueComment(_ body: String, on pr: PRRef) async throws -> PostedComment {
+        let posted = try await base.createIssueComment(body, on: pr)
+        print("GitHub took a conversation comment")
+        await dying.step("after-comment")
+        return posted
+    }
     func createPullRequest(head: String, base baseBranch: String, title: String, body: String, draft: Bool, in repo: RepoRef) async throws -> CreatedPullRequest {
         try await base.createPullRequest(head: head, base: baseBranch, title: title, body: body, draft: draft, in: repo)
     }
@@ -124,7 +163,8 @@ struct DyingClient: GitHubClient {
 struct DyingClients: GitHubClientProviding {
     let base: ClientRegistry
     let dying: Dying
-    func client(for host: GitHubHost) async -> any GitHubClient { DyingClient(base: await base.client(for: host), dying: dying) }
+    var other: String? = options["other"]
+    func client(for host: GitHubHost) async -> any GitHubClient { DyingClient(base: await base.client(for: host), dying: dying, other: other) }
 }
 
 struct Rig {
@@ -151,14 +191,14 @@ struct Rig {
         mirrors = MirrorManager(paths: paths, git: git, tokens: tokens)
         worktrees = WorktreeManager(paths: paths, git: git, mirrors: mirrors)
         runs = RunCoordinator(.init(
-            paths: paths, state: state, config: store, clients: clients, tokens: tokens, shell: shell,
+            paths: paths, state: state, config: store, clients: DyingClients(base: clients, dying: Dying(nil)), tokens: tokens, shell: shell,
             mirrors: mirrors, worktrees: worktrees, discovery: AgentDiscovery(shell: shell)
         ))
     }
 
     func poll() async throws {
         let config = await store.current.config
-        let engine = SyncEngine(store: state, clients: clients, fingerprinter: mirrors)
+        let engine = SyncEngine(store: state, clients: DyingClients(base: clients, dying: Dying(nil)), fingerprinter: mirrors)
         for result in await engine.poll(config: config) {
             print("polled \(result.repo.fullName): \(result.error ?? "ok")")
         }
@@ -191,6 +231,29 @@ func requireSandbox(_ repository: String) throws {
     guard repository.hasSuffix("-sandbox") else { throw ProbeError("Refusing to write to \(repository): its name doesn't end in -sandbox.") }
 }
 
+/// Ready to Post as the app builds it, over clients that can die.
+func heldPosts(_ rig: Rig, dying: Dying) -> HeldPosts {
+    let clients = DyingClients(base: rig.clients, dying: dying)
+    return HeldPosts(state: rig.state, handlers: [
+        SplitProposals(paths: rig.paths, state: rig.state, config: rig.store, clients: clients),
+        ReplyAnswers(paths: rig.paths, state: rig.state, config: rig.store, clients: clients),
+        ResolutionAnswers(paths: rig.paths, state: rig.state, config: rig.store, clients: clients, mirrors: rig.mirrors),
+    ])
+}
+
+/// What a waiting item says about how far a post of it got.
+func describe(_ item: HeldPostRecord) -> String {
+    var parts = ["held #\(item.id ?? 0) \(item.kind.rawValue) on \(item.prKey) thread \(item.threadId ?? "-") \(item.status.rawValue)"]
+    if let detail = item.detail { parts.append("detail: \(detail)") }
+    if let payload = ReplyPayload(json: item.payload), let attempt = payload.attempt {
+        parts.append("\(payload.verdict.rawValue); attempt steps \(attempt.steps.map(\.rawValue)) done \(attempt.done.map(\.rawValue)) ended \(attempt.ended)")
+    } else if let payload = ResolutionPayload(json: item.payload) {
+        let progress = payload.attempt.map { "attempt steps \($0.steps.map(\.rawValue)) done \($0.done.map(\.rawValue)) ended \($0.ended)" } ?? "no attempt"
+        parts.append("\(payload.outcome.rawValue) \(payload.commit.map { String($0.prefix(7)) } ?? "-"); canResolve \(payload.canResolve); \(progress)")
+    }
+    return parts.joined(separator: " · ")
+}
+
 do {
     let rig = try await Rig(home: home)
     switch command {
@@ -206,6 +269,7 @@ do {
             $0.agents.claude.timeoutMinutes = 10
         }
         let harnesses = HarnessStore(paths: rig.paths)
+        try harnesses.seed()
         if (try? harnesses.load("single")) == nil {
             try harnesses.create(HarnessTemplate.singleReviewer.harness(id: "single", name: "Single reviewer"))
         }
@@ -262,6 +326,12 @@ do {
         for item in await posting.recoverInterruptedPosts() {
             print("interrupted post found for \(item.runID): \(item.note)")
         }
+        let held = heldPosts(rig, dying: Dying(nil))
+        for (item, note) in await held.recoverInterrupted() { print("interrupted held post #\(item.id ?? 0) found: \(note)") }
+        let made = await AnswerPlanner.sweepAll(state: rig.state, paths: rig.paths, at: Date())
+        let fixed = await PostFixAnswers.sweepAll(state: rig.state, paths: rig.paths, at: Date())
+        print("answers made at start: \(made) from earlier reviews, \(fixed) from fix sessions")
+        for item in try await rig.state.heldPosts(status: .waiting) { print(describe(item)) }
         let runs = try await rig.state.allRuns().sorted { $0.startedAt < $1.startedAt }
         for run in runs {
             guard options["pr"].map({ run.prKey.hasSuffix("#\($0)") || run.prKey.hasSuffix("/\($0)") }) ?? true else { continue }
@@ -308,12 +378,65 @@ do {
             }
         }
 
+    case "held":
+        for status in [HeldPostStatus.waiting, .posted, .closed, .superseded] {
+            for item in try await rig.state.heldPosts(status: status) { print(describe(item)) }
+        }
+
+    case "post-held":
+        let held = heldPosts(rig, dying: Dying(options["die"]))
+        if options["all"] != nil {
+            let result = await held.postAll()
+            print("Post All: \(result.posted) posted, \(result.left.count) left, \(result.blocked.count) blocked, \(result.failed.count) failed")
+        } else {
+            let id = try Int64(require("id")) ?? 0
+            try await held.post(id: id)
+            print("posted held #\(id)")
+        }
+
+    case "fix-session":
+        let number = try Int(require("pr")) ?? 0
+        let key = try await rig.prKey(number)
+        let pr = try need(try await rig.state.pr(key))
+        let directory = rig.paths.fixWorktree(for: pr.ref)
+        try FileManager.default.createDirectory(at: directory.appending(path: ".prpatrol/context"), withIntermediateDirectories: true)
+        let client = await DyingClients(base: rig.clients, dying: Dying(nil)).client(for: GitHubHost(host: pr.ref.repo.host))
+        let viewer = try await client.viewerLogin()
+        let detail = try await client.pullRequestDetails([number], in: pr.ref.repo).first
+        let feedback = FeedbackContext.collect(detail: detail, viewer: viewer)
+        try JSONEncoder().encode(feedback).write(to: directory.appending(path: ".prpatrol/context/feedback.json"))
+        let answers: Data
+        if let path = options["answers-file"] {
+            answers = try Data(contentsOf: URL(filePath: path))
+        } else {
+            let threads = feedback.threads.map {
+                "{\"threadId\":\"\($0.threadId)\",\"outcome\":\"fixed\",\"commitSha\":\"\(pr.headSha)\",\"reply\":\"Fixed in the sandbox probe.\"}"
+            }
+            answers = Data("{\"schemaVersion\":1,\"threads\":[\(threads.joined(separator: ","))]}".utf8)
+        }
+        try answers.write(to: directory.appending(path: PostFixAnswers.path))
+        let running = options["status"] == "running"
+        let id = "fix-probe-\(number)-\(Int(Date().timeIntervalSince1970))"
+        var record = BranchSessionRecord(
+            id: id, prKey: key, prKeys: [key], kind: .fix, agent: .claude, sessionId: nil, model: "fake", effort: "low",
+            context: "default", worktrees: [], status: running ? .running : .ended, startedAt: Date().addingTimeInterval(-60)
+        )
+        if !running { record.endedAt = Date() }
+        try await rig.state.save(record)
+        print("session \(id) \(running ? "running" : "ended") with \(feedback.threads.count) threads of feedback")
+        fflush(stdout)
+        if options["die"] == "before-sweep" { die("the session has ended, and its answers aren't made yet") }
+        let result = await PostFixAnswers.sweep(session: record, state: rig.state, paths: rig.paths, at: Date())
+        print(PostFixAnswers.notice(result))
+
     case "autopilot-config":
         let hours = options["settle-hours"].flatMap(Double.init) ?? 0.1
         let concurrent = options["max-concurrent"].flatMap(Int.init) ?? 1
+        let replyMinutes = options["reply-settle"].flatMap(Double.init)
         try await rig.store.update {
             $0.review.maxConcurrent = concurrent
             $0.autopilot.settleHours = hours
+            if let replyMinutes { $0.autopilot.replySettleMinutes = replyMinutes }
             for index in $0.repositories.indices {
                 $0.repositories[index].autopilot.enabled = true
                 $0.repositories[index].autopilot.harness = "single"
