@@ -1,9 +1,13 @@
 # PR Patrol — Queue Autopilot
 
-Status: **Phase 1 done 2026-12-08 (spec, baseline, flag verification). The owner reviewed its findings on 2026-12-09
-("Decided after the Phase 1 review"), so Phase 2 doesn't wait. The one open owner question is Phase 3's: whether to stop
-retrying a fingerprint after two interrupted automatic runs.** Written against `4c2aa45` on `main`, on branch
-`queue-autopilot`; brought up to `main` at `d87cf6f` on 2026-12-09 (see "How to start the build" and "What had landed").
+Status: **built: Phase 1 on 2026-12-08 (spec, baseline, flag verification), Phases 2–7 on 2026-12-10, 830 tests in 151
+suites passing. Rebased onto `main` at `5216fce` and fast-forwarded into `main` locally (`13dfb42`), not pushed.** Not
+covered: no real agent has reviewed a pull request automatically, nothing of someone else's has been reviewed (every
+sandbox pull request is this account's own), and the new screens (the Autopilot list, the sweep sheet, Take Over, the
+Settings sections) haven't been driven by hand. The one open owner question, Phase 3's, is still open: whether to stop
+retrying a fingerprint after two interrupted automatic runs. It is built with the limit of two, as proposed, until
+answered. Written against `4c2aa45` on `main`, on branch `queue-autopilot`; brought up to `main` at `d87cf6f` on
+2026-12-09 (see "How to start the build" and "What had landed").
 Proposal 1 of `.plans/PRODUCT-PROPOSALS.md`, settled by interview. It is the first of three builds (this plan, then
 Closed-loop rounds, then House Standards), agreed in a cross-plan pass on 2026-12-09: the later plans take the next
 contract version and migration, and extend Ready to Post with their own kinds.
@@ -464,13 +468,13 @@ counted.
      reviewed at their final head.
    - **Verify each tool's `auto` and sandbox flags on the sandbox repository** (`make verify-agents` and the gated
      `LiveAgentTests`): Claude, Copilot and Cursor at least. Record results in `docs/agent-cli-notes.md`.
-2. **Settle clock and candidates.** Migration v13, registered after v22 and whole, with every column the design needs:
+2. **Settle clock and candidates.** Done 2026-12-10. Migration v13, registered after v22 and whole, with every column the design needs:
    `prs.contentChangedAt`; `runs.trigger` (existing rows `manual`); the column that keeps the fact that a queued run
    started nothing (Phase 3 needs it); and `heldPosts.detail`, `retryUntil` and `lastTriedAt`, all nullable, on the table
    v16 already created. The `heldPosts` table is not made here: v16 made it and v13 only adds columns. Then
    `Autopilot.candidates`, the configuration and its validation. `interrupted` stays out of the rule's list of runs that
    count as an attempt at a fingerprint (item 8), with a test; `cancelled` is in it, with a test.
-3. **Running.** The poll handler starts candidates, then manual-first queueing, the daily cap, superseding, re-checks
+3. **Running.** Done 2026-12-10. The poll handler starts candidates, then manual-first queueing, the daily cap, superseding, re-checks
    that don't mark reviewed, and notifications. **And surviving a restart (item 8), which is part of this phase, not a
    follow-up:**
    - At start, headless runs that were waiting for a place when PR Patrol quit (autopilot's and a sweep's) are put back
@@ -484,7 +488,7 @@ counted.
    - The daily cap skips `interrupted` rows.
    - **Needs the owner's answer first:** stop retrying a fingerprint after two interrupted automatic runs, so a crash
      loop can't spend without end? If not, say what bounds it.
-4. **Posting.** The gate and the confidence floor (as `belowFloor`, not `triagedOut`). **Extending what Change Brief
+4. **Posting.** Done 2026-12-10. The gate and the confidence floor (as `belowFloor`, not `triagedOut`). **Extending what Change Brief
    built**, not building it: `review` as a new `HeldPostKindHandler` conformance registered beside `SplitProposals`, the
    six reasons with their labels, the `detail`, `retryUntil` and `lastTriedAt` fields on `HeldPostRecord`, the mark, Post
    All's second reason for leaving a row (a pending review), superseding, and settling a row both ways (at start for a
@@ -494,9 +498,9 @@ counted.
    a poll. Automatic posts and the retries of held rows go through `HeldPosts.post` and the journaled
    `PostingService.post`, and `recoverInterruptedPosts` runs at start before any retry, so a crash in the middle of an
    automatic post is recovered and never sent twice.
-5. **Permissions.** `auto` mode and the sandbox switch in all four adapters, the autopilot permission layer with its
+5. **Permissions.** Done 2026-12-10. `auto` mode and the sandbox switch in all four adapters, the autopilot permission layer with its
    cap, the scratch folder, fallbacks, and contract v7.
-6. **Interface.** Settings (General and Repositories), attention reasons and row lines, the Risk sort, the sweep
+6. **Interface.** Done 2026-12-10, compiled and tested, not driven by hand. Settings (General and Repositories), attention reasons and row lines, the Risk sort, the sweep
    (its sheet and headless runs; Your Move, menu bar, digest), the Autopilot entry with the settle timer, Take Over,
    Copilot's headless view, the trigger in History and Findings. Ready to Post's own interface is built: what is left
    there is the reasons' labels, the mark on a row that will post on its own, and the attention reasons.
@@ -505,6 +509,11 @@ counted.
    automatic runs waiting and one running, start it again, and check that the waiting ones come back in order, the
    running one is `interrupted` with its findings kept, nothing posts twice, and the settle timer is rebuilt from
    `contentChangedAt`.
+   - **Done 2026-12-10, except what Status lists as not covered.** `CrashProbe autopilot` killed autopilot with one
+     automatic run going and two waiting, and again once GitHub had taken a review, against the sandbox repository with
+     the fake agent. The app launched on a fresh home with autopilot on, applied migration v13 and read the sandbox's
+     pull requests. The run with a real agent reviewing automatically, and by hand through the new screens, is still to
+     do.
 
 At the end of each phase: `make build`, `make test`, commit and a short report. The report names any state the phase
 added that lives only in memory, and says why that is safe to lose on a quit or crash; otherwise it goes in the database. Merged into `main` locally at the end,
