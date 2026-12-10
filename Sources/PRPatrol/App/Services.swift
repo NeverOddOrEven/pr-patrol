@@ -18,6 +18,7 @@ struct Services {
     let autopilot: AutopilotDriver
     let posting: PostingService
     let heldPosts: HeldPosts
+    let retries: HeldReviewRetries
     let splitter: StackSplitter
     let afterPush: AfterPush
     let approver: PullRequestApprover
@@ -47,9 +48,12 @@ struct Services {
             state: state, config: configStore, starter: runs, hasPendingReview: { await posting.hasPendingReview(prKey: $0) }
         )
         splitter = StackSplitter(paths: paths, state: state, config: configStore, clients: clients, mirrors: mirrors)
-        heldPosts = HeldPosts(state: state, handlers: [
+        let heldPosts = HeldPosts(state: state, handlers: [
             SplitProposals(paths: paths, state: state, config: configStore, clients: clients),
+            ReviewPosts(paths: paths, state: state, config: configStore, posting: posting),
         ])
+        self.heldPosts = heldPosts
+        retries = HeldReviewRetries(state: state, heldPosts: heldPosts, posting: posting)
         afterPush = AfterPush(state: state, mirrors: mirrors)
         approver = PullRequestApprover(shell: shell, tokens: tokens)
         janitor = Janitor(

@@ -55,6 +55,8 @@ public enum NotificationPlanner {
         case .reviewFinished: events.reviewFinished
         case .reviewFailed: events.reviewFailed
         case .stackFixLost: events.stackFixLost
+        case .autopilotPosted: events.autopilotPosted
+        case .autopilotHeld: events.autopilotHeld
         case .closed, .merged, .stackRebased: false
         }
     }
@@ -72,6 +74,8 @@ public enum NotificationPlanner {
         case .findingsReady: "Findings are ready"
         case .reviewFinished: "The review finished"
         case .reviewFailed: "The review failed"
+        case .autopilotPosted: "Posted a review: \(event.summary)"
+        case .autopilotHeld: "A review waits for you: \(event.summary)"
         case .reviewSubmitted, .closed, .merged, .stackFixLost, .stackRebased: event.summary
         }
     }

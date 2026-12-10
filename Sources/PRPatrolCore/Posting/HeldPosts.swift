@@ -97,10 +97,13 @@ public enum HeadCheck: Equatable, Sendable {
 public struct HeldPostPreview: Equatable, Sendable {
     public var text: String
     public var headCheck: HeadCheck
+    /// What making the agent's text safe to send changed in it.
+    public var safeguards = SafeguardReport()
 
-    public init(text: String, headCheck: HeadCheck) {
+    public init(text: String, headCheck: HeadCheck, safeguards: SafeguardReport = SafeguardReport()) {
         self.text = text
         self.headCheck = headCheck
+        self.safeguards = safeguards
     }
 }
 
@@ -108,10 +111,14 @@ public struct HeldPostError: LocalizedError, Equatable {
     public let message: String
     /// Set when it wasn't posted because the pull request moved; posting it anyway is the user's choice.
     public var moved = false
+    /// Set when it wasn't posted because the user has a pending review on the pull request, which a post must never
+    /// delete or merge into. Post All leaves it, and it goes out once that review is submitted or deleted.
+    public var pendingReview = false
 
-    public init(_ message: String, moved: Bool = false) {
+    public init(_ message: String, moved: Bool = false, pendingReview: Bool = false) {
         self.message = message
         self.moved = moved
+        self.pendingReview = pendingReview
     }
 
     public var errorDescription: String? { message }
@@ -125,6 +132,15 @@ public protocol HeldPostKindHandler: Sendable {
     func preview(_ item: HeldPostRecord) async throws -> HeldPostPreview
     /// Posts it. Unless `allowMovedHead`, throws a `moved` error when its head check fails, and posts nothing.
     func post(_ item: HeldPostRecord, allowMovedHead: Bool) async throws
+    /// Tries again an item that posts on its own, as the automatic post that held it would have. Throws, with the new
+    /// reason kept on the item, if it still isn't posted. A kind whose items always wait for a click needn't say.
+    func retry(_ item: HeldPostRecord) async throws
+}
+
+extension HeldPostKindHandler {
+    public func retry(_ item: HeldPostRecord) async throws {
+        try await post(item, allowMovedHead: false)
+    }
 }
 
 /// Ready to Post: what waits for the user's click, posted each through its kind.
@@ -139,12 +155,15 @@ public actor HeldPosts {
         public var posted = 0
         /// Left for the user because the pull request moved, each with why.
         public var left: [String] = []
+        /// Left because the user's pending review on the pull request still blocks it, each with why.
+        public var blocked: [String] = []
         public var failed: [String] = []
 
         /// "Posted 2. Left 1: …", for a notice.
         public var summary: String {
             var parts = ["Posted \(posted)."]
             if !left.isEmpty { parts.append("Left \(left.count) for you: \(left.joined(separator: " "))") }
+            if !blocked.isEmpty { parts.append("Left \(blocked.count) because you have a pending review: \(blocked.joined(separator: " "))") }
             if !failed.isEmpty { parts.append("\(failed.count) failed: \(failed.joined(separator: " "))") }
             return parts.joined(separator: " ")
         }
@@ -186,6 +205,15 @@ public actor HeldPosts {
         try await state.markHeldPostPosted(id: id, at: now())
     }
 
+    /// Tries again an item that posts on its own. Not a click: it never posts past a moved head.
+    public func retry(id: Int64) async throws {
+        guard posting.insert(id).inserted else { throw HeldPostError("It is already being posted.") }
+        defer { posting.remove(id) }
+        let (record, handler) = try await find(id)
+        try await handler.retry(record)
+        try await state.markHeldPostPosted(id: id, at: now())
+    }
+
     /// Posts each waiting item whose head check passes, and leaves the others for the user.
     public func postAll() async -> PostAllResult {
         var result = PostAllResult()
@@ -195,6 +223,8 @@ public actor HeldPosts {
                 result.posted += 1
             } catch let error as HeldPostError where error.moved {
                 result.left.append("\(item.text) (\(error.message))")
+            } catch let error as HeldPostError where error.pendingReview {
+                result.blocked.append("\(item.text)")
             } catch {
                 result.failed.append("\(item.text): \(error.localizedDescription)")
             }

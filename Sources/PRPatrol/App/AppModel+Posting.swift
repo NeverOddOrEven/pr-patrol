@@ -25,14 +25,26 @@ extension AppModel {
         let posting = services.posting
         let logger = services.logger
         await services.runs.onFindings { [weak self] snapshot in
+            let automatic = (try? await services.state.run(snapshot.runID))?.trigger.isAutomatic == true
             switch await posting.automatic(snapshot) {
             case .posted(let result):
                 await logger.log(.info, "\(snapshot.runID): \(result.summary)")
                 await self?.settled(
                     snapshot.runID, prKey: snapshot.prKey, note: ([result.summary] + result.warnings).joined(separator: "\n")
                 )
+                if automatic {
+                    await self?.announceAutopilot(PatrolEvent(.autopilotPosted, summary: result.summary), prKey: snapshot.prKey)
+                }
             case .held(let reason):
                 await self?.outcome(reason, runID: snapshot.runID)
+                // Only a post that went to Ready to Post is news; a run in triage mode was never going to post.
+                let waiting = (try? await services.state.waitingReview(runID: snapshot.runID)) ?? nil
+                if let waiting {
+                    await self?.loadHeldPosts()
+                    if automatic {
+                        await self?.announceAutopilot(PatrolEvent(.autopilotHeld, summary: waiting.reason.label), prKey: snapshot.prKey)
+                    }
+                }
             }
         }
     }

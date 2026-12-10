@@ -45,13 +45,13 @@ public struct SplitProposals: HeldPostKindHandler {
         return "Split into \(loaded.split.parts.count) proposed"
     }
 
-    private func text(_ loaded: Loaded) async -> String {
+    private func text(_ loaded: Loaded, tally: SafeguardTally? = nil) async -> String {
         let footer = await config.current.config.review.attributionFooter
             ? CommentRenderer.footer(agent: loaded.run.agent, model: loaded.run.modelReported ?? loaded.run.modelRequested) : nil
         let marker = Marker(
             runID: loaded.run.id, findingID: Self.markerID, fingerprint: BriefPosting.fingerprint(loaded.split.prompt, source: Self.markerID)
         )
-        return CommentRenderer.splitProposal(loaded.split, footer: footer, marker: marker)
+        return CommentRenderer.splitProposal(loaded.split, footer: footer, marker: marker, tally: tally)
     }
 
     /// The proposal fits only the content its brief was written for.
@@ -62,7 +62,9 @@ public struct SplitProposals: HeldPostKindHandler {
 
     public func preview(_ item: HeldPostRecord) async throws -> HeldPostPreview {
         let loaded = try await load(item)
-        return HeldPostPreview(text: await text(loaded), headCheck: headCheck(loaded))
+        let tally = SafeguardTally()
+        let text = await text(loaded, tally: tally)
+        return HeldPostPreview(text: text, headCheck: headCheck(loaded), safeguards: tally.report)
     }
 
     public func post(_ item: HeldPostRecord, allowMovedHead: Bool) async throws {

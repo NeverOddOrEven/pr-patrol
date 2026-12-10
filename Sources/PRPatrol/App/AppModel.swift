@@ -33,6 +33,10 @@ final class AppModel {
     var notificationKeys: [String] = []
     /// When polling last resumed after the screen unlocked or the Mac woke.
     @ObservationIgnored private var resumedAt: Date?
+    /// What a quit left of a post, looked at once at start. A held review isn't tried again before it is done.
+    @ObservationIgnored private var postRecovery: Task<Void, Never>?
+    @ObservationIgnored private var autopilotEvents: [PolledEvent] = []
+    @ObservationIgnored private var autopilotFlush: Task<Void, Never>?
     var detailTab: DetailTab = .overview
     /// Kept here so the main window can open Settings at a particular tab.
     var settingsTab = SettingsTab.general
@@ -189,6 +193,10 @@ final class AppModel {
             }
             await follow(services.runs)
             await loadInterruptedSessions()
+            // A kill between a post and the settling of its row leaves a row for a run that did post.
+            if let settled = try? await services.state.settleStaleHeldReviews(at: Date()), settled > 0 {
+                await logger.log(.info, "Settled \(settled) held reviews whose runs had been posted or closed.")
+            }
             await postAutomatically(services)
         } catch {
             await fail("Couldn't open the PR Patrol home at \(paths.root.path): \(error.localizedDescription)")
@@ -199,7 +207,8 @@ final class AppModel {
         applySleepPolicy()
         await tidyWorktrees()
         await startPolling()
-        subscriptions.append(Task { [weak self] in await self?.recoverPosts() })
+        postRecovery = Task { [weak self] in await self?.recoverPosts() }
+        if let postRecovery { subscriptions.append(postRecovery) }
         await restoreQueue()
         subscriptions.append(Task { [weak self] in await self?.loadFollowUps() })
         subscriptions.append(Task { [weak self] in await self?.detectTools() })
@@ -414,6 +423,7 @@ final class AppModel {
         announce(results, full: scope == .all)
         if scope == .all { await expireRuns() }
         startAutomaticReviews(after: results)
+        retryHeldReviews(after: results)
         return PollOutcome(
             failed: results.contains { $0.error != nil },
             rateLimit: results.compactMap(\.rateLimit).min { $0.remaining < $1.remaining },
@@ -437,6 +447,46 @@ final class AppModel {
             for (key, message) in report.failures {
                 await services.logger.log(.warning, "Autopilot couldn't start a review of \(key): \(message)")
             }
+        }
+    }
+
+    /// Held reviews that post on their own are looked at again after the poll of their repository, once what a quit left
+    /// of a post is recovered. Not awaited, for the same reason as the reviews autopilot starts.
+    private func retryHeldReviews(after results: [RepoPollResult]) {
+        guard let services else { return }
+        let read = Set(results.filter { $0.error == nil }.map(\.repo.key))
+        guard !read.isEmpty else { return }
+        Task { [weak self] in
+            await self?.postRecovery?.value
+            let report = await services.retries.afterPoll(repoKeys: read)
+            for row in report.posted {
+                await services.logger.log(.info, "Posted the held review of \(row.prKey) that was waiting for a pending review or a failure to pass.")
+                await self?.announceAutopilot(PatrolEvent(.autopilotPosted, summary: "The held review went out."), prKey: row.prKey)
+            }
+            for row in report.nowWaiting {
+                await services.logger.log(.info, "The held review of \(row.prKey) now waits for a click: \(row.reason.label).")
+                await self?.announceAutopilot(PatrolEvent(.autopilotHeld, summary: row.reason.label), prKey: row.prKey)
+            }
+            if !report.posted.isEmpty || !report.nowWaiting.isEmpty {
+                await self?.loadHeldPosts()
+                await self?.reload()
+            }
+        }
+    }
+
+    /// What autopilot did on its own is recorded as an event and told about, with events that arrive close together
+    /// coalesced per repository.
+    func announceAutopilot(_ event: PatrolEvent, prKey: String) async {
+        try? await services?.state.add([event], prKey: prKey, at: Date())
+        guard let overview = overviews.first(where: { $0.id == prKey }) else { return }
+        autopilotEvents.append(PolledEvent(pr: overview.pr.ref, title: overview.pr.title, event: event))
+        autopilotFlush?.cancel()
+        autopilotFlush = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self else { return }
+            let batch = autopilotEvents
+            autopilotEvents = []
+            notifier.post(NotificationPlanner.plan(batch, config: config.notifications, muted: mutedKeys))
         }
     }
 

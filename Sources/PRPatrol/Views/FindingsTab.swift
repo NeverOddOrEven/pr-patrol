@@ -153,6 +153,7 @@ struct FindingsTab: View {
         plan.isEmpty ? "Nothing left to send"
             : "\(plan.inlineCount) inline · \(plan.bodyCount) in body · \(plan.replies.count) fixed"
                 + (plan.briefCount > 0 ? " · \(plan.briefCount) from the brief" : "")
+                + (plan.safeguards.summary.map { " · \($0)" } ?? "")
     }
 
     private func list(_ run: RunRecord, _ document: FindingsDocument) -> some View {
@@ -511,6 +512,7 @@ private struct FindingRow: View {
             case .triagedOut: return "not selected"
             case .dismissedByYou: return "skipped: you dismissed this"
             case .noRoom: return "didn't fit: post again to send it"
+            case .belowFloor: return "below the confidence floor"
             }
         case nil: return "…"
         }

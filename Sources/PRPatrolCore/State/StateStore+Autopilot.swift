@@ -68,3 +68,89 @@ extension StateStore {
         }
     }
 }
+
+/// Held `review` rows (SPEC §8.1): findings that would have posted on their own and didn't.
+extension StateStore {
+    /// Keeps a row's changed reason, detail and retry fields.
+    public func update(_ heldPost: HeldPostRecord) throws {
+        try database.write { try heldPost.update($0) }
+    }
+
+    /// The waiting `review` row of a run, if it has one. A run has at most one.
+    public func waitingReview(runID: String) throws -> HeldPostRecord? {
+        try database.read { db in
+            try HeldPostRecord
+                .filter(Column("runId") == runID && Column("kind") == HeldPostKind.review.rawValue
+                    && Column("status") == HeldPostStatus.waiting.rawValue)
+                .fetchOne(db)
+        }
+    }
+
+    /// Settles a run's waiting `review` row: its findings went out, or it was closed.
+    public func settleHeldReview(runID: String, as status: HeldPostStatus, at date: Date) throws {
+        try database.write { db in
+            try db.execute(
+                sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE runId = ? AND kind = ? AND status = ?",
+                arguments: [status.rawValue, date, runID, HeldPostKind.review.rawValue, HeldPostStatus.waiting.rawValue]
+            )
+        }
+    }
+
+    /// A later automatic run of the pull request has posted or been held, so the findings an older automatic run held
+    /// are stale. Its row becomes `superseded`, and a run still waiting is closed as superseded: not dismissed, and
+    /// without marking the pull request reviewed. One the user started is never stale.
+    public func supersedeHeldReviews(prKey: String, olderThan run: RunRecord, at date: Date) throws {
+        try database.write { db in
+            let rows = try HeldPostRecord
+                .filter(Column("prKey") == prKey && Column("kind") == HeldPostKind.review.rawValue
+                    && Column("status") == HeldPostStatus.waiting.rawValue && Column("runId") != run.id)
+                .fetchAll(db)
+            for row in rows {
+                guard let runID = row.runId, var older = try RunRecord.fetchOne(db, key: runID),
+                      older.trigger.isAutomatic, older.startedAt < run.startedAt else { continue }
+                if older.closedAs == nil, older.status == .findingsReady {
+                    older.closedAs = .superseded
+                    older.status = .finished
+                    try older.update(db)
+                }
+                try db.execute(
+                    sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE id = ? AND status = ?",
+                    arguments: [HeldPostStatus.superseded.rawValue, date, row.id, HeldPostStatus.waiting.rawValue]
+                )
+            }
+        }
+    }
+
+    /// At start: a kill between a post and the settling of its row leaves a waiting row for a run that did post, or that
+    /// was closed. A `confidenceFloor` row waits for findings its run didn't post, so a posted run doesn't settle it.
+    /// - Returns: How many rows were settled.
+    @discardableResult
+    public func settleStaleHeldReviews(at date: Date) throws -> Int {
+        try database.write { db in
+            var settled = 0
+            let rows = try HeldPostRecord
+                .filter(Column("kind") == HeldPostKind.review.rawValue && Column("status") == HeldPostStatus.waiting.rawValue)
+                .fetchAll(db)
+            for row in rows {
+                guard let runID = row.runId, let run = try RunRecord.fetchOne(db, key: runID) else { continue }
+                let status: HeldPostStatus?
+                if run.closedAs == .superseded {
+                    status = .superseded
+                } else if run.closedAs != nil && run.closedAs != .posted {
+                    status = .closed
+                } else if run.status == .posted && row.reason != .confidenceFloor {
+                    status = .posted
+                } else {
+                    status = nil
+                }
+                guard let status else { continue }
+                try db.execute(
+                    sql: "UPDATE heldPosts SET status = ?, settledAt = ? WHERE id = ? AND status = ?",
+                    arguments: [status.rawValue, date, row.id, HeldPostStatus.waiting.rawValue]
+                )
+                settled += 1
+            }
+            return settled
+        }
+    }
+}

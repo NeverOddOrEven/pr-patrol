@@ -8,6 +8,10 @@ public enum EventType: String, Codable, Sendable, CaseIterable {
     /// PR Patrol rebased the pull requests stacked above a branch a session pushed to. Recorded as already seen: it is
     /// something PR Patrol did, and there is nothing in it to be told about as new.
     case stackRebased
+    /// Autopilot, or a sweep, posted a review on its own.
+    case autopilotPosted
+    /// A review autopilot or a sweep made is held in Ready to Post. The event says why.
+    case autopilotHeld
 }
 
 public struct PatrolEvent: Equatable, Sendable {

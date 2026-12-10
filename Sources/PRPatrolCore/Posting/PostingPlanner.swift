@@ -101,6 +101,9 @@ public enum SkipReason: Equatable, Sendable {
     case dismissedByYou
     /// The review body was full. Not sent, so a later post can carry it.
     case noRoom
+    /// Below the confidence floor of an automatic post. Not recorded, so a post that waives the floor can send it;
+    /// and not `triagedOut`, which is the user's choice.
+    case belowFloor
 }
 
 public enum Placement: Equatable, Sendable {
@@ -151,6 +154,11 @@ public struct PostingPlan: Equatable, Sendable {
     public var ignored: [IgnoredResolution]
     /// What the brief adds to the body.
     public var brief: [PlannedBriefEntry] = []
+    /// What making the agent's text safe to send changed in what this plan sends.
+    public var safeguards = SafeguardReport()
+
+    /// Findings an automatic post left out for their confidence.
+    public var belowFloorCount: Int { findings.count { $0.placement == .skipped(.belowFloor) } }
 
     public var briefCount: Int { brief.count(where: \.isSent) }
 
@@ -187,6 +195,9 @@ public struct PostingInput: Sendable {
     public var brief: BriefDocument?
     /// Fingerprints of brief entries already in the user's reviews on the pull request.
     public var postedBrief: Set<String> = []
+    /// For an automatic post: findings that state a confidence below this are left out, and the rest go. A finding that
+    /// states none is posted, since nothing says it is doubtful.
+    public var confidenceFloor: Double?
 
     public init(
         runID: String, headSha: String, agent: AgentKind = .claude, model: String? = nil, document: FindingsDocument,
@@ -220,6 +231,7 @@ public enum PostingPlanner {
     public static func plan(_ input: PostingInput) -> PostingPlan {
         var input = input
         input.triage = input.triage.current(for: input.document)
+        let tally = SafeguardTally()
         let excludes = input.pathExcludes.map(PathGlob.init)
         var planned = input.document.findings.map { original -> PlannedFinding in
             var finding = input.triage.edits[original.id] ?? original
@@ -233,7 +245,7 @@ public enum PostingPlanner {
             }
             let (later, laterIgnored) = stackNote(finding, input)
             let placement: Placement
-            if let skip = skip(finding.id, fingerprint: fingerprint, input) {
+            if let skip = skip(finding.id, fingerprint: fingerprint, confidence: finding.confidence, input) {
                 placement = .skipped(skip)
             } else if excludes.contains(where: { $0.matches(finding.path) }) {
                 placement = .body(.excludedPath)
@@ -261,7 +273,7 @@ public enum PostingPlanner {
             planned[index].placement = .body(.overLimit)
         }
 
-        let (replies, ignored) = resolutions(input)
+        let (replies, ignored) = resolutions(input, tally)
         let brief = (input.brief.map(BriefPosting.entries) ?? []).map { entry in
             var entry = entry
             if input.postedBrief.contains(entry.fingerprint) {
@@ -276,14 +288,19 @@ public enum PostingPlanner {
         // A first review with nothing at all to report still says so.
         let clean = !input.hasPosted && planned.isEmpty
         guard fresh || clean else {
-            return PostingPlan(findings: planned, replies: replies, ignored: ignored, brief: brief)
+            var plan = PostingPlan(findings: planned, replies: replies, ignored: ignored, brief: brief)
+            plan.safeguards = tally.report
+            return plan
         }
-        let review = request(planned, brief, input, inline: true)
+        // The fallback says the same in other places, so only the review itself is counted.
+        let review = request(planned, brief, input, inline: true, tally: tally)
         let fallback = planned.contains { $0.placement == .inline } ? request(planned, brief, input, inline: false) : nil
-        return PostingPlan(
+        var plan = PostingPlan(
             findings: markingOmitted(planned, from: review), review: review, fallback: fallback,
             replies: replies, ignored: ignored, brief: markingOmitted(brief, from: review, runID: input.runID)
         )
+        plan.safeguards = tally.report
+        return plan
     }
 
     /// Marks the brief entries `review` has no room for.
@@ -337,16 +354,18 @@ public enum PostingPlanner {
         Severity.allCases.firstIndex(of: severity) ?? 0
     }
 
-    private static func skip(_ id: String, fingerprint: String, _ input: PostingInput) -> SkipReason? {
+    private static func skip(_ id: String, fingerprint: String, confidence: Double?, _ input: PostingInput) -> SkipReason? {
         if input.sent.contains(fingerprint) { return .alreadyPosted }
         let matching = input.threads.filter { $0.fingerprint == fingerprint }
         if matching.contains(where: { !$0.isResolved }) { return .duplicate }
         if matching.contains(where: { !$0.resolvedByPRPatrol && !$0.quoteChanged }) { return .dismissed }
         if input.dismissals.contains(fingerprint) { return .dismissedByYou }
-        return input.triage.excludedFindings.contains(id) ? .triagedOut : nil
+        if input.triage.excludedFindings.contains(id) { return .triagedOut }
+        if let floor = input.confidenceFloor, let confidence, confidence < floor { return .belowFloor }
+        return nil
     }
 
-    private static func resolutions(_ input: PostingInput) -> ([PlannedReply], [IgnoredResolution]) {
+    private static func resolutions(_ input: PostingInput, _ tally: SafeguardTally) -> ([PlannedReply], [IgnoredResolution]) {
         var replies: [PlannedReply] = []
         var ignored: [IgnoredResolution] = []
         for resolution in input.document.resolutions {
@@ -371,7 +390,8 @@ public enum PostingPlanner {
                 } else if let comment = thread.commentID {
                     let body = CommentRenderer.laterReply(
                         number: number, evidence: resolution.evidence, footer: footer(input),
-                        marker: Marker(runID: input.runID, findingID: laterMarkerID(number), fingerprint: thread.fingerprint)
+                        marker: Marker(runID: input.runID, findingID: laterMarkerID(number), fingerprint: thread.fingerprint),
+                        tally: tally
                     )
                     replies.append(PlannedReply(threadID: thread.threadID, commentID: comment, body: body, resolve: false))
                 } else {
@@ -388,7 +408,7 @@ public enum PostingPlanner {
             } else if let comment = thread.commentID {
                 let body = thread.fixedReplyRuns.contains(input.runID) ? nil : CommentRenderer.fixedReply(
                     sha: input.headSha, evidence: resolution.evidence, footer: footer(input),
-                    marker: Marker(runID: input.runID, findingID: fixedMarkerID, fingerprint: thread.fingerprint)
+                    marker: Marker(runID: input.runID, findingID: fixedMarkerID, fingerprint: thread.fingerprint), tally: tally
                 )
                 replies.append(PlannedReply(threadID: thread.threadID, commentID: comment, body: body))
             } else {
@@ -423,13 +443,14 @@ public enum PostingPlanner {
     static let questionsHeading = "Questions for the author"
 
     private static func request(
-        _ planned: [PlannedFinding], _ brief: [PlannedBriefEntry], _ input: PostingInput, inline: Bool
+        _ planned: [PlannedFinding], _ brief: [PlannedBriefEntry], _ input: PostingInput, inline: Bool,
+        tally: SafeguardTally? = nil
     ) -> ReviewRequest {
         func marker(_ item: PlannedFinding) -> Marker {
             Marker(runID: input.runID, findingID: item.finding.id, fingerprint: item.fingerprint)
         }
         func listed(_ items: [PlannedFinding]) -> [String] {
-            items.map { CommentRenderer.listed($0.finding, line: $0.line, marker: marker($0), later: $0.later) }
+            items.map { CommentRenderer.listed($0.finding, line: $0.line, marker: marker($0), later: $0.later, tally: tally) }
         }
         var comments: [ReviewCommentDraft] = []
         var sections: [(title: String, entries: [String])] = []
@@ -450,7 +471,8 @@ public enum PostingPlanner {
                     path: item.finding.path, line: end, side: side.rawValue,
                     startLine: start, startSide: start == nil ? nil : side.rawValue,
                     body: CommentRenderer.inline(
-                        item.finding, applicable: applicable, footer: footer(input), marker: marker(item), later: item.later
+                        item.finding, applicable: applicable, footer: footer(input), marker: marker(item), later: item.later,
+                        tally: tally
                     )
                 )
             }
@@ -463,16 +485,16 @@ public enum PostingPlanner {
         let sent = brief.filter(\.isSent)
         sections.append((mismatchHeading, sent.compactMap { entry in
             guard case .mismatch(let claim) = entry.kind else { return nil }
-            return CommentRenderer.mismatch(claim, marker: BriefPosting.marker(runID: input.runID, entry))
+            return CommentRenderer.mismatch(claim, marker: BriefPosting.marker(runID: input.runID, entry), tally: tally)
         }))
         sections.append((questionsHeading, sent.compactMap { entry in
             guard case .question(let question) = entry.kind else { return nil }
-            return CommentRenderer.question(question, marker: BriefPosting.marker(runID: input.runID, entry))
+            return CommentRenderer.question(question, marker: BriefPosting.marker(runID: input.runID, entry), tally: tally)
         }))
         let body = CommentRenderer.body(
             summary: input.document.summary, sections: sections, footer: footer(input),
             marker: Marker(runID: input.runID, findingID: summaryMarkerID, fingerprint: ""),
-            folded: [heading(.laterInStack, input)]
+            folded: [heading(.laterInStack, input)], tally: tally
         )
         return ReviewRequest(commitID: input.headSha, body: body, event: input.event, comments: comments)
     }

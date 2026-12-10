@@ -148,12 +148,16 @@ public struct NotificationEvents: Codable, Equatable, Sendable {
     public var newFeedback: Bool?
     /// A fix a finding was posted as waiting for, higher in the stack, may be gone.
     public var stackFixLost = true
+    /// A review autopilot or a sweep posted on its own.
+    public var autopilotPosted = true
+    /// A review autopilot or a sweep made waits in Ready to Post.
+    public var autopilotHeld = true
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case newPR, prUpdated, threadReply, threadResolved, mentioned, reviewFinished, reviewFailed, findingsReady
-        case reviewSubmitted, newFeedback, stackFixLost
+        case reviewSubmitted, newFeedback, stackFixLost, autopilotPosted, autopilotHeld
     }
 
     /// What the setting means now, for a control: changing it stores a value of its own.
@@ -180,6 +184,8 @@ public struct NotificationEvents: Codable, Equatable, Sendable {
         try values.read(.reviewSubmitted, into: &reviewSubmitted)
         try values.read(.newFeedback, into: &newFeedback)
         try values.read(.stackFixLost, into: &stackFixLost)
+        try values.read(.autopilotPosted, into: &autopilotPosted)
+        try values.read(.autopilotHeld, into: &autopilotHeld)
     }
 }
 

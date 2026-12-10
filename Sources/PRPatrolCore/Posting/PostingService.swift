@@ -73,11 +73,14 @@ public struct PostingOptions: Sendable {
     public var sendReplies: Bool
     /// The plan that was previewed; posting stops if it no longer holds.
     public var expected: PostingPlan?
+    /// For an automatic post: findings below this confidence are left out. A click leaves it nil.
+    public var confidenceFloor: Double?
 
     public init(
         triage: Triage = Triage(), allowMovedHead: Bool = false, sendReview: Bool = true,
-        sendReplies: Bool = true, expected: PostingPlan? = nil
+        sendReplies: Bool = true, expected: PostingPlan? = nil, confidenceFloor: Double? = nil
     ) {
+        self.confidenceFloor = confidenceFloor
         self.triage = triage
         self.allowMovedHead = allowMovedHead
         self.sendReview = sendReview
@@ -97,6 +100,10 @@ public struct PostingResult: Equatable, Sendable {
     public var replied = 0
     public var resolved = 0
     public var heldReplies = 0
+    /// Findings left out for their confidence, which wait in Ready to Post.
+    public var belowFloor = 0
+    /// What making the agent's text safe changed in what was sent.
+    public var safeguards = SafeguardReport()
     public var warnings: [String] = []
 
     public var summary: String {
@@ -114,6 +121,8 @@ public struct PostingResult: Equatable, Sendable {
             parts.append("\(Self.count(replied, "reply", "replies")), \(Self.count(resolved, "thread", "threads")) resolved")
         }
         if heldReplies > 0 { parts.append("\(Self.count(heldReplies, "fixed-thread reply", "fixed-thread replies")) waiting for you") }
+        if belowFloor > 0 { parts.append("\(Self.count(belowFloor, "finding", "findings")) below the confidence floor waiting for you") }
+        if let changed = safeguards.summary { parts.append(changed) }
         return parts.joined(separator: " · ")
     }
 
@@ -449,7 +458,8 @@ public actor PostingService {
         guard try await take(prKey) else { throw PostingError.busy }
         defer { busy.remove(prKey) }
 
-        let gathered = try await gather(runID, triage: options.triage)
+        var gathered = try await gather(runID, triage: options.triage)
+        gathered.input.confidenceFloor = options.confidenceFloor
         let plan = PostingPlanner.plan(gathered.input)
         if let expected = options.expected, expected.review != plan.review || expected.replies != plan.replies {
             throw PostingError.changed
@@ -491,6 +501,8 @@ public actor PostingService {
         let runID = gathered.run.id
         var result = PostingResult()
         result.heldReplies = options.sendReplies ? 0 : plan.replies.count
+        result.belowFloor = plan.belowFloorCount
+        if review != nil || !replies.isEmpty { result.safeguards = plan.safeguards }
         var findings = plan.findings
         var sending = plan
         sending.review = review
@@ -717,7 +729,7 @@ public actor PostingService {
             case .skipped(.duplicate): status = .duplicate
             case .skipped(.dismissed), .skipped(.dismissedByYou): status = .dismissed
             case .skipped(.triagedOut): status = .triagedOut
-            case .skipped(.alreadyPosted), .skipped(.noRoom): return nil
+            case .skipped(.alreadyPosted), .skipped(.noRoom), .skipped(.belowFloor): return nil
             }
             // Nothing was sent if there was no review to carry it.
             if reviewID == nil, status == .posted || status == .overflow { return nil }
@@ -737,6 +749,7 @@ public actor PostingService {
         }
         // Only now has the PR been reviewed: the findings went out, or a pending review holds them.
         try await state.markReviewed(runID: gathered.run.id, closedAs: .posted)
+        try? await state.settleHeldReview(runID: gathered.run.id, as: .posted, at: now())
         await pin(gathered.pr.ref, sha: gathered.run.headSha)
     }
 
@@ -809,6 +822,7 @@ public actor PostingService {
             throw PostingError.unavailable("Only a run with findings waiting can be closed this way.")
         }
         try await state.markReviewed(runID: runID, closedAs: .nothingToPost, status: .finished)
+        try? await state.settleHeldReview(runID: runID, as: .closed, at: now())
         try? await state.endPost(runID: runID)
         if let pr = try await state.pr(run.prKey) { await pin(pr.ref, sha: run.headSha) }
     }
@@ -933,6 +947,10 @@ public actor PostingService {
         }
     }
 
+    /// How long a held post that will post on its own keeps trying: from the first failure, or the first time a pending
+    /// review of the user's stopped it. After that it waits for a click, and says so.
+    public static let retryWindow: TimeInterval = 24 * 3600
+
     /// Posts findings that need no confirmation, according to the run's mode and post mode.
     public func automatic(_ snapshot: FindingsSnapshot) async -> AutomaticPosting {
         guard snapshot.document != nil, let run = try? await state.run(snapshot.runID) else {
@@ -941,17 +959,104 @@ public actor PostingService {
         let interactivePost = await config.current.config.review.interactivePost
         if run.postMode == .triage { return .held("Triage mode: choose what to post in the Findings tab.") }
         if run.wasAttended, interactivePost == .confirm { return .held("Waiting for you to post.") }
+        return await attempt(run)
+    }
+
+    /// What PR Patrol does on its own with a run's findings: posts them, or holds them in Ready to Post with the reason.
+    /// A held post that will post on its own is tried again through here, so it meets the same gate and floor.
+    ///
+    /// For a run an automatic trigger started, the repository's gate holds everything, and the confidence floor leaves
+    /// out findings below it and holds those. A run the user started has neither.
+    public func attempt(_ run: RunRecord) async -> AutomaticPosting {
+        var settings: EffectiveAutopilot?
+        if run.trigger.isAutomatic, let repoKey = try? await state.pr(run.prKey)?.repoKey {
+            settings = await config.current.config.autopilot(forRepositoryKey: repoKey)
+        }
         do {
+            if settings?.gate == true {
+                // Held only if something would have gone out: a review whose findings are all already there has no post.
+                let preview = try await self.preview(runID: run.id)
+                if !preview.plan.isEmpty {
+                    await hold(run, .gate)
+                    await supersedeOlder(than: run)
+                    return .held("Held by the gate: it waits in Ready to Post.")
+                }
+            }
             while true {
                 do {
-                    return .posted(try await post(runID: run.id, options: PostingOptions(sendReplies: run.postMode == .comment)))
+                    let result = try await post(runID: run.id, options: PostingOptions(
+                        sendReplies: run.postMode == .comment, confidenceFloor: settings?.confidenceFloor
+                    ))
+                    if result.belowFloor > 0 { await hold(run, .confidenceFloor) }
+                    await supersedeOlder(than: run)
+                    return .posted(result)
                 } catch PostingError.busy {
                     // A rewrite that arrives mid-post is sent once the earlier one is done.
                     try await Task.sleep(for: .milliseconds(200))
                 }
             }
         } catch {
-            return .held(error.localizedDescription)
+            return .held(await holdAfterFailure(run, error))
         }
+    }
+
+    /// Whether a failure is one that passes by itself: GitHub having a bad moment, a limit that resets, no network.
+    static func isPassing(_ error: any Error) -> Bool {
+        switch error {
+        case GitHubError.server, GitHubError.rateLimited, is URLError: true
+        default: false
+        }
+    }
+
+    /// Makes a row of a failure, and says what it was.
+    private func holdAfterFailure(_ run: RunRecord, _ error: any Error) async -> String {
+        switch error {
+        case PostingError.unavailable:
+            return error.localizedDescription
+        case PostingError.headMoved:
+            await hold(run, .headMoved)
+        case PostingError.pendingReview:
+            await hold(run, .pendingReview, retries: true)
+        default:
+            await hold(run, .postFailed, detail: error.localizedDescription, retries: Self.isPassing(error))
+        }
+        await supersedeOlder(than: run)
+        return error.localizedDescription
+    }
+
+    /// Keeps a run's one waiting `review` row, made or brought up to date. `retries` is whether the row will post on its
+    /// own, until `retryWindow` after it first did.
+    private func hold(_ run: RunRecord, _ reason: HeldPostReason, detail: String? = nil, retries: Bool = false) async {
+        let at = now()
+        var until: Date?
+        var existing = try? await state.waitingReview(runID: run.id)
+        if let row = existing {
+            until = row.reason == reason ? row.retryUntil : (retries ? at.addingTimeInterval(Self.retryWindow) : nil)
+        } else {
+            until = retries ? at.addingTimeInterval(Self.retryWindow) : nil
+        }
+        var note = detail
+        if let limit = until, limit <= at {
+            until = nil
+            note = [detail, "Stopped trying again after 24 hours."].compactMap { $0 }.joined(separator: " ")
+        }
+        if var row = existing {
+            row.reason = reason
+            row.detail = note
+            row.retryUntil = until
+            row.lastTriedAt = at
+            try? await state.update(row)
+        } else {
+            existing = try? await state.insert(HeldPostRecord(
+                prKey: run.prKey, kind: .review, runId: run.id, reason: reason, headSha: run.headSha, createdAt: at,
+                detail: note, retryUntil: until, lastTriedAt: at
+            ))
+        }
+    }
+
+    /// A later automatic run has posted or been held, so what an older one still holds is stale.
+    private func supersedeOlder(than run: RunRecord) async {
+        guard run.trigger.isAutomatic else { return }
+        try? await state.supersedeHeldReviews(prKey: run.prKey, olderThan: run, at: now())
     }
 }

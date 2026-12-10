@@ -27,6 +27,8 @@ enum ConfigTemplate {
         # newFeedback: true               # my PRs; follows threadReply when not set
         findingsReady: false              # interactive sessions
         stackFixLost: true                # a fix a finding was posted as waiting for, higher in the stack, may be gone
+        autopilotPosted: true             # autopilot or a sweep posted a review on its own
+        autopilotHeld: true               # a review autopilot or a sweep made waits in Ready to Post
 
     github:
       hosts:

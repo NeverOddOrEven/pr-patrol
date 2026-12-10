@@ -53,6 +53,9 @@ struct ReadyToPostList: View {
                     Tag(item.record.reason.label)
                 }
                 .font(.caption)
+                if let detail = item.record.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
             Spacer()
             Button("Post…") { model.previewHeld(item) }
@@ -82,6 +85,9 @@ struct HeldPreviewSheet: View {
             .padding(6)
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
             Text("This is the text exactly as it will be posted, as you.").font(.caption).foregroundStyle(.secondary)
+            if let changed = request.preview.safeguards.summary {
+                Text("Made safe to send: \(changed).").font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
