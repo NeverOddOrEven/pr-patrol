@@ -103,7 +103,15 @@ public struct CursorAdapter: AgentAdapter {
         let permissions = request.permissions
         try validate([request.model] + permissions.values)
         // Without `--force` a command not allowed in `.cursor/cli.json` asks, or in a headless run is refused.
-        var arguments = permissions.mode == .restricted ? [] : ["--force"]
+        let effective = AgentPermissionSupport.resolve(.cursor, mode: permissions.mode, sandbox: permissions.sandbox)
+        var arguments: [String]
+        switch effective.mode {
+        case .restricted: arguments = []
+        // Its classifier can't be combined with `--force`, and only holds deny rules with the sandbox on.
+        case .auto: arguments = ["--auto-review"]
+        case .standard, .allowAll: arguments = ["--force"]
+        }
+        if effective.sandbox { arguments += ["--sandbox", "enabled"] }
         if let model = request.model { arguments += ["--model", model] }
         for directory in permissions.directories { arguments += ["--add-dir", directory] }
         return arguments

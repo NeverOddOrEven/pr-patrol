@@ -327,6 +327,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         var outcome = HeadlessOutcome()
         let lines = [
             #"{"type":"tool.execution_complete","data":{"success":false,"model":"m1","error":{"message":"Permission to run this tool was denied due to the following rules: `shell(curl:*)`"}}}"#,
+            #"{"type":"tool.execution_complete","data":{"success":false,"error":{"message":"Permission denied because no interactive user response was available"}}}"#,
             #"{"type":"tool.execution_complete","data":{"success":false,"error":{"message":"exit 1"}}}"#,
             #"{"type":"assistant.message","data":{"model":"m1","content":"","toolRequests":[]}}"#,
             #"{"type":"assistant.message","data":{"model":"m1","content":"REFUSED"}}"#,
@@ -334,7 +335,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         ]
         for line in lines { _ = CopilotAdapter().consume(Data(line.utf8), into: &outcome) }
         #expect(outcome.finalMessage == "REFUSED")
-        #expect(outcome.deniedCount == 1)
+        #expect(outcome.deniedCount == 2)
         #expect(outcome.sessionID == "s1")
         #expect(outcome.modelReported == "m1")
     }

@@ -68,7 +68,8 @@ enum ConfigTemplate {
         extraArgs: []
         timeoutMinutes: 60
       permissions:                        # for every tool and harness; a repository can replace any part
-        mode: standard                    # restricted | standard | allowAll
+        mode: standard                    # restricted | auto | standard | allowAll
+        sandbox: false                    # run shell commands in the tool's own sandbox, where it has one
         directories: []                   # folders outside the worktree the agent may use: absolute or ~/ paths
         urls: []                          # sites Copilot may fetch without asking
         allowedCommands: [git diff, git log, git show, git blame, rg, ls]   # run without asking in restricted mode
@@ -91,6 +92,9 @@ enum ConfigTemplate {
       # dailyLimit: 10                    # the most automatic reviews started in a day; no limit when not set
       gate: false                         # true holds findings in Ready to Post instead of posting them
       # confidenceFloor: 0.5              # findings below this wait in Ready to Post; none when not set
+      permissions:                        # at most what a review you start has in the same repository
+        mode: auto                        # restricted | auto | standard | allowAll
+        sandbox: false                    # on if this or the repository's permissions turn it on
 
     storage:
       runRetentionDays: 90
@@ -119,6 +123,7 @@ enum ConfigTemplate {
     #       gate: true
     #       harness: quick-pass           # for a cheaper first pass; the repository's own harness when not set
     #       agent: claude
+    #       permissions: {}               # mode and sandbox, in place of the global autopilot ones
     #     grok:                           # Grok Build only; all off unless set
     #       trust: false                  # --trust, so base-branch AGENTS.md is read; records a grant for each worktree folder
     #       hardened: false               # --no-memory, and deny reads of .grok/auth.json

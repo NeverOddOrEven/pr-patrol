@@ -173,6 +173,14 @@ public actor RunCoordinator {
         return "\(formatter.string(from: date))-\(UUID().uuidString.prefix(6).lowercased())"
     }
 
+    /// With Sandbox commands on for a tool whose sandbox takes `TMPDIR` from PR Patrol, the run's folder for temporary
+    /// files and the variable that points commands at it. Nothing otherwise.
+    private func sandboxTemp(_ permissions: LaunchPermissions, agent: AgentKind, artifacts: RunArtifacts) -> [String: String] {
+        let effective = AgentPermissionSupport.resolve(agent, mode: permissions.mode, sandbox: permissions.sandbox)
+        guard effective.sandbox, effective.ownTemp, let path = try? artifacts.makeSandboxTemp() else { return [:] }
+        return ["TMPDIR": path]
+    }
+
     private func reserve(_ prKey: String, runID: String, mode: SessionMode) throws {
         if let existing = sessions[prKey] {
             throw RunError("This pull request already has a session.", activeRunID: existing.runID)
@@ -252,16 +260,18 @@ public actor RunCoordinator {
         var staged = try await stage(request, runID: runID, record: &record)
         let mode = staged.run.mode
         let sessionID = staged.adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
+        let permissions = LaunchPermissions(staged.permissions)
+        let temp = sandboxTemp(permissions, agent: staged.run.agent, artifacts: staged.artifacts)
         let launch = LaunchRequest(
             mode: mode, worktree: staged.prepared.url.path, model: staged.model, effort: staged.run.effort,
             context: staged.run.context, deniedCommands: staged.permissions.deniedCommands,
-            permissions: LaunchPermissions(staged.permissions), extraArgs: staged.agentConfig.extraArgs, sessionID: sessionID,
+            permissions: permissions, extraArgs: staged.agentConfig.extraArgs, sessionID: sessionID,
             grok: staged.target.repository.grok
         )
         let arguments = try staged.adapter.arguments(launch)
         let environment = AgentEnvironment.make(
             base: await dependencies.shell.environment(), secrets: staged.secrets, terminal: mode == .interactive
-        )
+        ).merging(temp) { _, new in new }
         try await commit(&staged, arguments: arguments, sessionID: sessionID, group: nil, record: &record)
         let pr = staged.target.pr
 
@@ -363,13 +373,16 @@ public actor RunCoordinator {
         try checkNotCancelled(pr.key)
 
         let worktree = SafeDirectory(prepared.url)
+        let resolved = config.permissions(for: repository, trigger: request.trigger)
+        let applied = AgentPermissionSupport.resolve(kind, mode: resolved.mode, sandbox: resolved.sandbox)
         let prompt = PromptRenderer.render(harness, .init(
             repository: pr.repo, number: pr.number, worktree: prepared.url.path,
             baseSha: prepared.fetched.baseSha, mergeBase: prepared.fetched.mergeBase,
-            headSha: prepared.fetched.headSha, mode: mode, stack: prepared.stack, brief: run.brief == true
+            headSha: prepared.fetched.headSha, mode: mode, stack: prepared.stack, brief: run.brief == true,
+            refusals: applied.mode == .auto,
+            sandbox: applied.sandbox ? .init(networkBlocked: applied.networkBlocked, ownTemp: applied.ownTemp) : nil
         ))
         try worktree.write(Data(prompt.utf8), to: RunArtifacts.promptPath)
-        let resolved = config.permissions(for: repository)
         for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: LaunchPermissions(resolved)) {
             try worktree.write(data, to: path)
         }
@@ -448,15 +461,17 @@ public actor RunCoordinator {
         sessions[run.prKey]?.harnessID = run.harnessId
         do {
             let reopened = try await reopen(run)
+            let permissions = LaunchPermissions(reopened.permissions)
+            let temp = sandboxTemp(permissions, agent: run.agent, artifacts: reopened.artifacts)
             let arguments = try reopened.adapter.resumeArguments(sessionID: reopened.sessionID, LaunchRequest(
                 mode: .interactive, worktree: reopened.url.path, model: run.modelRequested, effort: run.effort,
                 context: run.context, deniedCommands: reopened.permissions.deniedCommands,
-                permissions: LaunchPermissions(reopened.permissions), extraArgs: reopened.agentConfig.extraArgs,
+                permissions: permissions, extraArgs: reopened.agentConfig.extraArgs,
                 grok: reopened.target.repository.grok
             ))
             let environment = AgentEnvironment.make(
                 base: await dependencies.shell.environment(), secrets: reopened.secrets, terminal: true
-            )
+            ).merging(temp) { _, new in new }
             try checkNotCancelled(run.prKey)
             try await markResumed(reopened)
             emit(.changed)
@@ -505,7 +520,7 @@ public actor RunCoordinator {
             excluding: .init(paths: Set(run.excludedInstructions ?? []), globs: target.repository.instructionExcludes)
         )
         try artifacts.restore(into: prepared.url)
-        let resolved = target.config.permissions(for: target.repository)
+        let resolved = target.config.permissions(for: target.repository, trigger: run.trigger)
         for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: LaunchPermissions(resolved)) {
             try SafeDirectory(prepared.url).write(data, to: path)
         }
@@ -581,12 +596,14 @@ public actor RunCoordinator {
             var permissions = LaunchPermissions(anchor.permissions)
             permissions.directories += others
             permissions.otherWorktrees = others
+            let temp = sandboxTemp(permissions, agent: anchorRun.agent, artifacts: anchor.artifacts)
             let arguments = try anchor.adapter.resumeArguments(sessionID: anchor.sessionID, LaunchRequest(
                 mode: .interactive, worktree: anchor.url.path, model: anchorRun.modelRequested, effort: anchorRun.effort,
                 context: anchorRun.context, deniedCommands: anchor.permissions.deniedCommands, permissions: permissions,
                 extraArgs: anchor.agentConfig.extraArgs, grok: anchor.target.repository.grok
             ))
             let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: anchor.secrets, terminal: true)
+                .merging(temp) { _, new in new }
             try checkNotCancelled(anchorRun.prKey)
             for member in reopened { try await markResumed(member) }
             emit(.changed)
@@ -679,6 +696,7 @@ public actor RunCoordinator {
         var permissions = LaunchPermissions(anchor.permissions)
         permissions.directories += others
         permissions.otherWorktrees = others
+        let temp = sandboxTemp(permissions, agent: anchor.run.agent, artifacts: anchor.artifacts)
         let sessionID = anchor.adapter.preassignsSessionID ? UUID().uuidString.lowercased() : nil
         let launch = LaunchRequest(
             mode: .interactive, worktree: anchor.prepared.url.path, prompt: StackReviewPrompt.initialPrompt, model: anchor.model,
@@ -687,6 +705,7 @@ public actor RunCoordinator {
         )
         let arguments = try anchor.adapter.arguments(launch)
         let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: anchor.secrets, terminal: true)
+            .merging(temp) { _, new in new }
         let prompt = StackReviewPrompt.render(
             repository: anchorPR.repo,
             members: staged.map { .init(number: $0.target.pr.number, worktree: $0.prepared.url.path, brief: $0.run.brief == true) },
@@ -1280,6 +1299,12 @@ public actor RunCoordinator {
     public func recoverAtStart() async throws -> StartRecovery {
         ProcessJournal.keep(in: dependencies.paths.running)
         let ended = await ProcessJournal.reapOrphans(in: dependencies.paths.running)
+        // What a run that was cut short left in its sandbox's folder for temporary files goes with it.
+        for run in try await state.allRuns() where run.status.isActive {
+            if let ref = try await state.pr(run.prKey)?.ref {
+                RunArtifacts(dependencies.paths.runDirectory(for: ref, runID: run.id)).removeSandboxTemp()
+            }
+        }
         try await state.failInterruptedRuns(at: dependencies.now())
         return StartRecovery(agentsEnded: ended.count, sessionsRecorded: await recordLeftoverSessions())
     }
@@ -1729,6 +1754,7 @@ public actor RunCoordinator {
         if let run = updated {
             if let ref = pr?.ref {
                 let artifacts = RunArtifacts(dependencies.paths.runDirectory(for: ref, runID: run.id))
+                artifacts.removeSandboxTemp()
                 if var meta = artifacts.meta {
                     meta.endedAt = run.endedAt
                     meta.exitCode = exitCode

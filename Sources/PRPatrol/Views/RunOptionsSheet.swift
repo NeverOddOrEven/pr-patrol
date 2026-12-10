@@ -101,6 +101,10 @@ struct RunOptionsSheet: View {
                 } label: {
                     label("Tool", source(settings.agent.source))
                 }
+                let permissions = model.config.permissions(for: repository)
+                ForEach(AgentPermissionSupport.resolve(kind, mode: permissions.mode, sandbox: permissions.sandbox).notes, id: \.self) { note in
+                    SettingNoticeLabel(notice: SettingNotice(text: note, isProblem: false))
+                }
                 if !onBranch {
                     Picker(selection: Binding(get: { settings.postMode.value }, set: { postMode = $0 })) {
                         ForEach(PostMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }

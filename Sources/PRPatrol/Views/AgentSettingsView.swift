@@ -159,6 +159,7 @@ extension PermissionMode {
     var title: String {
         switch self {
         case .restricted: "Restricted"
+        case .auto: "Auto"
         case .standard: "Standard"
         case .allowAll: "Allow all"
         }
@@ -169,6 +170,9 @@ extension PermissionMode {
         case .restricted:
             "Only the allowed commands run without asking, besides writing PR Patrol's own files and mv. A terminal "
                 + "session asks you about anything else, and a headless run refuses it. Not yet tried in real sessions."
+        case .auto:
+            "The tool's own safety check decides, and refuses what it judges unsafe instead of asking. It is a classifier, "
+                + "not a security boundary. Where PR Patrol hasn't verified a tool's, the tool runs as Standard."
         case .standard:
             "Every command but the denied ones runs without asking. Copilot still asks before using folders and "
                 + "websites not listed here."
@@ -194,6 +198,12 @@ private struct PermissionSettings: View {
         Section {
             Picker("Mode", selection: model.binding(\.agents.permissions.mode)) {
                 ForEach(PermissionMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            Toggle("Sandbox commands", isOn: model.binding(\.agents.permissions.sandbox))
+                .help("Run the agent's shell commands in the tool's own sandbox: writes only in the worktree and a scratch folder, and no network where the tool can block it.")
+            ForEach(AgentKind.allCases, id: \.self) { kind in
+                let support = AgentPermissionSupport.resolve(kind, mode: permissions.mode, sandbox: permissions.sandbox)
+                ForEach(support.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
             }
             CommitField("Extra folders", value: permissions.directories.joined(separator: ", ")) { text in
                 model.update { $0.agents.permissions.directories = commaList(text) }

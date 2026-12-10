@@ -1,7 +1,7 @@
 /// Builds `.prpatrol/prompt.md`: the app's header, the harness body, the app's footer, then its contract (SPEC §7.2).
 public enum PromptRenderer {
     /// Bumped whenever the contract, header or footer changes.
-    public static let contractVersion = 6
+    public static let contractVersion = 7
 
     /// What the session is told when it starts.
     public static let initialPrompt = "Read .prpatrol/prompt.md and follow it exactly."
@@ -18,11 +18,27 @@ public enum PromptRenderer {
         public var stack: StackContext?
         /// Whether the review writes a Change Brief.
         public var brief: Bool
+        /// Whether a safety check may refuse the review's commands: the tool runs in its `auto` mode.
+        public var refusals: Bool
+        /// What the review's shell commands run in, when they run in a sandbox.
+        public var sandbox: Sandbox?
+
+        public struct Sandbox: Equatable, Sendable {
+            /// Whether the sandbox blocks the network. Copilot's doesn't, and the prompt must not say it does.
+            public var networkBlocked: Bool
+            /// Whether `$TMPDIR` is a folder made for this review. Claude Code's is shared with its other sessions.
+            public var ownTemp: Bool
+
+            public init(networkBlocked: Bool, ownTemp: Bool = true) {
+                self.networkBlocked = networkBlocked
+                self.ownTemp = ownTemp
+            }
+        }
 
         public init(
             repository: String, number: Int, worktree: String,
             baseSha: String, mergeBase: String, headSha: String, mode: SessionMode, stack: StackContext? = nil,
-            brief: Bool = true
+            brief: Bool = true, refusals: Bool = false, sandbox: Sandbox? = nil
         ) {
             self.repository = repository
             self.number = number
@@ -33,6 +49,8 @@ public enum PromptRenderer {
             self.mode = mode
             self.stack = stack
             self.brief = brief
+            self.refusals = refusals
+            self.sandbox = sandbox
         }
 
         /// Stand-in values for previewing a harness.
@@ -101,7 +119,7 @@ public enum PromptRenderer {
         - **Do not post to GitHub.** PR Patrol posts. If anything above says to post to the pull request,
           write the findings file instead.
         - You don't need GitHub access: what you need is in `.prpatrol/context/`.
-        \(p.brief ? briefSection(p) : "")
+        \(p.brief ? briefSection(p) : "")\(p.refusals ? refusalsSection : "")\(p.sandbox.map(sandboxSection) ?? "")
         ## Findings file
 
         Only after adjudication is complete, write `.prpatrol/findings.json`. Write a temporary file in
@@ -146,6 +164,32 @@ public enum PromptRenderer {
         - `quote` is required: the exact text of the anchored lines. PR Patrol uses it to correct line numbers.
         - `suggestion`, when present, replaces the anchored lines exactly. It is only valid on the `RIGHT` side.
         - Use empty arrays when there are no findings or resolutions.
+
+        """
+    }
+
+    /// Only in `auto`, where a command the tool's safety check judges unsafe is refused, not asked about.
+    static let refusalsSection = """
+
+        ## Refused commands
+
+        A safety check may refuse a command. Don't retry it in another form or work around it. Note in the summary
+        what you couldn't run, and continue from the code.
+
+        """
+
+    static func sandboxSection(_ sandbox: Parameters.Sandbox) -> String {
+        let network = sandbox.networkBlocked ? "no network, " : ""
+        let temp = sandbox.ownTemp
+            ? "`$TMPDIR`, which is a scratch folder for this review. Put temporary files there, never in `/tmp`."
+            : "`$TMPDIR`. Put temporary files there."
+        return """
+
+        ## Sandbox
+
+        Shell commands run in a sandbox: \(network)writes only inside this worktree and in \(temp) Don't install
+        dependencies or run builds or tests that download anything. If a command fails because of the sandbox, don't work around it. Say in the
+        summary what you couldn't check, and review from the code.
 
         """
     }

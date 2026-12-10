@@ -173,6 +173,11 @@ struct RepositoryEditor: View {
                 Text("The default (\(global.mode.title))").tag(PermissionMode?.none)
                 ForEach(PermissionMode.allCases, id: \.self) { Text($0.title).tag(PermissionMode?.some($0)) }
             }
+            Picker("Sandbox commands", selection: $draft.repository.permissions.sandbox) {
+                Text("The default (\(global.sandbox ? "on" : "off"))").tag(Bool?.none)
+                Text("On").tag(Bool?.some(true))
+                Text("Off").tag(Bool?.some(false))
+            }
             TextField("Extra folders", text: $directories, prompt: followed(global.directories, own.directories))
             TextField("Websites", text: $urls, prompt: followed(global.urls, own.urls))
             TextField("Allowed commands", text: $allowedCommands, prompt: followed(global.allowedCommands, own.allowedCommands))

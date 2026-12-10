@@ -10,6 +10,8 @@ public struct AgentError: LocalizedError, Equatable {
 /// allowed to write in the worktree's `.prpatrol/` and to run `mv`, which putting the findings file in place needs.
 public struct LaunchPermissions: Equatable, Sendable {
     public var mode: PermissionMode
+    /// Sandbox commands, asked for. What a tool does with it is `AgentPermissionSupport`'s.
+    public var sandbox = false
     public var directories: [String]
     public var urls: [String]
     public var allowedCommands: [String]
@@ -30,6 +32,7 @@ public struct LaunchPermissions: Equatable, Sendable {
             directories: config.directories.map { $0.hasPrefix("~/") ? home.appending(path: String($0.dropFirst(2))).path : $0 },
             urls: config.urls, allowedCommands: config.allowedCommands
         )
+        sandbox = config.sandbox
     }
 
     var values: [String] { directories + urls + allowedCommands + otherWorktrees }

@@ -65,7 +65,9 @@ public struct GrokAdapter: AgentAdapter {
         let permissions = request.permissions
         try validate([request.model, request.effort] + permissions.values)
         var arguments: [String] = []
-        if permissions.mode == .restricted {
+        // Its `auto` isn't verified, so it comes out as `standard`.
+        let effective = AgentPermissionSupport.resolve(.grok, mode: permissions.mode, sandbox: permissions.sandbox)
+        if effective.mode == .restricted {
             // Named here, so that `ui.permission_mode` in the user's config can't loosen it.
             arguments += ["--permission-mode", request.mode == .headless ? "dontAsk" : "default"]
             for command in permissions.allowedCommands + ["mv"] {

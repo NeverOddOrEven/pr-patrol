@@ -84,6 +84,15 @@ public struct Config: Codable, Equatable, Sendable {
     public func permissions(for repository: RepositoryConfig?) -> PermissionsConfig {
         repository?.permissions.applied(to: agents.permissions) ?? agents.permissions
     }
+
+    /// What a review a run's trigger started may do: for the user's own, what `permissions(for:)` says; for an automatic
+    /// one, the same capped by autopilot's own layer, so that it never runs looser than the user's would.
+    public func permissions(for repository: RepositoryConfig?, trigger: RunTrigger) -> PermissionsConfig {
+        let manual = permissions(for: repository)
+        guard trigger.isAutomatic else { return manual }
+        let own = repository.map { autopilot(for: $0).permissions } ?? autopilot.permissions
+        return Permissions.forAutomaticReview(manual: manual, autopilot: own).config
+    }
 }
 
 public struct PowerConfig: Codable, Equatable, Sendable {
@@ -300,19 +309,29 @@ public struct AgentsConfig: Codable, Equatable, Sendable {
     }
 }
 
+/// In order from the tightest to the loosest, which `Permissions.forAutomaticReview` relies on.
 public enum PermissionMode: String, Codable, Sendable, CaseIterable {
     /// Only the allowed commands run without asking: a terminal session asks about the rest, and a headless run
     /// refuses them.
     case restricted
+    /// The tool's own safety classifier decides, and a command it refuses is refused, not asked about. A tool without a
+    /// classifier PR Patrol has checked runs as `standard` (`AgentPermissionSupport`).
+    case auto
     /// Every command but the denied ones runs without asking.
     case standard
     /// Every folder and website too, where a tool would otherwise ask.
     case allowAll
+
+    /// How loose the mode is: 0 is the tightest.
+    public var looseness: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
 /// What a reviewing agent may do without asking, set once for every tool. A repository can replace any part.
 public struct PermissionsConfig: Codable, Equatable, Sendable {
     public var mode = PermissionMode.standard
+    /// Sandbox commands: the agent's shell commands run in the tool's own OS sandbox, where it has one PR Patrol has
+    /// checked. A tool without one runs unsandboxed, and Settings say so.
+    public var sandbox = false
     /// Folders outside the worktree the agent may use: absolute or `~/` paths.
     public var directories: [String] = []
     /// Websites the agent may fetch without asking, in the tools that would ask.
@@ -324,12 +343,13 @@ public struct PermissionsConfig: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case mode, directories, urls, allowedCommands, deniedCommands
+        case mode, sandbox, directories, urls, allowedCommands, deniedCommands
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
         try values.read(.mode, into: &mode)
+        try values.read(.sandbox, into: &sandbox)
         try values.read(.directories, into: &directories)
         try values.read(.urls, into: &urls)
         try values.read(.allowedCommands, into: &allowedCommands)
@@ -340,6 +360,7 @@ public struct PermissionsConfig: Codable, Equatable, Sendable {
 /// A repository's replacements for parts of `agents.permissions`. A part left out follows the global one.
 public struct PermissionsOverride: Codable, Equatable, Sendable {
     public var mode: PermissionMode?
+    public var sandbox: Bool?
     public var directories: [String]?
     public var urls: [String]?
     public var allowedCommands: [String]?
@@ -347,9 +368,10 @@ public struct PermissionsOverride: Codable, Equatable, Sendable {
 
     public init(
         mode: PermissionMode? = nil, directories: [String]? = nil, urls: [String]? = nil,
-        allowedCommands: [String]? = nil, deniedCommands: [String]? = nil
+        allowedCommands: [String]? = nil, deniedCommands: [String]? = nil, sandbox: Bool? = nil
     ) {
         self.mode = mode
+        self.sandbox = sandbox
         self.directories = directories
         self.urls = urls
         self.allowedCommands = allowedCommands
@@ -359,6 +381,7 @@ public struct PermissionsOverride: Codable, Equatable, Sendable {
     public func applied(to base: PermissionsConfig) -> PermissionsConfig {
         var result = base
         if let mode { result.mode = mode }
+        if let sandbox { result.sandbox = sandbox }
         if let directories { result.directories = directories }
         if let urls { result.urls = urls }
         if let allowedCommands { result.allowedCommands = allowedCommands }
@@ -367,12 +390,13 @@ public struct PermissionsOverride: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case mode, directories, urls, allowedCommands, deniedCommands
+        case mode, sandbox, directories, urls, allowedCommands, deniedCommands
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.strictContainer(keyedBy: CodingKeys.self)
         try values.read(.mode, into: &mode)
+        try values.read(.sandbox, into: &sandbox)
         try values.read(.directories, into: &directories)
         try values.read(.urls, into: &urls)
         try values.read(.allowedCommands, into: &allowedCommands)

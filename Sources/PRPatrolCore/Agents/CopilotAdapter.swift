@@ -71,16 +71,22 @@ public struct CopilotAdapter: AgentAdapter {
         let permissions = request.permissions
         try validate([request.model, request.effort, request.context, request.sessionID] + permissions.values)
         var arguments: [String]
-        switch permissions.mode {
+        let effective = AgentPermissionSupport.resolve(.copilot, mode: permissions.mode, sandbox: permissions.sandbox)
+        switch effective.mode {
         case .allowAll:
             arguments = ["--allow-all"]
         case .standard:
             arguments = ["--allow-all-tools"]
+        case .auto:
+            // Its assisted approval judges what would be asked. A terminal session refuses to start with it, so there
+            // Copilot asks as it does by default.
+            arguments = request.mode == .headless ? ["--allow-all-tools", "--assisted-approval"] : []
         case .restricted:
             let rules = (permissions.allowedCommands + ["mv"]).map(Self.shellRule)
                 + ([request.worktree] + permissions.otherWorktrees).map { "write(\(permissions.scratch(in: $0))/**)" }
             arguments = rules.flatMap { ["--allow-tool", $0] }
         }
+        if effective.sandbox { arguments.append("--sandbox") }
         // The built-in MCP servers include GitHub's, signed in as the user; only PR Patrol talks to GitHub.
         if !request.unrestricted { arguments.append("--disable-builtin-mcps") }
         for directory in permissions.directories { arguments += ["--add-dir", directory] }
@@ -131,7 +137,8 @@ public struct CopilotAdapter: AgentAdapter {
 
     /// The event schema isn't documented, so this looks only for what it needs, wherever it sits.
     /// Seen in 1.0.121: `assistant.message` carries the answer in `data.content`, and a denied tool ends in a
-    /// failed `tool.execution_complete` whose error starts "Permission to run this tool was denied".
+    /// failed `tool.execution_complete` whose error starts "Permission to run this tool was denied". Its assisted approval
+    /// (`auto`) refuses with "Permission denied because no interactive user response was available" (1.0.122).
     public func consume(_ line: Data, into outcome: inout HeadlessOutcome) -> String? {
         guard let value = try? JSONSerialization.jsonObject(with: line, options: .fragmentsAllowed) else {
             return String(decoding: line, as: UTF8.self)
@@ -142,7 +149,8 @@ public struct CopilotAdapter: AgentAdapter {
                 if let content = data["content"] as? String, !content.isEmpty { outcome.finalMessage = content }
             case "tool.execution_complete":
                 let error = (data["error"] as? [String: Any])?["message"] as? String
-                if data["success"] as? Bool == false, error?.hasPrefix("Permission to run this tool was denied") == true {
+                let refusals = ["Permission to run this tool was denied", "Permission denied because no interactive user response"]
+                if data["success"] as? Bool == false, let error, refusals.contains(where: error.hasPrefix) {
                     outcome.deniedCount += 1
                 }
             default:

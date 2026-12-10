@@ -53,7 +53,9 @@ public struct ClaudeAdapter: AgentAdapter {
         var arguments: [String] = []
         if let model = request.model { arguments += ["--model", model] }
         if !["", "default"].contains(request.effort) { arguments += ["--effort", request.effort] }
-        if permissions.mode == .restricted {
+        let effective = AgentPermissionSupport.resolve(.claude, mode: permissions.mode, sandbox: permissions.sandbox)
+        switch effective.mode {
+        case .restricted:
             // Named here, so that a `defaultMode` in the user's settings can't loosen it.
             arguments += ["--permission-mode", request.mode == .headless ? "dontAsk" : "default", "--allowedTools"]
             arguments += (permissions.allowedCommands + ["mv"]).map { "Bash(\($0):*)" }
@@ -63,15 +65,39 @@ public struct ClaudeAdapter: AgentAdapter {
             }
             // A site may be given as a name, a name with a path, or a whole address; the rule takes only the name.
             arguments += permissions.urls.map { "WebFetch(domain:\(URL(string: $0)?.host ?? URL(string: "https://\($0)")?.host ?? $0))" }
-        } else {
+        case .auto:
+            // Its classifier decides. With `--print` nobody could answer a prompt, so what it would ask is refused.
+            arguments += ["--permission-mode", "auto"]
+            if request.mode == .headless { arguments += ["--permission-prompts", "none"] }
+        case .standard, .allowAll:
             arguments.append("--dangerously-skip-permissions")
         }
+        if effective.sandbox { arguments += ["--settings", try Self.sandboxSettings()] }
         if !permissions.directories.isEmpty { arguments += ["--add-dir"] + permissions.directories }
         if !request.deniedCommands.isEmpty {
             arguments.append("--disallowedTools")
             arguments += request.deniedCommands.map { "Bash(\($0):*)" }
         }
         return arguments + request.extraArgs
+    }
+
+    /// The sandbox as a settings block. Without `deniedDomains` the network stays open; without `failIfUnavailable` a
+    /// platform that can't sandbox runs unsandboxed without saying so; and `allowUnsandboxedCommands: false` removes the
+    /// agent's own way out of it. Writes are left at the sandbox's default: the worktree, and Claude Code's own temp folder.
+    static func sandboxSettings() throws -> String {
+        struct Settings: Encodable {
+            struct Sandbox: Encodable {
+                struct Network: Encodable { var deniedDomains = ["*"] }
+                var enabled = true
+                var allowUnsandboxedCommands = false
+                var failIfUnavailable = true
+                var network = Network()
+            }
+            var sandbox = Sandbox()
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(Settings()), as: UTF8.self)
     }
 
     // The prompt comes first because `--disallowedTools` takes every value that follows it.

@@ -3,7 +3,7 @@
 What PR Patrol relies on in each CLI, and how sure of it we are (SPEC §7.4). All of an
 agent's flags live in its adapter under `Sources/PRPatrolCore/Agents/`.
 
-Last checked 2026-12-08 (Claude Code 2.1.339's two questions before an interactive session, from a Split into Stack session in the app, below; GitHub writes for Change Brief: creating and editing pull requests and conversation comments, below; `auto` and sandbox flags of Claude Code, Copilot and `cursor-agent`, in probes and headless reviews; below); 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
+Last checked 2026-12-10 (the `auto` and sandbox flags again against the installed `--help` of Claude Code 2.1.341, Copilot 1.0.123, `cursor-agent` 2026.12.04-3564be9 and Grok Build 2.0.13, and which temp folder each tool's sandbox gives commands; below); 2026-12-08 (Claude Code 2.1.339's two questions before an interactive session, from a Split into Stack session in the app, below; GitHub writes for Change Brief: creating and editing pull requests and conversation comments, below; `auto` and sandbox flags of Claude Code, Copilot and `cursor-agent`, in probes and headless reviews; below); 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
 
 | Agent | Status |
 |---|---|
@@ -56,7 +56,7 @@ and real headless sessions. Two kinds of session were run:
   standard permission flag for the flags under test and kept the agent's output stream. The run's home was a temp
   folder, so these reviews show the flags work in a real review, not how well the sandbox contains one.
 
-| | Claude Code 2.1.339 | Copilot 1.0.122 | `cursor-agent` 2026.12.04-3564be9 | Grok Build 2.0.13 |
+| | Claude Code 2.1.339 (flags re-checked on 2.1.341) | Copilot 1.0.122 (flags re-checked on 1.0.123) | `cursor-agent` 2026.12.04-3564be9 | Grok Build 2.0.13 |
 |---|---|---|---|---|
 | `auto` flags | `--permission-mode auto --permission-prompts none` | `--allow-all-tools --assisted-approval` (headless only) | `--auto-review`, without `--force` | `--permission-mode auto` (in `--help`) |
 | Sandbox flags | `--settings '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"network":{"deniedDomains":["*"]}}}'` | `--sandbox` | `--sandbox enabled`, only with `--auto-review` | `--sandbox <profile>` or `enabled` (in `--help`) |
@@ -96,6 +96,30 @@ and real headless sessions. Two kinds of session were run:
   `200`. With `"network":{"deniedDomains":["*"]}` it failed at the sandbox proxy ("403 host is on the deny list").
 - Not settled: whether a user's own `sandbox.enabled: false` beats `--settings` (the docs say a `false` in user
   settings or `--settings` "holds even when a project's settings set `true`", which doesn't cover this case).
+
+### Re-check and temp folders (2026-12-10)
+
+`--help` of all four showed the flags above unchanged (Claude Code 2.1.341: `--permission-mode` with `auto`,
+`--permission-prompts host|none`, `--settings <file-or-json>`; Copilot 1.0.123: `--allow-all-tools`, `--assisted-approval`,
+`--sandbox`; `cursor-agent` 2026.12.04-3564be9: `--auto-review`, `--sandbox enabled|disabled`, `--force`; Grok Build 2.0.13:
+`--permission-mode`, `--sandbox`). Claude Code's `sandbox.filesystem.allowWrite` (absolute paths) is in its
+[sandboxing docs](https://code.claude.com/docs/en/sandboxing.md). Then each tool was asked, headless and sandboxed, from a
+throwaway git folder under `build/probe/` with `TMPDIR` set to a folder inside it, to run `echo $TMPDIR`, `touch` in it,
+`touch` in `/private/tmp` and in `/private/var/tmp`, and `touch` in the workspace (Claude Code also a `curl` of
+example.com):
+
+| | `$TMPDIR` the commands saw | `/private/tmp` | `/private/var/tmp` | Workspace | Network |
+|---|---|---|---|---|---|
+| Claude Code, `--settings` with `allowWrite` of the folder | **`/tmp/claude-501`**, its own, also with `CLAUDE_CODE_TMPDIR` set | refused | not tried | yes | refused ("host is on the deny list") |
+| Copilot, `--allow-all-tools --assisted-approval --sandbox` | the folder given | refused | refused | yes | not tried (open by default, above) |
+| `cursor-agent`, `--auto-review --sandbox enabled` | the folder given | **allowed** | refused | yes | refused (above) |
+
+So **Claude Code's sandbox sets `TMPDIR` itself**, to a per-user folder shared with the user's other Claude Code sessions,
+and `allowWrite` of PR Patrol's own folder changed nothing a command could see: PR Patrol leaves the writable paths at the
+default and makes no scratch folder for it, and the prompt doesn't call `$TMPDIR` the review's own folder. Copilot and
+`cursor-agent` use the `TMPDIR` they inherit, so for them PR Patrol makes `<run folder>/scratch` and points `TMPDIR` at its
+real path. `cursor-agent`'s sandbox also lets commands write in `/private/tmp`, so "never in `/tmp`" is an instruction to
+the agent there, not something the sandbox enforces. Grok Build has no switch PR Patrol uses and wasn't run.
 
 ### Copilot
 

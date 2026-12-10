@@ -116,6 +116,21 @@ public struct RunArtifacts: Sendable {
 
     public var meta: RunMeta? { try? read(RunMeta.self, from: "meta.json") }
 
+    /// Where a sandboxed run's commands put temporary files, as their `TMPDIR`. It is under the run's folder, not `/tmp`,
+    /// so that nothing else shares it, and it goes when the run ends.
+    public var sandboxTemp: URL { directory.appending(path: "scratch") }
+
+    /// Makes `sandboxTemp` and returns its real path: no `/var` or `/tmp` symlink in it, since sandbox rules match the
+    /// real path of what a command opens.
+    public func makeSandboxTemp() throws -> String {
+        try FileManager.default.createDirectory(at: sandboxTemp, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return sandboxTemp.resolvingSymlinksInPath().path
+    }
+
+    public func removeSandboxTemp() {
+        try? FileManager.default.removeItem(at: sandboxTemp)
+    }
+
     public var findingsData: Data? { try? SafeDirectory(directory).read("findings.json", limit: FindingsDocument.sizeLimit) }
     public var briefData: Data? { try? SafeDirectory(directory).read("brief.json", limit: BriefDocument.sizeLimit) }
     /// The diff the run's agent was given, which its brief's lines refer to.
