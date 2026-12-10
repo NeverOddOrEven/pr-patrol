@@ -153,8 +153,17 @@ public actor PostingService {
     private let mirrors: MirrorManager
     private let now: @Sendable () -> Date
     private var busy: Set<String> = []
+    /// The pull requests in `busy` that a preview holds, to record what landed. That is over in a moment, so a click
+    /// or the start's recovery waits for it where a post under way would turn it away.
+    private var previewing: Set<String> = []
 
     public var isIdle: Bool { busy.isEmpty }
+
+    /// Holds the pull request for the caller, unless a post already does.
+    private func take(_ prKey: String) async throws -> Bool {
+        while previewing.contains(prKey) { try await Task.sleep(for: .milliseconds(20)) }
+        return busy.insert(prKey).inserted
+    }
 
     public init(
         paths: AppPaths, state: StateStore, config: ConfigStore, clients: any GitHubClientProviding,
@@ -414,7 +423,11 @@ public actor PostingService {
         // A review that is on GitHub and was never recorded would leave "Findings waiting" and nothing to click.
         // Held as a post is, so that a second preview or a post can't record the same findings while this one waits.
         if busy.insert(gathered.pr.key).inserted {
-            defer { busy.remove(gathered.pr.key) }
+            previewing.insert(gathered.pr.key)
+            defer {
+                previewing.remove(gathered.pr.key)
+                busy.remove(gathered.pr.key)
+            }
             _ = try? await reconcileLanded(gathered, plan: result.plan, resuming: false)
         }
         // Once something has been sent, `payload.json` records that instead.
@@ -433,7 +446,7 @@ public actor PostingService {
 
     public func post(runID: String, options: PostingOptions = PostingOptions()) async throws -> PostingResult {
         guard let prKey = try await state.run(runID)?.prKey else { throw PostingError.unavailable("That run is no longer known.") }
-        guard busy.insert(prKey).inserted else { throw PostingError.busy }
+        guard try await take(prKey) else { throw PostingError.busy }
         defer { busy.remove(prKey) }
 
         let gathered = try await gather(runID, triage: options.triage)
@@ -614,6 +627,11 @@ public actor PostingService {
                 $0.error = nil
             }
             try await state.markReviewed(runID: run.id, closedAs: .posted)
+            // What landed without being recorded is the interrupted post's: an earlier one's was recorded before the
+            // journal began. Noted there, as the start's recovery may come after a preview that recorded it.
+            if journal?.stage == .started {
+                try? await state.advancePost(runID: run.id, stage: .reviewSent, reviewID: gathered.landedReviewID)
+            }
             await pin(gathered.pr.ref, sha: run.headSha)
             var entries = (try? gathered.artifacts.read([PostedEntry].self, from: "posted.json")) ?? []
             entries.append(PostedEntry(
@@ -645,9 +663,11 @@ public actor PostingService {
     /// whose pull request can't be read now stay for the next time. Nothing is sent to GitHub.
     public func recoverInterruptedPosts() async -> [InterruptedPost] {
         var found: [InterruptedPost] = []
-        for journal in (try? await state.interruptedPosts()) ?? [] {
-            guard busy.insert(journal.prKey).inserted else { continue }
-            defer { busy.remove(journal.prKey) }
+        for listed in (try? await state.interruptedPosts()) ?? [] {
+            guard (try? await take(listed.prKey)) == true else { continue }
+            defer { busy.remove(listed.prKey) }
+            // Read once the pull request is held: a preview that had it may have noted that the review landed.
+            guard let journal = try? await state.postJournal(runID: listed.runId) else { continue }
             guard (try? await state.run(journal.runId)) != nil else {
                 try? await state.endPost(runID: journal.runId)
                 continue
@@ -780,8 +800,11 @@ public actor PostingService {
 
     /// Closes a run whose findings aren't to be posted. The PR counts as reviewed, and nothing is sent.
     public func closeWithoutPosting(runID: String) async throws {
+        guard let prKey = try await state.run(runID)?.prKey else { throw PostingError.unavailable("That run is no longer known.") }
+        guard try await take(prKey) else { throw PostingError.busy }
+        defer { busy.remove(prKey) }
+        // Read once the pull request is held: a preview that had it may have recorded the run as posted.
         guard let run = try await state.run(runID) else { throw PostingError.unavailable("That run is no longer known.") }
-        guard !busy.contains(run.prKey) else { throw PostingError.busy }
         guard run.status == .findingsReady else {
             throw PostingError.unavailable("Only a run with findings waiting can be closed this way.")
         }

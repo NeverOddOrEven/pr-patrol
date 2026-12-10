@@ -400,7 +400,10 @@ private func contents(_ url: URL) -> String {
     @Test func deletingARunRemovesItsRecordAndFilesButKeepsWhatWasPosted() async throws {
         let world = try await RunWorld()
         let first = try await world.wait(try await world.headless())
+        // A run is recorded as ended a moment before its session lets go of the pull request.
+        try await world.idle()
         let second = try await world.wait(try await world.headless())
+        try await world.idle()
         let ref = PRRef(repo: world.remote.repo, number: 1)
         try await world.state.save([FindingRecord(
             runId: first.id, findingId: "P1", prKey: world.key(), fingerprint: "f", path: "a.txt",

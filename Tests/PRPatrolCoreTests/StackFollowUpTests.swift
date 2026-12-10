@@ -4,13 +4,13 @@ import Testing
 
 /// What a session on the branch pushed before PR Patrol quit, and the stack above it.
 @Suite(.serialized) struct StackFollowUpTests {
-    private func record(_ world: RunWorld, id: String = "rebase-x", prKey: String, kind: SessionKind = .rebase, startHeads: [String: String], status: BranchSessionStatus = .interrupted) async throws {
+    private func record(_ world: RunWorld, id: String = "rebase-x", prKey: String, kind: SessionKind = .rebase, startHeads: [String: String], status: BranchSessionStatus = .interrupted, endedAt: Date = Date()) async throws {
         var session = BranchSessionRecord(
             id: id, prKey: prKey, prKeys: Array(startHeads.keys.sorted()), kind: kind, agent: .claude, sessionId: "s", model: nil,
-            effort: "high", context: "default", worktrees: [], status: status, startedAt: Date(timeIntervalSince1970: 100),
+            effort: "high", context: "default", worktrees: [], status: status, startedAt: endedAt.addingTimeInterval(-100),
             startHeads: startHeads
         )
-        session.endedAt = Date(timeIntervalSince1970: 200)
+        session.endedAt = endedAt
         try await world.state.save(session)
     }
 
@@ -91,6 +91,46 @@ import Testing
         #expect(try await world.state.branchSession("rebase-x")?.startHeads == [:])
         #expect(await world.coordinator.unsettledFollowUps().isEmpty)
         #expect(await world.coordinator.followUp(sessionID: "rebase-x").steps.isEmpty)
+    }
+
+    @Test func anOfferIsKeptWhileGitHubCannotBeAsked() async throws {
+        let (world, one, _) = try await stackWorld()
+        let remote = world.remote
+        try await record(world, prKey: world.key(1), startHeads: [world.key(1): one])
+        _ = try await pushOneForward(world)
+        await world.github.set(headReader: { _ in throw GitHubError.invalidResponse("offline") })
+
+        #expect(await world.coordinator.unsettledFollowUps().isEmpty)
+        #expect(await world.coordinator.followUp(sessionID: "rebase-x").steps.isEmpty)
+        #expect(try await world.state.branchSession("rebase-x")?.startHeads == [world.key(1): one])
+
+        await world.github.set(headReader: { pr in try await remote.run("rev-parse", "pr-\(pr.number)") })
+        #expect(await world.coordinator.unsettledFollowUps().map(\.id) == ["rebase-x"])
+    }
+
+    @Test func anOfferThatCouldNotBeAskedAboutForAWeekIsDropped() async throws {
+        let (world, one, _) = try await stackWorld()
+        let ended = Date().addingTimeInterval(-RunCoordinator.followUpLimit - 60)
+        try await record(world, prKey: world.key(1), startHeads: [world.key(1): one], endedAt: ended)
+        _ = try await pushOneForward(world)
+        await world.github.set(headReader: { _ in throw GitHubError.invalidResponse("no access") })
+
+        #expect(await world.coordinator.unsettledFollowUps().isEmpty)
+        #expect(try await world.state.branchSession("rebase-x")?.startHeads == [:])
+    }
+
+    @Test func anOfferIsKeptWhileItsRepositoryIsOutOfTheConfig() async throws {
+        let (world, one, _) = try await stackWorld()
+        try await record(world, prKey: world.key(1), startHeads: [world.key(1): one])
+        _ = try await pushOneForward(world)
+        let repositories = await world.config.current.config.repositories
+        try await world.config.update { $0.repositories = [] }
+
+        #expect(await world.coordinator.unsettledFollowUps().isEmpty)
+        #expect(try await world.state.branchSession("rebase-x")?.startHeads == [world.key(1): one])
+
+        try await world.config.update { $0.repositories = repositories }
+        #expect(await world.coordinator.unsettledFollowUps().map(\.id) == ["rebase-x"])
     }
 
     @Test func leavingThemAsTheyAreSettlesTheOffer() async throws {

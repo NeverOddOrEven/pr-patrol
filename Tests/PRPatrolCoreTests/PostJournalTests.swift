@@ -81,6 +81,22 @@ import Testing
         #expect(await world.run.github.reviews.count == 1)
     }
 
+    @Test func aPreviewThatRecordsTheReviewFirstLeavesItKnownToHaveLanded() async throws {
+        let world = try await World()
+        let runID = try await world.waiting()
+        try await world.killedAfterGitHubTookIt(runID)
+
+        // The Findings tab is opened before the start's recovery gets to the journal.
+        let restarted = world.restarted()
+        _ = try await restarted.preview(runID: runID)
+        #expect(try await world.run.state.run(runID)?.status == .posted)
+        #expect(try await world.run.state.postJournal(runID: runID)?.stage == .reviewSent)
+
+        let found = await restarted.recoverInterruptedPosts()
+        #expect(found.first?.note.contains("had reached GitHub") == true, "\(found)")
+        #expect(try await world.run.state.interruptedPosts().isEmpty)
+    }
+
     @Test func aPostThatNeverReachedGitHubIsOfferedAgainAndSendsOnce() async throws {
         let world = try await World()
         let runID = try await world.waiting()

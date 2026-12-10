@@ -842,7 +842,13 @@ public actor RunCoordinator {
         var now: [String: String] = [:]
         var complete = true
         for (key, start) in startHeads {
-            guard let target = try? await target(key) else { continue }
+            // One that is closed or gone has nothing to follow up.
+            guard let pr = try? await state.pr(key), pr.state == .open else { continue }
+            guard let target = try? await target(key) else {
+                // Its repository or host is out of the config, and may be put back.
+                complete = false
+                continue
+            }
             let client = await dependencies.clients.client(for: target.host)
             do {
                 let head = try await client.headSha(of: target.pr.ref)
@@ -863,6 +869,9 @@ public actor RunCoordinator {
         public var moved: [String]
     }
 
+    /// How long a session whose branches can't be asked about is kept for a later start to look at.
+    static let followUpLimit: TimeInterval = 7 * 24 * 60 * 60
+
     /// The sessions whose pushes the stack hasn't been rebased for, as a quit or crash left them, to offer the rebase
     /// for. A session that moved nothing the stack depends on is settled here, as there is nothing to offer for it.
     public func unsettledFollowUps() async -> [StackFollowUp] {
@@ -875,8 +884,10 @@ public actor RunCoordinator {
                 withStackAbove = now.keys.sorted().filter { key in stack.members.contains { $0.parent == key } }
             }
             guard !withStackAbove.isEmpty else {
-                // Offline, nothing moving proves nothing: it is looked at again at the next start.
-                if complete { try? await state.settleStartHeads(record.id) }
+                // Offline, nothing moving proves nothing: it is looked at again at the next start. Not for ever, as a
+                // repository that was transferred or a token that lost access would never answer.
+                let stale = dependencies.now().timeIntervalSince(record.endedAt ?? record.startedAt) > Self.followUpLimit
+                if complete || stale { try? await state.settleStartHeads(record.id) }
                 continue
             }
             found.append(StackFollowUp(id: record.id, prKey: record.prKey, kind: record.kind, moved: withStackAbove))
@@ -885,13 +896,15 @@ public actor RunCoordinator {
     }
 
     /// Rebases the pull requests stacked on what a session moved, as `rebaseAfterSession` does for one that ended in
-    /// front of the app, and settles it. A session that is not known, or already settled, has nothing to follow.
+    /// front of the app, and settles it if GitHub could be asked about every branch. A session that is not known, or
+    /// already settled, has nothing to follow.
     public func followUp(sessionID: String) async -> (moved: [String], steps: [StackRebaseStep]) {
         guard let record = try? await state.branchSession(sessionID), !record.startHeads.isEmpty else { return ([], []) }
         let session = SessionInfo(runID: record.id, prKey: record.prKey, mode: .interactive, kind: record.kind, startHeads: record.startHeads)
-        let result = await rebaseAfterSession(session)
-        try? await state.settleStartHeads(sessionID)
-        return result
+        let result = await rebaseStack(after: session)
+        // A head that couldn't be read may have moved: the session stays unsettled, and is offered at the next start.
+        if result.complete { try? await state.settleStartHeads(sessionID) }
+        return (result.moved, result.steps)
     }
 
     /// Leaves what a session moved as it is: the stack isn't rebased for it.
@@ -904,8 +917,14 @@ public actor RunCoordinator {
     /// built on when the session started.
     /// - Returns: The pull requests whose branch moved, and what became of the ones above them.
     public func rebaseAfterSession(_ session: SessionInfo) async -> (moved: [String], steps: [StackRebaseStep]) {
-        guard let first = session.startHeads.keys.first, let stack = await stack(containing: first) else { return ([], []) }
-        let now = await movedHeads(since: session.startHeads).moved
+        let result = await rebaseStack(after: session)
+        return (result.moved, result.steps)
+    }
+
+    /// `complete` is as `movedHeads` gives it.
+    private func rebaseStack(after session: SessionInfo) async -> (moved: [String], steps: [StackRebaseStep], complete: Bool) {
+        guard let first = session.startHeads.keys.first, let stack = await stack(containing: first) else { return ([], [], true) }
+        let (now, complete) = await movedHeads(since: session.startHeads)
         // Rebasing one carries everything stacked on it, moved or not.
         func belowMoved(_ key: String) -> Bool {
             var current = stack.member(key)?.parent
@@ -927,7 +946,7 @@ public actor RunCoordinator {
             guard let start = session.startHeads[key], let head = now[key] else { continue }
             steps += await rebaseAbove(prKey: key, from: start, to: head, builtOn: session.startHeads)
         }
-        return (moved, steps)
+        return (moved, steps, complete)
     }
 
     /// What a session on the branch takes from Run Options.
