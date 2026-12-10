@@ -41,6 +41,7 @@ public enum HarnessTemplate: String, CaseIterable, Identifiable, Sendable {
        its first comment) and read the diff for that file. Decide whether the problem is fixed, still there,
        or cannot be told.
     3. Record each under `resolutions` with a one-line `evidence`: the line or change that shows it.
+    4. If a thread is waiting for an answer, draft one as the contract says.
 
     Leave `findings` as an empty list. If the changes introduce a new problem, do not report it here: a
     normal review will.

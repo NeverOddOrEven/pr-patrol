@@ -845,6 +845,31 @@ Pull request #10 (`closed-loop-probe`) is open: a resolved thread of the account
 only comment is the Actions bot's. The workflow `bot-probe.yml` on its branch comments once on each push to it. It is
 useful for Phase 8 (a bot's comment must never start a follow-up) and is for the owner to close.
 
+## Build log
+
+What each phase built, and where it differs from the text above. Written as the phases are built.
+
+### Phase 2 (2026-12-10): contract and context
+Built as planned, with these differences:
+- **`answeredUpTo` is `ThreadRounds.answeredUpTo(runs:threads:)`, not `Autopilot.answeredUpTo`.** The run's start
+  (`RunCoordinator.stage`) needs it, and `Autopilot` is the policy the driver feeds. Phase 4 calls it from `Autopilot`'s
+  input builder. It is by place in the thread, skips `interrupted` runs, and ignores a recorded comment that left the thread.
+- **The round limit is `ThreadRounds.defaultLimit` (2) until Phase 4**, which adds `review.talkToAuthorAfter` and its
+  per-repository form. `ThreadContext.Answering.limit` takes it.
+- **`ThreadContext.replyCommentId`** holds the id of the comment that waits, for `repliesAsked`. It is in memory only
+  and is left out of `threads.json`.
+- **An unreadable `answer` costs the answer, not the file.** A verdict that isn't one of the three, a missing reply or
+  a value that isn't an object sets the answer aside with a note (`FindingsDocument.notes`) and keeps the resolution.
+  Verdict and status, an empty reply and a reply over 4,000 characters are checked the same way. That an answer is for a
+  waiting thread needs the run's threads, so it is applied where they are known (Phase 3).
+- **`InterDiff.compute` finds the old merge base itself**, as the merge base of the reviewed commit and the current base,
+  since a base branch only moves forward and the old base isn't kept anywhere. An empty patch (a rebase or merge with no
+  file changed) is a note, not an empty file. The cap is 1,000,000 bytes, as for the stack's patches.
+- **The Briefing line for the inter-diff is Phase 7's**, where the plan's interface list has it. The Briefing's preview
+  prompt doesn't carry the two new sections yet, for the same reason: it has no run to ask.
+- **`runs.repliesAsked` is written in `stage`** right after the threads are read and before the worktree is prepared.
+  An `interrupted` run isn't counted by `answeredUpTo`, so a quit during the prepare asks again at the next run.
+
 ## Phases
 1. **Plan, spec and verification.**
    - Confirm the numbers (How to start the build).

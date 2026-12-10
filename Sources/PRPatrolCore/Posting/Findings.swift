@@ -54,12 +54,15 @@ public struct ReviewFinding: Codable, Equatable, Sendable, Identifiable {
     public var confidence: Double?
     /// Set when a pull request stacked above this one deals with it.
     public var laterInStack: LaterInStack?
+    /// One sentence on how to confirm the fix: a test to run, or a behaviour to observe. It goes into the "For your
+    /// agent" brief. Nil when the agent gave none.
+    public var check: String?
 
     public init(
         id: String, path: String, line: Int, startLine: Int? = nil, side: DiffSide = .right, quote: String,
         severity: Severity = .medium, finding: String, problem: String = "", consequence: String = "",
         recommendation: String = "", suggestion: String? = nil, category: String = "correctness", confidence: Double? = nil,
-        laterInStack: LaterInStack? = nil
+        laterInStack: LaterInStack? = nil, check: String? = nil
     ) {
         self.id = id
         self.path = path
@@ -76,6 +79,7 @@ public struct ReviewFinding: Codable, Equatable, Sendable, Identifiable {
         self.category = category
         self.confidence = confidence
         self.laterInStack = laterInStack
+        self.check = check
     }
 
     public init(from decoder: any Decoder) throws {
@@ -103,6 +107,41 @@ public struct ReviewFinding: Codable, Equatable, Sendable, Identifiable {
         category = try values.decode(String.self, forKey: .category).trimmingCharacters(in: .whitespaces).lowercased()
         confidence = try values.decodeIfPresent(Double.self, forKey: .confidence)
         laterInStack = try values.decodeIfPresent(LaterInStack.self, forKey: .laterInStack)
+        let stated = try values.decodeIfPresent(String.self, forKey: .check)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        check = stated?.isEmpty == false ? stated : nil
+    }
+}
+
+/// What a run says to the person who replied to one of PR Patrol's threads (SPEC §8.3).
+public struct ThreadAnswer: Codable, Equatable, Sendable {
+    public enum Verdict: String, Codable, Sendable, CaseIterable {
+        /// The code shows the fix.
+        case resolve
+        /// The reply doesn't hold.
+        case counter
+        /// The author is right and the finding was wrong.
+        case concede
+    }
+
+    public var verdict: Verdict
+    public var reply: String
+
+    /// What a reply may be, in characters. A longer one is dropped, not cut: it is sent under the user's name.
+    public static let replyLimit = 4_000
+
+    public init(verdict: Verdict, reply: String) {
+        self.verdict = verdict
+        self.reply = reply
+    }
+
+    /// Whether a resolution with this status may carry this verdict: `resolve` needs `fixed`, `counter` needs the
+    /// finding to still be there or unclear, and `concede` takes any.
+    public func fits(_ status: ThreadResolution.Status) -> Bool {
+        switch verdict {
+        case .resolve: status == .fixed
+        case .counter: status == .stillPresent || status == .unclear
+        case .concede: true
+        }
     }
 }
 
@@ -120,12 +159,21 @@ public struct ThreadResolution: Codable, Equatable, Sendable {
     public var evidence: String
     /// For `fixedLater`, the pull request that deals with it.
     public var number: Int?
+    /// What to say to the person who replied, when a reply was waiting.
+    public var answer: ThreadAnswer?
+    /// Why an answer the agent gave was set aside, when it was. Not part of the file: the parser works it out.
+    public var droppedAnswer: String?
 
-    public init(threadId: String, status: Status, evidence: String, number: Int? = nil) {
+    public init(threadId: String, status: Status, evidence: String, number: Int? = nil, answer: ThreadAnswer? = nil) {
         self.threadId = threadId
         self.status = status
         self.evidence = evidence
         self.number = number
+        self.answer = answer
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case threadId, status, evidence, number, answer
     }
 
     public init(from decoder: any Decoder) throws {
@@ -135,6 +183,14 @@ public struct ThreadResolution: Codable, Equatable, Sendable {
         evidence = try values.decode(String.self, forKey: .evidence)
         let named = values.contains(.number) && (try? values.decodeNil(forKey: .number)) != true
         number = named ? try LaterInStack.number(in: values, forKey: .number) : nil
+        // An answer that can't be read costs the answer, not the file: the resolution is still good.
+        if values.contains(.answer), (try? values.decodeNil(forKey: .answer)) != true {
+            do {
+                answer = try values.decode(ThreadAnswer.self, forKey: .answer)
+            } catch {
+                droppedAnswer = "The answer isn't a verdict of resolve, counter or concede with a reply, so it was set aside."
+            }
+        }
     }
 }
 
@@ -169,6 +225,25 @@ public struct FindingsDocument: Codable, Equatable, Sendable {
 }
 
 extension FindingsDocument {
+    /// Sets aside the answers for threads that weren't waiting for one (`awaitingAnswer` in the run's `threads.json`),
+    /// keeping the resolutions. Applied where the run's threads are known, which the parser doesn't have.
+    public func settingAsideAnswers(forThreadsNotIn waiting: Set<String>) -> FindingsDocument {
+        var document = self
+        for index in document.resolutions.indices where document.resolutions[index].answer != nil {
+            guard !waiting.contains(document.resolutions[index].threadId) else { continue }
+            document.resolutions[index].answer = nil
+            document.resolutions[index].droppedAnswer = "The thread wasn't waiting for an answer, so the answer was set aside."
+        }
+        return document
+    }
+
+    /// What the parser set aside without refusing the file: each answer that didn't fit its resolution.
+    public var notes: [String] {
+        resolutions.compactMap { resolution in
+            resolution.droppedAnswer.map { "Thread \(resolution.threadId): \($0)" }
+        }
+    }
+
     /// A short stand-in for what the document says, to tell whether the findings someone dismissed a banner for are
     /// the ones now shown.
     public var digest: String {
@@ -201,6 +276,33 @@ public enum FindingsParser {
         }
         let problems = problems(in: document)
         guard problems.isEmpty else { throw FindingsError(problems) }
+        return settingAsideAnswers(in: document)
+    }
+
+    /// Sets aside any answer that doesn't fit its resolution, keeping the resolution (SPEC §7.2): the verdict needs the
+    /// status that goes with it, and the reply must be there and no longer than `ThreadAnswer.replyLimit`. Whether the
+    /// thread was waiting for an answer is for the planner to say, which knows the run's threads.
+    static func settingAsideAnswers(in document: FindingsDocument) -> FindingsDocument {
+        var document = document
+        for index in document.resolutions.indices {
+            guard let answer = document.resolutions[index].answer else { continue }
+            let status = document.resolutions[index].status
+            let reply = answer.reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            var reason: String?
+            if reply.isEmpty {
+                reason = "The answer has no reply, so it was set aside."
+            } else if reply.count > ThreadAnswer.replyLimit {
+                reason = "The reply is longer than \(ThreadAnswer.replyLimit) characters, so it was set aside."
+            } else if !answer.fits(status) {
+                reason = "A \(answer.verdict.rawValue) answer doesn't go with the status \(status.rawValue), so it was set aside."
+            }
+            if let reason {
+                document.resolutions[index].answer = nil
+                document.resolutions[index].droppedAnswer = reason
+            } else {
+                document.resolutions[index].answer = ThreadAnswer(verdict: answer.verdict, reply: reply)
+            }
+        }
         return document
     }
 

@@ -267,7 +267,7 @@ public actor StateStore {
                 table.column("settledAt", .datetime)
             }
         }
-        // v13 (Queue Autopilot) is registered after v22, and v15 and v17 (Closed-loop, House Standards) after that.
+        // v13 (Queue Autopilot) is registered after v22, then v15 (Closed-loop), and v17 (House Standards) is to go after that.
         migrator.registerMigration("v18") { db in
             try db.alter(table: "runs") { $0.add(column: "sessionGroup", .text) }
             try db.create(table: "branchSessions") { table in
@@ -341,6 +341,16 @@ public actor StateStore {
                 $0.add(column: "detail", .text)
                 $0.add(column: "retryUntil", .datetime)
                 $0.add(column: "lastTriedAt", .datetime)
+            }
+        }
+        // Closed-loop's, registered after v13 because it alters what v13 and v16 made. Every column its plan needs is here,
+        // so that no later phase edits a migration that has run.
+        migrator.registerMigration("v15") { db in
+            try db.alter(table: "runs") { $0.add(column: "repliesAsked", .text) }
+            try db.alter(table: "heldPosts") {
+                $0.add(column: "threadId", .text)
+                $0.add(column: "payload", .text)
+                $0.add(column: "editedBody", .text)
             }
         }
         return migrator

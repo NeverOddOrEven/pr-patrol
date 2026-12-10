@@ -357,7 +357,18 @@ public actor RunCoordinator {
         let client = await dependencies.clients.client(for: target.host)
         let viewer = try await client.viewerLogin()
         let detail = try await client.pullRequestDetails([pr.number], in: pr.ref.repo).first
-        let threads = ThreadContext.list(detail: detail, tracked: try await state.threads(prKey: pr.key), viewer: viewer)
+        // Only on someone else's pull request are replies answered, and only those no run was asked about before.
+        let answering = pr.isMine ? nil : ThreadContext.Answering(
+            answeredUpTo: ThreadRounds.answeredUpTo(runs: try await state.runs(prKey: pr.key), threads: detail?.threads ?? [])
+        )
+        let threads = ThreadContext.list(detail: detail, tracked: try await state.threads(prKey: pr.key), viewer: viewer, answering: answering)
+        let waiting = threads.filter(\.awaitingAnswer)
+        if !waiting.isEmpty {
+            // Kept before the agent reads them, so that a crash after this still counts as having asked.
+            run.repliesAsked = Dictionary(waiting.compactMap { thread in thread.replyCommentId.map { (thread.threadId, $0) } }, uniquingKeysWith: { first, _ in first })
+            try await state.save(run)
+            record = run
+        }
         let context = PRContext(
             repository: pr.repo, number: pr.number, title: pr.title, author: pr.author, url: pr.url,
             isDraft: pr.isDraft, labels: pr.labels, description: detail?.body ?? "", baseRef: pr.baseRef,
@@ -368,7 +379,8 @@ public actor RunCoordinator {
         let stack = run.stackAware == true ? StackRequest.make(for: pr, among: try await state.prs(inRepo: pr.repoKey)) : nil
         let prepared = try await dependencies.worktrees.prepare(
             pr.ref, host: target.host, context: context, threads: threads, dismissed: dismissed,
-            excluding: .init(paths: Set(request.excludedInstructions), globs: repository.instructionExcludes), stack: stack
+            excluding: .init(paths: Set(request.excludedInstructions), globs: repository.instructionExcludes), stack: stack,
+            reviewed: pr.lastReviewedSha
         )
         try checkNotCancelled(pr.key)
 
@@ -380,7 +392,8 @@ public actor RunCoordinator {
             baseSha: prepared.fetched.baseSha, mergeBase: prepared.fetched.mergeBase,
             headSha: prepared.fetched.headSha, mode: mode, stack: prepared.stack, brief: run.brief == true,
             refusals: applied.mode == .auto,
-            sandbox: applied.sandbox ? .init(networkBlocked: applied.networkBlocked, ownTemp: applied.ownTemp) : nil
+            sandbox: applied.sandbox ? .init(networkBlocked: applied.networkBlocked, ownTemp: applied.ownTemp) : nil,
+            sinceReview: prepared.sinceReview?.patch == true, answers: !waiting.isEmpty
         ))
         try worktree.write(Data(prompt.utf8), to: RunArtifacts.promptPath)
         for (path, data) in try adapter.worktreeFiles(deniedCommands: resolved.deniedCommands, permissions: LaunchPermissions(resolved)) {

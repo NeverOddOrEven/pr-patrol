@@ -7,6 +7,8 @@ public struct PreparedWorktree: Equatable, Sendable {
     public var analysis: InstructionAnalysis
     /// What the review was told about the stack the PR is in, if it was told.
     public var stack: StackContext?
+    /// What changed since the commit last reviewed, or why it isn't shown; nil when there was no earlier review to compare.
+    public var sinceReview: InterDiff.Summary?
 
     public var sanitizer: AgentConfigSanitizer.Report { analysis.files }
 }
@@ -26,10 +28,13 @@ public struct WorktreeManager: Sendable {
     }
 
     /// Fetches the PR and gives it a fresh detached worktree with `.prpatrol/context/` filled in.
-    /// - Parameter revision: An earlier head to return to; by default the current one.
+    /// - Parameters:
+    ///   - revision: An earlier head to return to; by default the current one.
+    ///   - reviewed: The commit last reviewed, so that what changed since is written beside the context.
     public func prepare(
         _ pr: PRRef, host: GitHubHost, context: PRContext, threads: [ThreadContext], dismissed: [DismissedContext] = [],
-        revision: String? = nil, excluding exclusions: AgentConfigSanitizer.Exclusions = .none, stack: StackRequest? = nil
+        revision: String? = nil, excluding exclusions: AgentConfigSanitizer.Exclusions = .none, stack: StackRequest? = nil,
+        reviewed: String? = nil
     ) async throws -> PreparedWorktree {
         try await mirrors.exclusively(pr.repo) { [self] in
             var fetched = try await mirrors.fetch(pr, host: host, baseRef: context.baseRef)
@@ -66,17 +71,22 @@ public struct WorktreeManager: Sendable {
             context.headSha = fetched.headSha
             context.baseSha = fetched.baseSha
             context.mergeBase = fetched.mergeBase
-            try await writeContext(context, threads: threads, dismissed: dismissed, into: worktree, mirror: mirror)
+            var since: InterDiff.Result?
+            if let reviewed, reviewed != fetched.headSha {
+                since = await InterDiff.compute(git: git, mirror: mirror, reviewed: reviewed, head: fetched.headSha, base: fetched.baseSha)
+            }
+            try await writeContext(context, threads: threads, dismissed: dismissed, sinceReview: since, into: worktree, mirror: mirror)
             var written: StackContext?
             if let stack {
                 written = try await writeStack(stack, headSha: fetched.headSha, host: host, into: worktree, mirror: mirror)
             }
-            return PreparedWorktree(url: worktree, fetched: fetched, analysis: analysis, stack: written)
+            return PreparedWorktree(url: worktree, fetched: fetched, analysis: analysis, stack: written, sinceReview: since?.summary)
         }
     }
 
     private func writeContext(
-        _ context: PRContext, threads: [ThreadContext], dismissed: [DismissedContext], into worktree: URL, mirror: URL
+        _ context: PRContext, threads: [ThreadContext], dismissed: [DismissedContext], sinceReview: InterDiff.Result?,
+        into worktree: URL, mirror: URL
     ) async throws {
         let directory = SafeDirectory(worktree)
         // The PR may track something under this name, even a link.
@@ -95,6 +105,10 @@ public struct WorktreeManager: Sendable {
         try directory.write(try await diff(["--name-status"]), to: "\(Self.scratch)/context/files.txt")
         let commits = await CommitsContext.read(git: git, gitDirectory: mirror, from: context.mergeBase, to: context.headSha)
         try directory.write(try encoder.encode(commits), to: "\(Self.scratch)/context/commits.json")
+        if let sinceReview {
+            try directory.write(try encoder.encode(sinceReview.summary), to: "\(Self.scratch)/context/since-review.json")
+            if let patch = sinceReview.patch { try directory.write(patch, to: "\(Self.scratch)/context/since-review.patch") }
+        }
 
         // A tracked `.prpatrol` would otherwise show as deleted.
         let tracked = try await git.run(["ls-files", "-z", "--", Self.scratch], in: worktree)

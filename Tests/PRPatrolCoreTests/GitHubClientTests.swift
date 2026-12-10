@@ -82,6 +82,27 @@ private let repo = RepoRef(host: "github.com", owner: "o", name: "r")
         #expect(try await client(transport).pullRequestDetails([1], in: repo).map(\.closedBy) == [login])
     }
 
+    @Test func saysWhichCommentsInAThreadAreBots() async throws {
+        func comment(_ id: String, _ author: String) -> String {
+            #"{"id":"\#(id)","databaseId":1,"author":\#(author),"body":"b","createdAt":"2026-01-01T00:00:00Z","url":"u","pullRequestReview":null}"#
+        }
+        let comments = [
+            comment("c1", #"{"login":"github-actions","__typename":"Bot"}"#),
+            comment("c2", #"{"login":"ana","__typename":"User"}"#),
+            comment("c3", "null"),
+            comment("c4", #"{"login":"old"}"#),
+        ].joined(separator: ",")
+        let thread = #"{"id":"T1","isResolved":false,"isOutdated":false,"path":"a","line":1,"diffSide":"RIGHT","resolvedBy":null,"comments":{"pageInfo":{},"nodes":[\#(comments)]}}"#
+        let empty = #"{"pageInfo":{},"nodes":[]}"#
+        let detail = #"{"number":1,"body":"","state":"OPEN","mergedBy":null,"timelineItems":{"nodes":[]},"reviewThreads":{"pageInfo":{},"nodes":[\#(thread)]},"comments":\#(empty),"reviews":\#(empty)}"#
+        let transport = StubTransport([(200, [:], #"{"data":{"repository":{"pr1":\#(detail)}}}"#)])
+        let found = try await client(transport).pullRequestDetails([1], in: repo).first?.threads.first?.comments
+        #expect(found?.map(\.isBot) == [true, false, false, false])
+        #expect(found?.map(\.author) == ["github-actions", "ana", "ghost", "old"])
+        let sent = try #require(await transport.requests.first?.httpBody)
+        #expect(String(decoding: sent, as: UTF8.self).contains("author { login __typename }"))
+    }
+
     @Test func anEmptyRepositoryCanStillBeRead() async throws {
         let transport = StubTransport([
             (409, [:], #"{"message":"Git Repository is empty."}"#),

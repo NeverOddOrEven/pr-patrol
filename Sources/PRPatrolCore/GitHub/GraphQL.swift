@@ -2,7 +2,8 @@ import Foundation
 
 enum Queries {
     private static let rateLimit = "rateLimit { remaining resetAt cost }"
-    private static let threadComment = "id databaseId author { login } body createdAt url pullRequestReview { databaseId }"
+    // `__typename` tells a bot (`Bot`) from a person: the login can't, since GraphQL says `github-actions` where REST says `github-actions[bot]`.
+    private static let threadComment = "id databaseId author { login __typename } body createdAt url pullRequestReview { databaseId }"
     private static let conversationComment = "id databaseId author { login } body createdAt url"
     private static let review = "id databaseId author { login } body state submittedAt url"
     private static let thread = """
@@ -101,7 +102,18 @@ enum Wire {
         let nodes: [Node]
     }
 
-    struct Actor: Decodable { let login: String }
+    struct Actor: Decodable {
+        let login: String
+        /// `User`, `Bot`, `Organization`, `Mannequin` and so on; asked for on thread comments only.
+        let kind: String?
+
+        enum CodingKeys: String, CodingKey {
+            case login
+            case kind = "__typename"
+        }
+
+        var isBot: Bool { kind == "Bot" }
+    }
     struct Label: Decodable { let name: String }
     struct NamedRepository: Decodable { let nameWithOwner: String }
     struct ReviewID: Decodable { let databaseId: Int? }
@@ -171,7 +183,7 @@ enum Wire {
         var comment: ThreadComment {
             ThreadComment(
                 id: id, databaseId: databaseId, author: Wire.login(author), body: body,
-                createdAt: createdAt, url: url, reviewDatabaseId: pullRequestReview?.databaseId
+                createdAt: createdAt, url: url, reviewDatabaseId: pullRequestReview?.databaseId, isBot: author?.isBot ?? false
             )
         }
     }

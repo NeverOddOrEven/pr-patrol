@@ -121,7 +121,8 @@ private struct World {
         let names = StateStore.migrator.migrations
         let index = try #require(names.firstIndex(of: "v13"))
         #expect(index == names.firstIndex(of: "v22")! + 1)
-        #expect(index == names.count - 1)
+        // Closed-loop's v15 alters what v13 made, so it is registered right after.
+        #expect(names.dropFirst(index + 1).elementsEqual(["v15"]))
     }
 
     @Test func aDatabaseAtV22MigratesWithItsRowsAndDefaults() throws {
@@ -145,6 +146,49 @@ private struct World {
             #expect(run.startedNothing == nil)
             let held = try #require(try HeldPostRecord.fetchOne(db))
             #expect(held.detail == nil && held.retryUntil == nil && held.lastTriedAt == nil)
+        }
+    }
+}
+
+@Suite struct ClosedLoopMigrationTests {
+    @Test func v15IsRegisteredLastAfterV13() throws {
+        let names = StateStore.migrator.migrations
+        #expect(names.last == "v15")
+        let v15 = try #require(names.firstIndex(of: "v15"))
+        let v13 = try #require(names.firstIndex(of: "v13"))
+        #expect(v15 == v13 + 1)
+    }
+
+    @Test func aDatabaseAtV13MigratesWithItsRowsAndKeepsWhatItWritesAfter() throws {
+        let queue = try DatabaseQueue()
+        try StateStore.migrator.migrate(queue, upTo: "v13")
+        try queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO runs (id, prKey, harnessId, harnessSha, agent, mode, effort, context, postMode, status, startedAt, headSha)
+                VALUES ('r1', 'github.com/o/r#1', 'h', '', 'claude', 'headless', 'high', 'default', 'comment', 'posted', ?, 'h1')
+                """, arguments: [Date()])
+            try db.execute(sql: """
+                INSERT INTO heldPosts (prKey, kind, reason, headSha, status, createdAt)
+                VALUES ('github.com/o/r#1', 'splitProposal', 'askFirst', 'h1', 'waiting', ?)
+                """, arguments: [Date()])
+        }
+        try StateStore.migrator.migrate(queue)
+        try queue.write { db in
+            var run = try #require(try RunRecord.fetchOne(db, key: "r1"))
+            #expect(run.repliesAsked == nil)
+            var held = try #require(try HeldPostRecord.fetchOne(db))
+            #expect(held.threadId == nil && held.payload == nil && held.editedBody == nil)
+            run.repliesAsked = ["T1": "c2", "T2": "c9"]
+            try run.update(db)
+            held.threadId = "T1"
+            held.payload = #"{"verdict":"counter"}"#
+            held.editedBody = "Edited."
+            try held.update(db)
+        }
+        try queue.read { db in
+            #expect(try RunRecord.fetchOne(db, key: "r1")?.repliesAsked == ["T1": "c2", "T2": "c9"])
+            let held = try #require(try HeldPostRecord.fetchOne(db))
+            #expect(held.threadId == "T1" && held.editedBody == "Edited." && held.payload == #"{"verdict":"counter"}"#)
         }
     }
 }

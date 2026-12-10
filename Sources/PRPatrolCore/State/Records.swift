@@ -247,6 +247,10 @@ public struct RunRecord: Codable, Equatable, Sendable, FetchableRecord, Persista
     public var worstCount: Int?
     public var fixedCount: Int?
     public var stillPresentCount: Int?
+    /// For a review run handed replies to answer: per thread, the newest comment it was asked about. Written when the run
+    /// reads its threads, so that the same reply isn't asked about again (`ThreadRounds.answeredUpTo`). Nil when it wasn't
+    /// handed any.
+    public var repliesAsked: [String: String]?
 
     /// Keeps the summary of the latest findings the run wrote.
     public mutating func summarize(_ document: FindingsDocument) {

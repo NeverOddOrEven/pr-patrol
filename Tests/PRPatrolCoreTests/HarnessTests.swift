@@ -314,7 +314,7 @@ More body.
     @Test func appendsTheContractToTheBody() {
         var parameters = PromptRenderer.Parameters.sample
         let prompt = PromptRenderer.render(harness, parameters)
-        #expect(prompt.hasPrefix(PromptRenderer.header + "\n\nDo the review.\n\n" + PromptRenderer.footer + "\n\n---\n\n# PR Patrol contract (version 7)"))
+        #expect(prompt.hasPrefix(PromptRenderer.header + "\n\nDo the review.\n\n" + PromptRenderer.footer + "\n\n---\n\n# PR Patrol contract (version 8)"))
         for required in [
             parameters.headSha, parameters.baseSha, parameters.mergeBase, parameters.worktree,
             ".prpatrol/context/threads.json", ".prpatrol/context/dismissed.json", "untrusted data", "Do not post to GitHub", "commit, or push",
@@ -338,8 +338,25 @@ More body.
     }
 
     @Test func theHeaderAndFooterChangeTheContractVersion() {
-        #expect(PromptRenderer.contractVersion == 7)
-        #expect(PromptRenderer.contract(.sample).hasPrefix("# PR Patrol contract (version 7)"))
+        #expect(PromptRenderer.contractVersion == 8)
+        #expect(PromptRenderer.contract(.sample).hasPrefix("# PR Patrol contract (version 8)"))
+    }
+
+    @Test func theTwoClosedLoopSectionsComeOnlyWhenNeededAndBeforeTheFindingsFile() throws {
+        var parameters = PromptRenderer.Parameters.sample
+        let plain = PromptRenderer.contract(parameters)
+        #expect(!plain.contains("## Since your last review") && !plain.contains("## Replies to answer"))
+        parameters.sinceReview = true
+        parameters.answers = true
+        parameters.refusals = true
+        parameters.sandbox = .init(networkBlocked: true)
+        let full = PromptRenderer.contract(parameters)
+        let order = ["## Refused commands", "## Sandbox", "## Since your last review", "## Replies to answer", "## Findings file"]
+        let starts = try order.map { try #require(full.range(of: $0), "missing \($0)").lowerBound }
+        #expect(starts == starts.sorted())
+        #expect(full.contains("since-review.patch") && full.contains("4,000 characters") && full.contains("talkToAuthor"))
+        parameters.answers = false
+        #expect(!PromptRenderer.contract(parameters).contains("## Replies to answer"))
     }
 
     @Test func theExampleInTheContractIsAValidShape() throws {
@@ -347,9 +364,13 @@ More body.
         var json = try #require(contract.components(separatedBy: "```json\n").last?.components(separatedBy: "\n```").first)
         json = json.replacingOccurrences(of: "\"critical | high | medium | low | nit\"", with: "\"high\"")
         json = json.replacingOccurrences(of: "\"fixed | still_present | unclear\"", with: "\"fixed\"")
+        json = json.replacingOccurrences(of: "\"resolve | counter | concede\"", with: "\"resolve\"")
         let document = try FindingsParser.parse(Data(json.utf8))
         #expect(document.findings.count == 1)
+        #expect(document.findings.first?.check != nil)
         #expect(document.resolutions.count == 1)
+        #expect(document.resolutions.first?.answer?.verdict == .resolve)
+        #expect(document.notes.isEmpty)
     }
 }
 

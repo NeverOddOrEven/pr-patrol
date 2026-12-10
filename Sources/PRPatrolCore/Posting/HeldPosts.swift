@@ -64,10 +64,17 @@ public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
     public var retryUntil: Date?
     /// When it was last tried on its own.
     public var lastTriedAt: Date?
+    /// The thread an answer is for. Empty for the kinds that aren't about one.
+    public var threadId: String?
+    /// What the kind needs to post again after a restart, as JSON its handler reads.
+    public var payload: String?
+    /// The user's version of the text, when they have changed it. `payload` keeps the draft as it was first made.
+    public var editedBody: String?
 
     public init(
         prKey: String, kind: HeldPostKind, runId: String?, reason: HeldPostReason, headSha: String, createdAt: Date,
-        detail: String? = nil, retryUntil: Date? = nil, lastTriedAt: Date? = nil
+        detail: String? = nil, retryUntil: Date? = nil, lastTriedAt: Date? = nil, threadId: String? = nil,
+        payload: String? = nil, editedBody: String? = nil
     ) {
         self.prKey = prKey
         self.kind = kind
@@ -79,6 +86,9 @@ public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
         self.detail = detail
         self.retryUntil = retryUntil
         self.lastTriedAt = lastTriedAt
+        self.threadId = threadId
+        self.payload = payload
+        self.editedBody = editedBody
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {

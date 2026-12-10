@@ -97,10 +97,12 @@ public struct ThreadComment: Codable, Equatable, Sendable, Identifiable {
     public var createdAt: Date
     public var url: String
     public var reviewDatabaseId: Int?
+    /// Whether GitHub says the author is a bot (its `__typename` is `Bot`). False for a comment read before this was kept.
+    public var isBot: Bool
 
     public init(
         id: String, databaseId: Int? = nil, author: String, body: String,
-        createdAt: Date = .distantPast, url: String = "", reviewDatabaseId: Int? = nil
+        createdAt: Date = .distantPast, url: String = "", reviewDatabaseId: Int? = nil, isBot: Bool = false
     ) {
         self.id = id
         self.databaseId = databaseId
@@ -109,6 +111,24 @@ public struct ThreadComment: Codable, Equatable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.url = url
         self.reviewDatabaseId = reviewDatabaseId
+        self.isBot = isBot
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, databaseId, author, body, createdAt, url, reviewDatabaseId, isBot
+    }
+
+    // Comments stored before `isBot` was kept are still read.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        databaseId = try values.decodeIfPresent(Int.self, forKey: .databaseId)
+        author = try values.decode(String.self, forKey: .author)
+        body = try values.decode(String.self, forKey: .body)
+        createdAt = try values.decode(Date.self, forKey: .createdAt)
+        url = try values.decode(String.self, forKey: .url)
+        reviewDatabaseId = try values.decodeIfPresent(Int.self, forKey: .reviewDatabaseId)
+        isBot = try values.decodeIfPresent(Bool.self, forKey: .isBot) ?? false
     }
 }
 
