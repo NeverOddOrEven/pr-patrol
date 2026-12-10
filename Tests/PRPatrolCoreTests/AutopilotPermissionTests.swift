@@ -463,7 +463,9 @@ private func decode(_ yaml: String) throws -> Config {
         let world = try await RunWorld()
         try await world.fake("slow")
         let id = try await world.headless()
-        _ = try await world.wait(id) { $0.status == .running }
+        // The model is only known from the stream's first line, which gives the session in the same step. Until it is
+        // read, the run would take the session back after it is cleared here.
+        _ = try await world.wait(id) { $0.status == .running && $0.modelReported != nil }
         _ = try await world.state.modifyRun(id) { $0.sessionId = nil }
         await #expect(throws: RunError.self) { try await world.coordinator.takeOver(runID: id) }
         // Nothing was stopped by the refusal.

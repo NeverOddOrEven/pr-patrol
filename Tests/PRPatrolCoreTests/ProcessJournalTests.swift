@@ -10,8 +10,10 @@ import Testing
 
     /// A process that has already exited, so that its pid names nothing running.
     private func deadOwner() async throws -> ProcessJournal.Identity {
-        let finished = try SystemProcessRunner().spawn(ProcessSpec(executable: "/usr/bin/true")) { _, _ in }
+        // Its identity is read while it still runs: a process that exits at once can be gone before it is asked.
+        let finished = try SystemProcessRunner().spawn(ProcessSpec(executable: "/bin/sleep", arguments: ["600"])) { _, _ in }
         let identity = try #require(ProcessJournal.identity(of: finished.pid))
+        finished.terminate(grace: .seconds(1))
         _ = await finished.wait()
         // Reaped, so the kernel no longer has it.
         for _ in 0..<50 where ProcessJournal.identity(of: identity.pid) != nil { try await Task.sleep(for: .milliseconds(20)) }
