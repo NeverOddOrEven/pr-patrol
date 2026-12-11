@@ -62,6 +62,12 @@ private struct GeneralSettings: View {
             EnumPicker("Minimum severity", selection: model.binding(\.review.minSeverity))
             Toggle("Attribution footer", isOn: model.binding(\.review.attributionFooter))
             Toggle("Reply and resolve fixed findings", isOn: model.binding(\.review.resolveFixed))
+            Toggle("Let @mentions in a review notify", isOn: model.binding(\.review.allowMentions))
+                .help("Off, a mention the agent wrote reads the same and notifies nobody.")
+            CommitField("Image domains", value: model.config.review.imageDomains.joined(separator: ", ")) { text in
+                model.update { $0.review.imageDomains = commaList(text) }
+            }
+            .help("Where an image the agent wrote may load from, such as example.com, subdomains included. An image from anywhere else is posted as its alt text.")
             Stepper(value: model.binding(\.review.talkToAuthorAfter), in: 1...20) {
                 Text("Answer a thread for \(model.config.review.talkToAuthorAfter) rounds, then say \"Talk to the author\"")
             }

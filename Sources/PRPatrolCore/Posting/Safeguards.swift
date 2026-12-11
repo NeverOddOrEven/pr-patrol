@@ -1,5 +1,30 @@
 import Foundation
 
+/// What the safeguards let through, as `review` in the configuration says (SPEC §8.1).
+public struct SafeguardPolicy: Equatable, Sendable {
+    /// Whether an @-mention in the agent's prose is left to notify whoever it names.
+    public var mentions: Bool
+    /// Domains an image may load from, each with its subdomains. An image from anywhere else becomes its alt text.
+    public var imageDomains: [String]
+
+    public init(mentions: Bool = true, imageDomains: [String] = []) {
+        self.mentions = mentions
+        self.imageDomains = imageDomains
+    }
+
+    func allowsImage(from host: String) -> Bool {
+        let host = host.lowercased()
+        return imageDomains.contains { entry in
+            let domain = entry.lowercased()
+            return !domain.isEmpty && (host == domain || host.hasSuffix("." + domain))
+        }
+    }
+}
+
+extension ReviewConfig {
+    public var safeguards: SafeguardPolicy { SafeguardPolicy(mentions: allowMentions, imageDomains: imageDomains) }
+}
+
 /// What making agent text safe to send changed (SPEC §8.1).
 public struct SafeguardReport: Equatable, Sendable {
     /// @-mentions given a zero-width space, so they read as written and notify nobody.
@@ -8,27 +33,51 @@ public struct SafeguardReport: Equatable, Sendable {
     public var links = 0
     /// Images, turned into their alt text.
     public var images = 0
+    /// Of those images, the hosts of the ones turned away only because `review.imageDomains` doesn't cover them.
+    public var blockedImageHosts: [String] = []
 
-    public init(mentions: Int = 0, links: Int = 0, images: Int = 0) {
+    public init(mentions: Int = 0, links: Int = 0, images: Int = 0, blockedImageHosts: [String] = []) {
         self.mentions = mentions
         self.links = links
         self.images = images
+        self.blockedImageHosts = blockedImageHosts
     }
 
     public var isEmpty: Bool { self == SafeguardReport() }
 
+    mutating func blocked(_ host: String) {
+        let host = host.lowercased()
+        if !blockedImageHosts.contains(host) { blockedImageHosts.append(host) }
+    }
+
     public static func + (left: SafeguardReport, right: SafeguardReport) -> SafeguardReport {
-        SafeguardReport(mentions: left.mentions + right.mentions, links: left.links + right.links, images: left.images + right.images)
+        var sum = SafeguardReport(
+            mentions: left.mentions + right.mentions, links: left.links + right.links, images: left.images + right.images,
+            blockedImageHosts: left.blockedImageHosts
+        )
+        right.blockedImageHosts.forEach { sum.blocked($0) }
+        return sum
     }
 
     public static func += (left: inout SafeguardReport, right: SafeguardReport) { left = left + right }
 
-    /// "2 mentions neutralised, 1 non-https link removed", or nil when nothing was changed.
+    /// "2 mentions neutralised, 1 image replaced by alt text (img.example.com isn't in review.imageDomains)", or nil when
+    /// nothing was changed.
     public var summary: String? {
         var parts: [String] = []
         if mentions > 0 { parts.append("\(mentions) \(mentions == 1 ? "mention" : "mentions") neutralised") }
         if links > 0 { parts.append("\(links) non-https \(links == 1 ? "link" : "links") removed") }
-        if images > 0 { parts.append("\(images) \(images == 1 ? "image" : "images") replaced by alt text") }
+        if images > 0 {
+            var part = "\(images) \(images == 1 ? "image" : "images") replaced by alt text"
+            if !blockedImageHosts.isEmpty {
+                // The agent wrote the names, and this is read in a row of the app.
+                var names = blockedImageHosts.prefix(3).map { $0.count > 60 ? String($0.prefix(60)) + "…" : $0 }
+                if blockedImageHosts.count > names.count { names.append("\(blockedImageHosts.count - names.count) more") }
+                let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+                part += " (\(list) \(blockedImageHosts.count == 1 ? "isn't" : "aren't") in review.imageDomains)"
+            }
+            parts.append(part)
+        }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 }
@@ -53,7 +102,8 @@ extension CommentRenderer {
         /// Markdown that GitHub renders.
         case prose
         /// A block meant to be pasted into or read by an agent, shown in a fence. Code is left as written, but a mention
-        /// in it would notify whoever it names when the block is rendered by anything else, so those are neutralised.
+        /// in it would notify whoever it names when the block is rendered by anything else, so those are neutralised,
+        /// whatever the policy says of mentions: in a fence GitHub notifies nobody anyway.
         case agentBlock
     }
 
@@ -62,17 +112,21 @@ extension CommentRenderer {
     /// fragments, which are its to write, and never for the assembled body. It also does what `clean` always did, so a
     /// caller needn't remember two calls: text that would pass for PR Patrol's hidden marker is escaped.
     ///
-    /// - An @-mention of a person or team gets a zero-width space after the `@`. Addresses (`a@b.com`) are left alone.
-    /// - Only https links stay. Others, in Markdown or HTML, become their text. Images become their alt text.
+    /// - Where the policy doesn't allow mentions, an @-mention of a person or team gets a zero-width space after the
+    ///   `@`. Addresses (`a@b.com`) are left alone.
+    /// - Only https links stay. Others, in Markdown or HTML, become their text.
+    /// - An image stays only where the policy allows its domain. Others become their alt text.
     /// - Code (fenced blocks and code spans) is left as written, except as `agentBlock` says.
     ///
     /// Pure. The report carries the counts, so a caller with several pieces can sum them or pass a `tally`.
-    public static func safe(_ text: String, as kind: AgentTextKind = .prose, tally: SafeguardTally? = nil) -> SafeText {
+    public static func safe(
+        _ text: String, as kind: AgentTextKind = .prose, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
+    ) -> SafeText {
         var report = SafeguardReport()
         let result: String
         switch kind {
         case .prose:
-            result = Safeguards.prose(clean(text), &report)
+            result = Safeguards.prose(clean(text), policy, &report)
         case .agentBlock:
             result = Safeguards.mentions(text.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), &report)
         }
@@ -101,14 +155,14 @@ enum Safeguards {
         }
     }
 
-    static func prose(_ text: String, _ report: inout SafeguardReport) -> String {
+    static func prose(_ text: String, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
         let lines = text.components(separatedBy: "\n")
         let code = fencedLines(lines)
         var result: [String] = []
         var paragraph: [String] = []
         for (index, line) in lines.enumerated() {
             if code.contains(index) || line.allSatisfy(\.isWhitespace) {
-                if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, &report)) }
+                if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &report)) }
                 paragraph = []
                 result.append(line)
             } else if let destination = referenceDefinition(line), !isHTTPS(destination) {
@@ -119,7 +173,7 @@ enum Safeguards {
                 paragraph.append(line)
             }
         }
-        if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, &report)) }
+        if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &report)) }
         return result.joined(separator: "\n")
     }
 
@@ -171,14 +225,14 @@ enum Safeguards {
 
     /// Lines with no blank line or fenced block between them, made safe as one text: GitHub reads a link, an image or a
     /// tag that is spread over them as one.
-    private static func paragraph(_ lines: [String], _ report: inout SafeguardReport) -> String {
+    private static func paragraph(_ lines: [String], _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
         var masks = Masks()
         // Code spans are still found a line at a time. One taken to run over several lines would hide them from the
         // passes below wherever GitHub breaks those lines apart, at a heading or a list item.
         var text = lines.map { maskCodeSpans(Array($0), &masks) }.joined(separator: "\n")
-        text = links(Array(text), &masks, &report)
+        text = links(Array(text), policy, &masks, &report)
         text = bareLinks(text, &masks, &report)
-        text = mentions(text, &report)
+        if !policy.mentions { text = mentions(text, &report) }
         return masks.restore(text)
     }
 
@@ -260,8 +314,19 @@ enum Safeguards {
     }
 
     /// Markdown links, images, autolinks and the HTML tags that fetch or link.
-    private static func links(_ characters: [Character], _ masks: inout Masks, _ report: inout SafeguardReport) -> String {
+    private static func links(
+        _ characters: [Character], _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
+    ) -> String {
         var result = ""
+        // A `!` that what was taken out has left right before a `[` would make an image of the link that follows.
+        // Escaped, it reads the same and the link stays a link.
+        func add(_ piece: String) {
+            if piece.first == "[", result.last == "!" {
+                let escapes = result.dropLast().reversed().prefix { $0 == "\\" }.count
+                if escapes.isMultiple(of: 2) { result.insert("\\", at: result.index(before: result.endIndex)) }
+            }
+            result += piece
+        }
         var index = 0
         while index < characters.count {
             let character = characters[index]
@@ -271,45 +336,82 @@ enum Safeguards {
                 index += 2
             } else if character == "!", index + 1 < characters.count, characters[index + 1] == "[",
                       let close = closing(characters, from: index + 1, "[", "]") {
-                // An image, inline or by reference: its alt text stays, whatever it pointed to. The alt text is made safe
-                // as well, since it may hold an image of its own.
-                report.images += 1
-                result += links(Array(characters[(index + 2)..<close]), &masks, &report)
+                // An image, inline or by reference. The alt text is made safe as well, since it may hold an image of
+                // its own.
+                let alt = closed(links(Array(characters[(index + 2)..<close]), policy, &masks, &report))
+                var address: String?
                 index = close + 1
                 if index < characters.count, characters[index] == "(", let end = closing(characters, from: index, "(", ")") {
+                    address = destination(String(characters[(index + 1)..<end]))
                     index = end + 1
                 } else if index < characters.count, characters[index] == "[", let end = closing(characters, from: index, "[", "]") {
                     index = end + 1
+                }
+                if let address, allowed(address, policy, &report) {
+                    // Written again from the parts that were read, on one line and without its title, so GitHub reads
+                    // the image that was checked and nothing else.
+                    result += "![" + alt.split(whereSeparator: \.isNewline).joined(separator: " ") + "](" + masks.mask(address) + ")"
+                } else {
+                    report.images += 1
+                    add(alt)
                 }
             } else if character == "[", let close = closing(characters, from: index, "[", "]"),
                       close + 1 < characters.count, characters[close + 1] == "(",
                       let end = closing(characters, from: close + 1, "(", ")") {
                 // What the label holds is made safe as well: `[![badge](…)](…)` is how an image is usually linked.
-                let label = links(Array(characters[(index + 1)..<close]), &masks, &report)
+                let label = closed(links(Array(characters[(index + 1)..<close]), policy, &masks, &report))
                 let content = String(characters[(close + 2)..<end])
                 if !isHTTPS(destination(content)) {
                     report.links += 1
-                    result += label
+                    add(label)
                     index = end + 1
                 } else if content.contains(where: \.isNewline) {
                     // Not kept from the passes below: GitHub may end the link's line at a heading or a list item and
                     // read the lines after it as text. The link still works where it is one.
-                    result += "[\(label)]("
+                    add("[\(label)](")
                     index = close + 2
                 } else {
-                    result += "[\(label)](" + masks.mask(content) + ")"
+                    add("[\(label)](" + masks.mask(content) + ")")
                     index = end + 1
                 }
             } else if character == "<", let end = characters[index...].firstIndex(of: ">"),
-                      let replacement = tag(String(characters[index...end]), &masks, &report) {
-                result += replacement
+                      let replacement = tag(String(characters[index...end]), policy, &masks, &report) {
+                add(replacement)
                 index = end + 1
-            } else {
+            } else if character == "[", index > 0, characters[index - 1] == "!" {
+                // `![` as it was written, which the cases above didn't take for an image.
                 result.append(character)
+                index += 1
+            } else {
+                add(String(character))
                 index += 1
             }
         }
         return result
+    }
+
+    /// A label or alt text with each `<` that no `>` follows in it escaped. GitHub reads a tag before it reads brackets,
+    /// so such a `<` could open one that ends beyond the bracket, in what this never saw as a tag.
+    private static func closed(_ text: String) -> String {
+        guard let open = text.lastIndex(of: "<") else { return text }
+        let from = text.lastIndex(of: ">").map { text.index(after: $0) } ?? text.startIndex
+        guard open >= from else { return text }
+        return text[..<from] + text[from...].replacingOccurrences(of: "<", with: "&lt;")
+    }
+
+    /// The host of an image address that can be read only one way: https, a plain host name, then nothing or a path. An
+    /// address GitHub might take another host from (a login before an `@`, a port, a backslash, an entity) has none.
+    static func imageHost(_ address: String) -> String? {
+        address.wholeMatch(of: /(?i)https:\/\/([a-z0-9](?:[a-z0-9.\-]*[a-z0-9])?)(?:\/[^\s<>"'`\\()\[\]\u{E000}\u{E001}]*)?/)
+            .map { String($0.output.1) }
+    }
+
+    /// Whether an image at `address` stays. One turned away for its domain alone is named in the report.
+    private static func allowed(_ address: String, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> Bool {
+        guard let host = imageHost(address) else { return false }
+        if policy.allowsImage(from: host) { return true }
+        report.blocked(host)
+        return false
     }
 
     /// The destination a link's parentheses hold: before any title.
@@ -320,7 +422,9 @@ enum Safeguards {
     }
 
     /// What replaces an autolink or HTML tag, or nil to leave it as it is.
-    private static func tag(_ tag: String, _ masks: inout Masks, _ report: inout SafeguardReport) -> String? {
+    private static func tag(
+        _ tag: String, _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
+    ) -> String? {
         let inner = String(tag.dropFirst().dropLast())
         if inner.firstMatch(of: /^[A-Za-z][A-Za-z0-9+.\-]*:[^\s<>]*$/) != nil {
             if isHTTPS(inner) { return masks.mask(tag) }
@@ -330,8 +434,24 @@ enum Safeguards {
         guard let name = inner.firstMatch(of: /^([A-Za-z][A-Za-z0-9]*)(?:\s|\/|$)/)?.output.1.lowercased() else { return nil }
         switch name {
         case "img":
+            let alt = attribute("alt", in: inner) ?? ""
+            if let source = attribute("src", in: inner), allowed(source, policy, &report) {
+                // Written again from what was read, so GitHub can't take another address from the tag than the one
+                // checked.
+                let quoted = alt.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;")
+                    .replacingOccurrences(of: ">", with: "&gt;")
+                let size = ["width", "height"].compactMap { name in
+                    attribute(name, in: inner).flatMap { $0.wholeMatch(of: /[0-9]{1,4}%?/) == nil ? nil : " \(name)=\"\($0)\"" }
+                }.joined()
+                return masks.mask("<img src=\"\(source)\" alt=\"\(quoted)\"\(size)>")
+            }
             report.images += 1
-            return attribute("alt", in: inner).map { links(Array($0), &masks, &report) } ?? ""
+            return closed(links(Array(alt), policy, &masks, &report))
+        case "source", "video":
+            // What a `<picture>` or a player loads beside its image. GitHub keeps both tags.
+            report.images += 1
+            return ""
         case "a":
             guard let href = attribute("href", in: inner) else { return nil }
             // One spread over lines is left to the passes below, as a link's destination is.

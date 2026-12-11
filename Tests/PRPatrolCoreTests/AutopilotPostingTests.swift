@@ -436,6 +436,7 @@ import Testing
 
     @Test func whatTheAgentWroteIsMadeSafeAndTheRunNoteSaysSo() async throws {
         let world = try await World(floor: 0.5)
+        try await world.run.config.update { $0.review.allowMentions = false }
         let snapshot = try await world.review()
         try await world.found(snapshot.runID, [finding("one", confidence: 0.9)])
         guard case .posted(let result) = await world.posting.automatic(snapshot) else {

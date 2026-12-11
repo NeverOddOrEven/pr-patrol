@@ -400,6 +400,7 @@ public enum PostingPlanner {
     private static func resolutions(_ input: PostingInput, _ tally: SafeguardTally) -> ([PlannedReply], [IgnoredResolution]) {
         var replies: [PlannedReply] = []
         var ignored: [IgnoredResolution] = []
+        let policy = input.review.safeguards
         for resolution in input.document.resolutions {
             func ignore(_ reason: String) { ignored.append(IgnoredResolution(resolution: resolution, reason: reason)) }
             guard input.contextThreads.contains(resolution.threadId),
@@ -428,7 +429,7 @@ public enum PostingPlanner {
                     let body = CommentRenderer.laterReply(
                         number: number, evidence: resolution.evidence, footer: footer(input),
                         marker: Marker(runID: input.runID, findingID: laterMarkerID(number), fingerprint: thread.fingerprint),
-                        tally: tally
+                        policy: policy, tally: tally
                     )
                     replies.append(PlannedReply(threadID: thread.threadID, commentID: comment, body: body, resolve: false))
                 } else {
@@ -448,7 +449,8 @@ public enum PostingPlanner {
                 let edited = drafted == nil ? nil : input.triage.replyEdits[thread.threadID]
                 let body = thread.fixedReplyRuns.contains(input.runID) ? nil : CommentRenderer.fixedReply(
                     sha: input.headSha, evidence: edited ?? drafted ?? resolution.evidence, footer: footer(input),
-                    marker: Marker(runID: input.runID, findingID: fixedMarkerID, fingerprint: thread.fingerprint), tally: tally
+                    marker: Marker(runID: input.runID, findingID: fixedMarkerID, fingerprint: thread.fingerprint),
+                    policy: policy, tally: tally
                 )
                 // With `resolveFixed` off an answer is still sent, and the thread stays open.
                 var reply = PlannedReply(threadID: thread.threadID, commentID: comment, body: body, resolve: input.review.resolveFixed)
@@ -528,8 +530,11 @@ public enum PostingPlanner {
         func marker(_ item: PlannedFinding) -> Marker {
             Marker(runID: input.runID, findingID: item.finding.id, fingerprint: item.fingerprint)
         }
+        let policy = input.review.safeguards
         func listed(_ items: [PlannedFinding]) -> [String] {
-            items.map { CommentRenderer.listed($0.finding, line: $0.line, marker: marker($0), later: $0.later, tally: tally) }
+            items.map {
+                CommentRenderer.listed($0.finding, line: $0.line, marker: marker($0), later: $0.later, policy: policy, tally: tally)
+            }
         }
         var comments: [ReviewCommentDraft] = []
         var sections: [(title: String, entries: [String])] = []
@@ -551,7 +556,7 @@ public enum PostingPlanner {
                     startLine: start, startSide: start == nil ? nil : side.rawValue,
                     body: CommentRenderer.inline(
                         item.finding, applicable: applicable, footer: footer(input), marker: marker(item), later: item.later,
-                        tally: tally
+                        policy: policy, tally: tally
                     )
                 )
             }
@@ -564,16 +569,20 @@ public enum PostingPlanner {
         let sent = brief.filter(\.isSent)
         sections.append((mismatchHeading, sent.compactMap { entry in
             guard case .mismatch(let claim) = entry.kind else { return nil }
-            return CommentRenderer.mismatch(claim, marker: BriefPosting.marker(runID: input.runID, entry), tally: tally)
+            return CommentRenderer.mismatch(
+                claim, marker: BriefPosting.marker(runID: input.runID, entry), policy: policy, tally: tally
+            )
         }))
         sections.append((questionsHeading, sent.compactMap { entry in
             guard case .question(let question) = entry.kind else { return nil }
-            return CommentRenderer.question(question, marker: BriefPosting.marker(runID: input.runID, entry), tally: tally)
+            return CommentRenderer.question(
+                question, marker: BriefPosting.marker(runID: input.runID, entry), policy: policy, tally: tally
+            )
         }))
         let body = CommentRenderer.body(
             summary: input.document.summary, sections: sections, footer: footer(input),
             marker: Marker(runID: input.runID, findingID: summaryMarkerID, fingerprint: ""),
-            folded: [heading(.laterInStack, input)], tally: tally,
+            folded: [heading(.laterInStack, input)], policy: policy, tally: tally,
             fixBrief: input.fixBrief.map { source in
                 { room in CommentRenderer.fixBrief(fixItems, pullRequest: source.pullRequest, branch: source.branch, room: room, tally: tally) }
             }

@@ -251,6 +251,8 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `review.maxInlineComments` | `30` | The rest go in the review body |
 | `review.attributionFooter` | `true` | The "AI-assisted review" line |
 | `review.resolveFixed` | `true` | Reply to and resolve fixed findings |
+| `review.allowMentions` | `true` | Whether an `@mention` the agent wrote notifies whoever it names. `false` posts it so it reads the same and notifies nobody |
+| `review.imageDomains` | `[]` | Domains an image the agent wrote may load from, such as `example.com`, subdomains included. An image from anywhere else is posted as its alt text, and the preview names its domain |
 | `review.talkToAuthorAfter` | `2` | Rounds of replies on a thread after which PR Patrol stops drafting answers and says "Talk to the author" |
 | `autopilot.settleHours` | `4` | How long a pull request's content (its diff, so a rebase doesn't count) must stay unchanged before autopilot reviews it |
 | `autopilot.replySettleMinutes` | `30` | How long replies to PR Patrol's threads must have been quiet before autopilot starts a follow-up run to answer them |
@@ -327,7 +329,7 @@ What it does **not** do:
 - **Guard what you switch off.** Leaving a base-branch instruction file out of a run (a switch, or `instructionExcludes`) also leaves out any guardrails in it; the agent still has full shell access.
 - **Restrict Open Session.** It has every permission and no deny rules, so an agent in it that follows instructions injected into the pull request can do whatever your shell can.
 - **Keep a session on the branch from pushing what it was talked into.** Fix Feedback, Fix Stack, a rebase session and Open Session may run `git push`, with your own git credentials, to the pull request's branch. Review comments are as untrusted as the code, so feedback that injects instructions can end up pushed. The session is attended and is told to push only once you agree (for a rebase session, the click on Rebase is that agreement, for the rebase alone), but nothing enforces that. A Fix Stack session can push to every pull request it fixes. A Split into Stack session pushes your branch and new branches named after it, each with a lease that refuses a branch that already exists. Rebase without a session is GitHub's own rebase: PR Patrol never runs `git rebase` or `git push` itself.
-- **Filter what gets posted.** Apart from blanking known token patterns, the agent's text is posted as written, under your name, including any `@mentions` and links: findings, the brief's mismatches and questions, and a split proposal's comment. Use `triage` or `pending`, or the preview, where that matters.
+- **Vouch for what gets posted.** The agent's text goes out under your name: findings, the brief's mismatches and questions, answers, and a split proposal's comment. Known token patterns are blanked, links that aren't https are removed, and an image loads only from a domain in `review.imageDomains`, but the wording is the agent's, and its `@mentions` notify people, and bots that act on a mention, unless `review.allowMentions` is off. The link and image checks read ordinary Markdown and HTML: text they take for code and GitHub doesn't can still carry an image. Use `triage` or `pending`, or the preview, where that matters.
 
 Claude Code asks whether you trust a folder the first time it opens it interactively, and each pull request's worktree is new. The highlighted answer is "No, exit". PR Patrol doesn't answer for you.
 

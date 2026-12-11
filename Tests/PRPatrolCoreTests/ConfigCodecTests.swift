@@ -106,6 +106,15 @@ private func problems(in yaml: String) -> String {
         #expect(problems(in: "agents: { claude: { modelEfforts: [ { model: x } ] } }").contains("efforts"))
     }
 
+    @Test func readsWhatTheAgentsTextMayCarryAndChecksTheImageDomains() throws {
+        let config = try ConfigCodec.decode("review: { allowMentions: false, imageDomains: [img.example.com, Example.org] }")
+        #expect(config.review.safeguards == SafeguardPolicy(mentions: false, imageDomains: ["img.example.com", "Example.org"]))
+        #expect(Config().review.allowMentions && Config().review.imageDomains.isEmpty)
+        for entry in ["https://example.com", "example.com/images", "example.com:443", "*.example.com", ""] {
+            #expect(problems(in: "review: { imageDomains: ['\(entry)'] }").contains("review.imageDomains"), "\(entry)")
+        }
+    }
+
     @Test func omittedSettingsKeepTheirDefaults() throws {
         let config = try ConfigCodec.decode("""
         pollIntervalMinutes: 5

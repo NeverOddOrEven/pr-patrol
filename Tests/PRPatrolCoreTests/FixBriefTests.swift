@@ -290,8 +290,11 @@ private func body(_ plan: PostingPlan) -> String { plan.review?.body ?? "" }
     }
 
     @Test func theSafeguardsCountWhatTheBlockNeutralised() {
-        let plan = PostingPlanner.plan(input([finding(title: "Ask @ana")]))
-        #expect(plan.safeguards.mentions >= 2)
+        var review = ReviewConfig()
+        review.allowMentions = false
+        #expect(PostingPlanner.plan(input([finding(title: "Ask @ana")], review: review)).safeguards.mentions == 2)
+        // Allowed, the one in the finding's title stays, and the block's is neutralised as ever.
+        #expect(PostingPlanner.plan(input([finding(title: "Ask @ana")])).safeguards.mentions == 1)
     }
 }
 

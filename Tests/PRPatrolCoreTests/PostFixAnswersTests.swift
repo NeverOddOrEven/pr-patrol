@@ -453,6 +453,8 @@ private func entry(
         #expect(preview.context?.contains("@ana wrote:\nWhy?") == true)
         #expect(preview.drafted == "Done, thanks." && !preview.isEdited && preview.text.contains("✅ Fixed in"))
         try await world.queue.edit(id: id, body: "Fixed, @ana: see the new guard.")
+        #expect(try await world.queue.preview(id: id).text.contains("Fixed, @ana: see the new guard."))
+        try await world.run.config.update { $0.review.allowMentions = false }
         let edited = try await world.queue.preview(id: id)
         #expect(edited.isEdited && edited.text.contains("Fixed, @\u{200B}ana: see the new guard.") && edited.safeguards.mentions == 1)
         try await world.queue.post(id: id)

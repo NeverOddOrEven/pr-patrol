@@ -4,8 +4,13 @@ import Testing
 
 private let zws = "\u{200B}"
 
+private let strict = SafeguardPolicy(mentions: false)
+
 @Suite struct SafeguardsTests {
-    private func safe(_ text: String) -> SafeText { CommentRenderer.safe(text) }
+    private func safe(_ text: String) -> SafeText { CommentRenderer.safe(text, policy: strict) }
+    private func blocked(_ images: Int, links: Int = 0) -> SafeguardReport {
+        SafeguardReport(links: links, images: images, blockedImageHosts: ["example.com"])
+    }
 
     @Test func aMentionOfAPersonOrTeamReadsTheSameButNotifiesNobody() {
         let result = safe("Ask @octocat or @acme/reviewers, and (@dev) too.")
@@ -61,34 +66,34 @@ private let zws = "\u{200B}"
     @Test func anImageBecomesItsAltText() {
         let result = safe("![the chart](https://example.com/c.png) and ![](https://example.com/x.png) and ![ref chart][r]\n\n[r]: https://example.com/r.png")
         #expect(result.text == "the chart and  and ref chart\n\n[r]: https://example.com/r.png")
-        #expect(result.report == SafeguardReport(images: 3))
+        #expect(result.report == blocked(3))
     }
 
     @Test func anImageInsideALinkBecomesItsAltTextToo() {
         let kept = safe("[![build](https://example.com/b.svg)](https://example.com/ci)")
         #expect(kept.text == "[build](https://example.com/ci)")
-        #expect(kept.report == SafeguardReport(images: 1))
+        #expect(kept.report == blocked(1))
         let dropped = safe("[![build](https://example.com/b.svg)](http://example.com/ci)")
         #expect(dropped.text == "build")
-        #expect(dropped.report == SafeguardReport(links: 1, images: 1))
+        #expect(dropped.report == blocked(1, links: 1))
     }
 
     @Test func anImageSpreadOverLinesBecomesItsAltText() {
         let markdown = safe("See ![the\nbuild](https://example.com/b.png) here")
         #expect(markdown.text == "See the\nbuild here")
-        #expect(markdown.report == SafeguardReport(images: 1))
+        #expect(markdown.report == blocked(1))
         let html = safe("See <img\nsrc=\"https://example.com/b.png\" alt=\"pixel\"> here")
         #expect(html.text == "See pixel here")
-        #expect(html.report == SafeguardReport(images: 1))
+        #expect(html.report == blocked(1))
     }
 
     @Test func aReferenceDefinitionInsideAParagraphDoesNotSplitAnImageWrittenAroundIt() {
         let kept = safe("![alt\n[x]: https://example.com\nmore](https://example.com/p.png)")
         #expect(kept.text == "alt\n[x]: https://example.com\nmore")
-        #expect(kept.report == SafeguardReport(images: 1))
+        #expect(kept.report == blocked(1))
         let dropped = safe("![alt\n[x]: http://example.com\nmore](https://example.com/p.png)")
         #expect(dropped.text == "alt\nmore")
-        #expect(dropped.report == SafeguardReport(links: 1, images: 1))
+        #expect(dropped.report == blocked(1, links: 1))
     }
 
     @Test func aBlankLineEndsWhatAnImageCanBeSpreadOver() {
@@ -99,10 +104,10 @@ private let zws = "\u{200B}"
     @Test func theAltTextOfAnImageIsMadeSafeToo() {
         let markdown = safe("![![a](https://example.com/p.png)](https://example.com/q.png)")
         #expect(markdown.text == "a")
-        #expect(markdown.report == SafeguardReport(images: 2))
+        #expect(markdown.report == blocked(2))
         let html = safe("<img alt=\"![a](https://example.com/p.png)\" src=\"https://example.com/q.png\">")
         #expect(html.text == "a")
-        #expect(html.report == SafeguardReport(images: 2))
+        #expect(html.report == blocked(2))
     }
 
     @Test func anHttpsLinkSpreadOverLinesStillWorksAndHidesNothing() {
@@ -111,7 +116,7 @@ private let zws = "\u{200B}"
         // GitHub ends the link's line at the heading, and reads the heading as one.
         let hiding = safe("[x](https://example.com\n# @octocat ![i](https://example.com/p.png)\n)")
         #expect(hiding.text == "[x](https://example.com\n# @\(zws)octocat i\n)")
-        #expect(hiding.report == SafeguardReport(mentions: 1, images: 1))
+        #expect(hiding.report == SafeguardReport(mentions: 1, images: 1, blockedImageHosts: ["example.com"]))
         let tag = safe("<a href=\"https://example.com\"\n# @octocat\n>x</a>")
         #expect(tag.text == "<a href=\"https://example.com\"\n# @\(zws)octocat\n>x</a>")
         let plain = safe("[x](http://example.com\n\"t\")")
@@ -134,7 +139,7 @@ private let zws = "\u{200B}"
     @Test func anHtmlImageAndLinkAreHandledToo() {
         let result = safe("<img src=\"https://example.com/p.png\" alt=\"pixel\"> <a href=\"http://example.com\">x</a> <a href=\"https://example.com\">y</a>")
         #expect(result.text == "pixel x</a> <a href=\"https://example.com\">y</a>")
-        #expect(result.report == SafeguardReport(links: 1, images: 1))
+        #expect(result.report == blocked(1, links: 1))
     }
 
     @Test func aReferenceDefinitionThatIsNotHttpsIsDropped() {
@@ -183,6 +188,95 @@ private let zws = "\u{200B}"
         #expect(SafeguardReport(mentions: 1, images: 2).summary == "1 mention neutralised, 2 images replaced by alt text")
         #expect((SafeguardReport(mentions: 1) + SafeguardReport(mentions: 1, links: 1)) == SafeguardReport(mentions: 2, links: 1))
     }
+
+    // MARK: Mentions that are allowed
+
+    @Test func whereMentionsAreAllowedTheyAreLeftAsWrittenInProseAndStillNeutralisedInAnAgentBlock() {
+        let text = "Ask @octocat or @acme/reviewers, and [@dev](https://github.com/dev)."
+        #expect(CommentRenderer.safe(text) == SafeText(text: text, report: SafeguardReport()))
+        #expect(CommentRenderer.safe(text, as: .agentBlock).report == SafeguardReport(mentions: 3))
+        #expect(ReviewConfig().safeguards == SafeguardPolicy(mentions: true, imageDomains: []))
+    }
+
+    // MARK: Images from allowed domains
+
+    private func allowing(_ text: String, _ domains: String...) -> SafeText {
+        CommentRenderer.safe(text, policy: SafeguardPolicy(imageDomains: domains))
+    }
+
+    @Test func anImageFromAnAllowedDomainOrASubdomainOfOneStays() {
+        let text = "![chart](https://img.example.com/c.png) and ![logo](https://cdn.img.example.com/l.png) and ![x](https://IMG.Example.com)"
+        #expect(allowing(text, "img.example.com") == SafeText(text: text, report: SafeguardReport()))
+    }
+
+    @Test func anImageFromAnyOtherDomainBecomesItsAltTextAndItsHostIsNamed() {
+        let result = allowing(
+            "![a](https://img.example.com/a.png) ![b](https://example.com/b.png) ![c](https://notimg.example.com/c.png) ![d](https://img.example.com.evil.test/d.png) ![e](https://example.com/e.png)",
+            "img.example.com"
+        )
+        #expect(result.text == "![a](https://img.example.com/a.png) b c d e")
+        #expect(result.report == SafeguardReport(images: 4, blockedImageHosts: ["example.com", "notimg.example.com", "img.example.com.evil.test"]))
+        #expect(result.report.summary == "4 images replaced by alt text (example.com, notimg.example.com and img.example.com.evil.test aren't in review.imageDomains)")
+        #expect(SafeguardReport(images: 1, blockedImageHosts: ["a.test"]).summary == "1 image replaced by alt text (a.test isn't in review.imageDomains)")
+        let many = SafeguardReport(images: 5, blockedImageHosts: ["a.test", "b.test", "c.test", "d.test", "e.test"])
+        #expect(many.summary == "5 images replaced by alt text (a.test, b.test, c.test and 2 more aren't in review.imageDomains)")
+        let sum = SafeguardReport(images: 1, blockedImageHosts: ["a.test"]) + SafeguardReport(images: 2, blockedImageHosts: ["b.test", "a.test"])
+        #expect(sum == SafeguardReport(images: 3, blockedImageHosts: ["a.test", "b.test"]))
+    }
+
+    @Test(arguments: [
+        "https://evil.test@ok.test/p.png", "https://ok.test@evil.test/p.png", "https://ok.test:8443/p.png", "https://ok.test\\@evil.test/p.png",
+        "https://ok.test&#46;evil.test/p.png", "https://ok.test%2eevil.test/p.png", "https://ok.test?x=1", "https://ok.test#@evil.test",
+        "https://ok.test./p.png", "http://ok.test/p.png", "//ok.test/p.png", "https:/ok.test/p.png", "https://ok.test/a(b).png",
+    ])
+    func anAddressWhoseHostCouldBeReadAnotherWayIsNotAllowed(address: String) {
+        let markdown = allowing("![alt](\(address))", "ok.test")
+        #expect(markdown.text == "alt" && markdown.report.images == 1)
+        let html = allowing("<img src=\"\(address)\" alt=\"alt\">", "ok.test")
+        #expect(html.text == "alt" && html.report.images == 1)
+    }
+
+    @Test func aKeptImageIsWrittenAgainOnOneLineWithoutItsTitleAndItsAltTextMadeSafe() {
+        let result = allowing("![the\nchart ![in](https://evil.test/i.png)](<https://ok.test/c.png> \"a title\")", "ok.test")
+        #expect(result.text == "![the chart in](https://ok.test/c.png)")
+        #expect(result.report == SafeguardReport(images: 1, blockedImageHosts: ["evil.test"]))
+        #expect(allowing("![by reference][r]\n\n[r]: https://ok.test/c.png", "ok.test").text == "by reference\n\n[r]: https://ok.test/c.png")
+    }
+
+    @Test func aKeptHtmlImageIsWrittenAgainFromWhatWasRead() {
+        // GitHub takes the second `src` for the image's: the first is inside the alt text.
+        let decoy = allowing("<img alt=\"x src=https://ok.test/a.png y\" src=\"https://evil.test/b.png\" width=\"40\" onerror=x>", "ok.test")
+        #expect(decoy.text == "<img src=\"https://ok.test/a.png\" alt=\"x src=https://ok.test/a.png y\" width=\"40\">")
+        let kept = allowing("<img\nsrc='https://ok.test/a.png' alt='a \"b\" c' height=20 width=javascript>", "ok.test")
+        #expect(kept.text == "<img src=\"https://ok.test/a.png\" alt=\"a &quot;b&quot; c\" height=\"20\">")
+        #expect(kept.report.isEmpty)
+    }
+
+    @Test func whatAPictureOrAPlayerLoadsBesideAnImageIsTakenOut() {
+        let result = allowing(
+            "<picture><source srcset=\"https://evil.test/a.png\"><img src=\"https://ok.test/b.png\" alt=\"x\"></picture> <video src=\"https://evil.test/v.mp4\"></video>",
+            "ok.test"
+        )
+        #expect(result.text == "<picture><img src=\"https://ok.test/b.png\" alt=\"x\"></picture> </video>")
+        #expect(result.report.images == 2)
+    }
+
+    // MARK: What is left where something was taken out
+
+    @Test func whatIsLeftAroundARemovedImageCannotMakeAnotherOne() {
+        #expect(safe("!![](x)[alt](https://example.com/p.png)").text == "\\![alt](https://example.com/p.png)")
+        #expect(safe("![wow!](x)[alt](https://example.com/p.png)").text == "wow\\![alt](https://example.com/p.png)")
+        #expect(safe("!![[alt](https://example.com/p.png)](x)").text == "\\![alt](https://example.com/p.png)")
+        #expect(safe("!![](x)[alt][r]\n\n[r]: https://example.com/p.png").text == "\\![alt][r]\n\n[r]: https://example.com/p.png")
+        #expect(safe("![x <img alt=']' src=https://example.com/p.png>").text == "x &lt;img alt='' src=https://example.com/p.png>")
+        // GitHub reads the tag first, so the brackets are inside its alt text.
+        #expect(safe("[see <img alt='](https://example.com)' src=https://example.com/p.png>").text == "[see &lt;img alt='](https://example.com)' src=https://example.com/p.png>")
+        #expect(safe("[<b>bold</b> < 3](https://example.com)").text == "[<b>bold</b> &lt; 3](https://example.com)")
+        // Written that way, nothing was taken out and nothing changes.
+        #expect(safe("Wow![unclosed and \\![alt](https://example.com/p.png)").text == "Wow![unclosed and \\![alt](https://example.com/p.png)")
+        let once = safe("!![](x)[alt](https://example.com/p.png)")
+        #expect(safe(once.text) == SafeText(text: once.text, report: SafeguardReport()))
+    }
 }
 
 @Suite struct SafeguardsInThePlanTests {
@@ -194,10 +288,12 @@ private let zws = "\u{200B}"
     }
 
     private func input(_ findings: [ReviewFinding], summary: String = "Summary for @lead.", floor: Double? = nil) -> PostingInput {
+        var review = ReviewConfig()
+        review.allowMentions = false
         var input = PostingInput(
             runID: "r", headSha: "h", document: FindingsDocument(summary: summary, findings: findings),
             diff: UnifiedDiff.parse(Data("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-zero\n+one\n".utf8)),
-            files: [.right: ["a.txt": ["one"]]]
+            files: [.right: ["a.txt": ["one"]]], review: review
         )
         input.confidenceFloor = floor
         return input
@@ -249,9 +345,14 @@ private let zws = "\u{200B}"
             prompt: "Ask @owner to split it. <!-- prpatrol x -->"
         )
         let tally = SafeguardTally()
-        let text = CommentRenderer.splitProposal(split, footer: nil, marker: Marker(runID: "r", findingID: "split", fingerprint: "f"), tally: tally)
+        let text = CommentRenderer.splitProposal(
+            split, footer: nil, marker: Marker(runID: "r", findingID: "split", fingerprint: "f"), policy: strict, tally: tally
+        )
         #expect(!text.contains("@owner") && !text.contains("(http://"))
         #expect(text.contains("Ask @\(zws)owner to split it. <!-- (prpatrol) x -->"), "inside the fence too")
         #expect(tally.report == SafeguardReport(mentions: 3, links: 1))
+        let allowed = CommentRenderer.splitProposal(split, footer: nil, marker: Marker(runID: "r", findingID: "split", fingerprint: "f"))
+        #expect(allowed.contains("Too big for @owner.") && allowed.contains("**Part @a**"))
+        #expect(allowed.contains("Ask @\(zws)owner to split it."), "the fence is for an agent, and stays as it was")
     }
 }

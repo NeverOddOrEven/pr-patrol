@@ -230,7 +230,7 @@ private struct PermissionSettings: View {
 }
 
 /// A text field that saves on Return or when it loses focus, not on every keystroke.
-private struct CommitField: View {
+struct CommitField: View {
     let title: String
     let value: String
     let commit: (String) -> Void

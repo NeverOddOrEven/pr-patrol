@@ -39,8 +39,8 @@ public enum CommentRenderer {
         text.replacingOccurrences(of: "<!--", with: "&lt;!--").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func headline(_ finding: ReviewFinding, _ tally: SafeguardTally?) -> String {
-        let title = oneLine(finding.finding, tally)
+    private static func headline(_ finding: ReviewFinding, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> String {
+        let title = oneLine(finding.finding, policy, tally)
         return "**\(emoji(finding.severity)) \(finding.severity.rawValue.capitalized) — \(title)**"
     }
 
@@ -61,8 +61,8 @@ public enum CommentRenderer {
         return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last
     }
 
-    static func note(_ later: StackNote, tally: SafeguardTally? = nil) -> String {
-        let evidence = oneLine(later.evidence, tally)
+    static func note(_ later: StackNote, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil) -> String {
+        let evidence = oneLine(later.evidence, policy, tally)
         var lines = ["> ↗ **Fixed later in the stack, in #\(later.number).**" + (evidence.isEmpty ? "" : " \(evidence)")]
         var matters = "This matters only if this pull request merges without #\(later.number)."
         if !later.without.isEmpty {
@@ -72,18 +72,19 @@ public enum CommentRenderer {
         return lines.joined(separator: "\n")
     }
 
-    private static func sections(_ finding: ReviewFinding, _ tally: SafeguardTally?) -> [String] {
+    private static func sections(_ finding: ReviewFinding, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> [String] {
         [("Problem", finding.problem), ("Consequence", finding.consequence), ("Recommendation", finding.recommendation)]
             .filter { !$0.1.isEmpty }
-            .map { "**\($0.0):** \(safe($0.1, tally: tally).text)" }
+            .map { "**\($0.0):** \(safe($0.1, policy: policy, tally: tally).text)" }
     }
 
     /// - Parameter applicable: Whether GitHub could apply the suggestion to the commented lines.
     public static func inline(
         _ finding: ReviewFinding, applicable: Bool, footer: String?, marker: Marker, later: StackNote? = nil,
-        tally: SafeguardTally? = nil
+        policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
     ) -> String {
-        var parts = [headline(finding, tally)] + (later.map { [note($0, tally: tally)] } ?? []) + sections(finding, tally)
+        var parts = [headline(finding, policy, tally)] + (later.map { [note($0, policy: policy, tally: tally)] } ?? [])
+            + sections(finding, policy, tally)
         if let suggestion = finding.suggestion {
             let block = fenced(suggestion.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), info: applicable ? "suggestion" : "")
             parts.append(applicable ? block : "**Suggested change:**\n\n\(block)")
@@ -94,11 +95,12 @@ public enum CommentRenderer {
 
     /// A finding listed in the review body.
     public static func listed(
-        _ finding: ReviewFinding, line: Int, marker: Marker, later: StackNote? = nil, tally: SafeguardTally? = nil
+        _ finding: ReviewFinding, line: Int, marker: Marker, later: StackNote? = nil,
+        policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
     ) -> String {
-        var parts = [headline(finding, tally), "`\(finding.path.replacingOccurrences(of: "`", with: "'")):\(line)`"]
-        if let later { parts.append(note(later, tally: tally)) }
-        parts += sections(finding, tally)
+        var parts = [headline(finding, policy, tally), "`\(finding.path.replacingOccurrences(of: "`", with: "'")):\(line)`"]
+        if let later { parts.append(note(later, policy: policy, tally: tally)) }
+        parts += sections(finding, policy, tally)
         if let suggestion = finding.suggestion {
             parts.append("**Suggested change:**\n\n" + fenced(suggestion.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), info: ""))
         }
@@ -106,22 +108,28 @@ public enum CommentRenderer {
         return capped(parts.joined(separator: "\n\n"), tail: marker.text, limit: bodyLimit / 3)
     }
 
-    public static func fixedReply(sha: String, evidence: String, footer: String?, marker: Marker, tally: SafeguardTally? = nil) -> String {
+    public static func fixedReply(
+        sha: String, evidence: String, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
+    ) -> String {
         capped(
-            "✅ Fixed in \(shortSHA(sha)): \(safe(evidence, tally: tally).text)",
+            "✅ Fixed in \(shortSHA(sha)): \(safe(evidence, policy: policy, tally: tally).text)",
             tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
         )
     }
 
     /// What PR Patrol says to someone who replied to its thread when the code doesn't settle it for them, or when the
     /// finding was wrong. `reply` is the agent's text, or the user's rewrite of it.
-    public static func answerReply(_ reply: String, footer: String?, marker: Marker, tally: SafeguardTally? = nil) -> String {
-        capped(safe(reply, tally: tally).text, tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n"))
+    public static func answerReply(
+        _ reply: String, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
+    ) -> String {
+        capped(safe(reply, policy: policy, tally: tally).text, tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n"))
     }
 
     /// For a PR Patrol thread a pull request stacked above deals with. The thread stays open.
-    public static func laterReply(number: Int, evidence: String, footer: String?, marker: Marker, tally: SafeguardTally? = nil) -> String {
-        let evidence = safe(evidence, tally: tally).text
+    public static func laterReply(
+        number: Int, evidence: String, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
+    ) -> String {
+        let evidence = safe(evidence, policy: policy, tally: tally).text
         return capped(
             "↗ Addressed in #\(number), which is stacked on this\(evidence.isEmpty ? "." : ": \(evidence)")\n\n"
                 + "Left open: the fix isn't on this branch, and matters only if this pull request merges without #\(number).",
@@ -130,27 +138,33 @@ public enum CommentRenderer {
     }
 
     /// A claim of the description or a commit that the code doesn't bear out, listed in the review body.
-    public static func mismatch(_ claim: BriefClaim, marker: Marker, tally: SafeguardTally? = nil) -> String {
+    public static func mismatch(
+        _ claim: BriefClaim, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
+    ) -> String {
         let status = claim.status == .partial ? "Partly found in the code" : "Not found in the code"
-        var parts = ["**\(status):** \(oneLine(claim.claim, tally))"]
-        let evidence = safe(claim.evidence, tally: tally).text
-        parts.append("*Claimed in \(source(claim.source, tally)).*" + (evidence.isEmpty ? "" : " \(evidence)"))
+        var parts = ["**\(status):** \(oneLine(claim.claim, policy, tally))"]
+        let evidence = safe(claim.evidence, policy: policy, tally: tally).text
+        parts.append("*Claimed in \(source(claim.source, policy, tally)).*" + (evidence.isEmpty ? "" : " \(evidence)"))
         return capped(parts.joined(separator: "\n\n"), tail: marker.text, limit: bodyLimit / 3)
     }
 
     /// A question for the author, listed in the review body.
-    public static func question(_ question: BriefQuestion, marker: Marker, tally: SafeguardTally? = nil) -> String {
-        capped(safe(question.question, tally: tally).text, tail: marker.text, limit: bodyLimit / 3)
+    public static func question(
+        _ question: BriefQuestion, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
+    ) -> String {
+        capped(safe(question.question, policy: policy, tally: tally).text, tail: marker.text, limit: bodyLimit / 3)
     }
 
     /// A conversation comment proposing a split into a stack (SPEC §8.5).
-    public static func splitProposal(_ split: BriefSplit, footer: String?, marker: Marker, tally: SafeguardTally? = nil) -> String {
+    public static func splitProposal(
+        _ split: BriefSplit, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
+    ) -> String {
         let parts = split.parts.enumerated().map { index, part in
-            let summary = oneLine(part.summary, tally)
-            return "\(index + 1). **\(oneLine(part.title, tally))**" + (summary.isEmpty ? "" : ": \(summary)")
+            let summary = oneLine(part.summary, policy, tally)
+            return "\(index + 1). **\(oneLine(part.title, policy, tally))**" + (summary.isEmpty ? "" : ": \(summary)")
         }
         let head = capped(
-            ["### Suggested split into a stack", safe(split.reason, tally: tally).text, parts.joined(separator: "\n")].joined(separator: "\n\n"),
+            ["### Suggested split into a stack", safe(split.reason, policy: policy, tally: tally).text, parts.joined(separator: "\n")].joined(separator: "\n\n"),
             tail: "", limit: bodyLimit / 3
         )
         // Capped here, so the whole-body cap below never has to cut through the fence. The prompt is for the author's
@@ -160,20 +174,22 @@ public enum CommentRenderer {
         return capped("\(head)\n\n\(block)", tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n"))
     }
 
-    private static func oneLine(_ text: String, _ tally: SafeguardTally?) -> String {
+    private static func oneLine(_ text: String, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> String {
         // Joined first, so that the safeguards read the line GitHub will: an image split over two lines is one here.
-        safe(text.split(whereSeparator: \.isNewline).joined(separator: " "), tally: tally).text
+        safe(text.split(whereSeparator: \.isNewline).joined(separator: " "), policy: policy, tally: tally).text
     }
 
     /// "the description", or "commit `abc1234`". The agent wrote it, so anything else is quoted as plain text.
-    static func source(_ source: String, _ tally: SafeguardTally? = nil) -> String {
+    static func source(
+        _ source: String, _ policy: SafeguardPolicy = SafeguardPolicy(), _ tally: SafeguardTally? = nil
+    ) -> String {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = trimmed.split(separator: " ")
         if words.count == 1, words[0].lowercased() == "description" { return "the description" }
         if words.count == 2, trimmed.lowercased().hasPrefix("commit "), words[1].wholeMatch(of: /[0-9a-fA-F]{4,64}/) != nil {
             return "commit `\(words[1].prefix(12))`"
         }
-        let text = oneLine(source, tally).replacingOccurrences(of: "`", with: "'")
+        let text = oneLine(source, policy, tally).replacingOccurrences(of: "`", with: "'")
         return "\"\(text.count > 80 ? String(text.prefix(80)) + "…" : text)\""
     }
 
@@ -194,10 +210,11 @@ public enum CommentRenderer {
     ///   - fixBrief: Asked last, with the room left in bytes, for a block to go after the other sections; nil leaves it out.
     public static func body(
         summary: String, sections: [(title: String, entries: [String])], footer: String?, marker: Marker,
-        folded: Set<String> = [], tally: SafeguardTally? = nil, fixBrief: ((Int) -> String?)? = nil
+        folded: Set<String> = [], policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil,
+        fixBrief: ((Int) -> String?)? = nil
     ) -> String {
         // The findings need room too.
-        let summary = capped(safe(summary, tally: tally).text, tail: "", limit: bodyLimit / 2)
+        let summary = capped(safe(summary, policy: policy, tally: tally).text, tail: "", limit: bodyLimit / 2)
         var text = summary.isEmpty ? "PR Patrol review." : summary
         let tail = [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
         var omitted = 0

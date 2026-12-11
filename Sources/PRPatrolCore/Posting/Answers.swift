@@ -256,10 +256,12 @@ public struct ReplyAnswers: HeldPostKindHandler {
     }
 
     private func text(_ loaded: Loaded, tally: SafeguardTally? = nil) async -> String {
-        let footer = await config.current.config.review.attributionFooter
+        let review = await config.current.config.review
+        let footer = review.attributionFooter
             ? CommentRenderer.footer(agent: loaded.run.agent, model: loaded.run.modelReported ?? loaded.run.modelRequested) : nil
         return CommentRenderer.answerReply(
-            loaded.item.editedBody ?? loaded.payload.drafted, footer: footer, marker: marker(loaded), tally: tally
+            loaded.item.editedBody ?? loaded.payload.drafted, footer: footer, marker: marker(loaded),
+            policy: review.safeguards, tally: tally
         )
     }
 

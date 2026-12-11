@@ -65,9 +65,11 @@ public struct ResolutionAnswers: HeldPostKindHandler {
             ? loaded.session.map { CommentRenderer.footer(agent: $0.agent, model: $0.model) } : nil
         let said = loaded.item.editedBody ?? loaded.payload.drafted
         if loaded.payload.outcome == .fixed, let commit = loaded.payload.commit {
-            return CommentRenderer.fixedReply(sha: commit, evidence: said, footer: footer, marker: marker(loaded), tally: tally)
+            return CommentRenderer.fixedReply(
+                sha: commit, evidence: said, footer: footer, marker: marker(loaded), policy: settings.safeguards, tally: tally
+            )
         }
-        return CommentRenderer.answerReply(said, footer: footer, marker: marker(loaded), tally: tally)
+        return CommentRenderer.answerReply(said, footer: footer, marker: marker(loaded), policy: settings.safeguards, tally: tally)
     }
 
     /// A fixed answer names a commit, which must be on the pull request's branch on GitHub before it says "Fixed in". A

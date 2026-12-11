@@ -105,6 +105,7 @@ import Testing
         let run = try await world.review("answer-resolve")
         var triage = Triage()
         triage.editReply(thread: "T1", drafted: "Thanks, that is fixed at the new line.", to: "Thank you @ana, fixed.")
+        try await world.run.config.update { $0.review.allowMentions = false }
         let preview = try await world.posting.preview(runID: run.id, triage: triage)
         let reply = try #require(preview.plan.replies.first)
         #expect(reply.isEdited && reply.drafted == "Thanks, that is fixed at the new line.")
@@ -258,6 +259,8 @@ import Testing
         try await world.review("answer-counter")
         let id = try await world.waiting().id
         try await world.queue.edit(id: id, body: "  Please look again, @ana.  ")
+        #expect(try await world.queue.preview(id: id).text.hasPrefix("Please look again, @ana."))
+        try await world.run.config.update { $0.review.allowMentions = false }
         let edited = try await world.queue.preview(id: id)
         #expect(edited.isEdited && edited.drafted == "The check is still missing on line 4.")
         #expect(edited.text.hasPrefix("Please look again, @\u{200B}ana."))

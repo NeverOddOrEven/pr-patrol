@@ -37,6 +37,12 @@ public enum ConfigValidator {
         require(config.review.maxInlineComments >= 0, "review.maxInlineComments can't be negative.")
         require(isHarnessID(config.review.defaultHarness), "review.defaultHarness: \"\(config.review.defaultHarness)\" isn't a valid harness id.")
         require(config.review.talkToAuthorAfter >= 1, "review.talkToAuthorAfter must be at least 1.")
+        for domain in config.review.imageDomains {
+            require(
+                isHostName(domain) && !domain.contains(":"),
+                "review.imageDomains: \"\(domain)\" must be a bare domain name, such as example.com."
+            )
+        }
         require(config.storage.runRetentionDays >= 0, "storage.runRetentionDays can't be negative.")
         require(
             config.autopilot.replySettleMinutes.isFinite && config.autopilot.replySettleMinutes >= 0,

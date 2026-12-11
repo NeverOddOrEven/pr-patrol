@@ -85,6 +85,8 @@ enum ConfigTemplate {
       defaultHarness: deep-review         # what Review uses; a repository can choose its own
       attributionFooter: true
       resolveFixed: true
+      allowMentions: true                 # false makes an @mention in the agent's text notify nobody
+      imageDomains: []                    # where an image in the agent's text may load from, such as example.com
       talkToAuthorAfter: 2                # rounds on one thread before PR Patrol stops drafting answers to it
       # editorApp: Zed                  # opens a finding's file; the system's choice when not set
 

@@ -511,6 +511,10 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
     public var defaultHarness = "deep-review"
     public var attributionFooter = true
     public var resolveFixed = true
+    /// Whether an @-mention in the agent's prose notifies whoever it names. Off, it reads the same and notifies nobody.
+    public var allowMentions = true
+    /// Domains an image in the agent's text may load from, each with its subdomains.
+    public var imageDomains: [String] = []
     /// Rounds on one of PR Patrol's threads before it stops drafting answers to it: a round is a reply from someone
     /// else, and the user's answer to it.
     public var talkToAuthorAfter = ThreadRounds.defaultLimit
@@ -522,7 +526,7 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case mode, maxConcurrent, postMode, interactivePost, minSeverity, maxInlineComments, defaultHarness
-        case attributionFooter, resolveFixed, talkToAuthorAfter, editorApp
+        case attributionFooter, resolveFixed, allowMentions, imageDomains, talkToAuthorAfter, editorApp
     }
 
     public init(from decoder: any Decoder) throws {
@@ -536,6 +540,8 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
         try values.read(.defaultHarness, into: &defaultHarness)
         try values.read(.attributionFooter, into: &attributionFooter)
         try values.read(.resolveFixed, into: &resolveFixed)
+        try values.read(.allowMentions, into: &allowMentions)
+        try values.read(.imageDomains, into: &imageDomains)
         try values.read(.talkToAuthorAfter, into: &talkToAuthorAfter)
         try values.read(.editorApp, into: &editorApp)
     }
