@@ -73,6 +73,64 @@ private let zws = "\u{200B}"
         #expect(dropped.report == SafeguardReport(links: 1, images: 1))
     }
 
+    @Test func anImageSpreadOverLinesBecomesItsAltText() {
+        let markdown = safe("See ![the\nbuild](https://example.com/b.png) here")
+        #expect(markdown.text == "See the\nbuild here")
+        #expect(markdown.report == SafeguardReport(images: 1))
+        let html = safe("See <img\nsrc=\"https://example.com/b.png\" alt=\"pixel\"> here")
+        #expect(html.text == "See pixel here")
+        #expect(html.report == SafeguardReport(images: 1))
+    }
+
+    @Test func aReferenceDefinitionInsideAParagraphDoesNotSplitAnImageWrittenAroundIt() {
+        let kept = safe("![alt\n[x]: https://example.com\nmore](https://example.com/p.png)")
+        #expect(kept.text == "alt\n[x]: https://example.com\nmore")
+        #expect(kept.report == SafeguardReport(images: 1))
+        let dropped = safe("![alt\n[x]: http://example.com\nmore](https://example.com/p.png)")
+        #expect(dropped.text == "alt\nmore")
+        #expect(dropped.report == SafeguardReport(links: 1, images: 1))
+    }
+
+    @Test func aBlankLineEndsWhatAnImageCanBeSpreadOver() {
+        let text = "![a\n\nb](https://example.com/p.png)"
+        #expect(safe(text) == SafeText(text: text, report: SafeguardReport()))
+    }
+
+    @Test func theAltTextOfAnImageIsMadeSafeToo() {
+        let markdown = safe("![![a](https://example.com/p.png)](https://example.com/q.png)")
+        #expect(markdown.text == "a")
+        #expect(markdown.report == SafeguardReport(images: 2))
+        let html = safe("<img alt=\"![a](https://example.com/p.png)\" src=\"https://example.com/q.png\">")
+        #expect(html.text == "a")
+        #expect(html.report == SafeguardReport(images: 2))
+    }
+
+    @Test func anHttpsLinkSpreadOverLinesStillWorksAndHidesNothing() {
+        let titled = "[docs](https://example.com\n\"The docs\")"
+        #expect(safe(titled) == SafeText(text: titled, report: SafeguardReport()))
+        // GitHub ends the link's line at the heading, and reads the heading as one.
+        let hiding = safe("[x](https://example.com\n# @octocat ![i](https://example.com/p.png)\n)")
+        #expect(hiding.text == "[x](https://example.com\n# @\(zws)octocat i\n)")
+        #expect(hiding.report == SafeguardReport(mentions: 1, images: 1))
+        let tag = safe("<a href=\"https://example.com\"\n# @octocat\n>x</a>")
+        #expect(tag.text == "<a href=\"https://example.com\"\n# @\(zws)octocat\n>x</a>")
+        let plain = safe("[x](http://example.com\n\"t\")")
+        #expect(plain.text == "x")
+        #expect(plain.report == SafeguardReport(links: 1))
+    }
+
+    @Test func aOneLineFieldIsMadeSafeAsTheOneLineItBecomes() {
+        let finding = ReviewFinding(
+            id: "F1", path: "a.swift", line: 1, quote: "q", severity: .high,
+            finding: "Bad ![x\n\ny](https://example.com/p.png) thing", recommendation: "r"
+        )
+        let tally = SafeguardTally()
+        let body = CommentRenderer.inline(finding, applicable: false, footer: nil, marker: Marker(runID: "r", findingID: "F1", fingerprint: "fp"), tally: tally)
+        #expect(body.contains("Bad x y thing"))
+        #expect(!body.contains("example.com/p.png"))
+        #expect(tally.report.images == 1)
+    }
+
     @Test func anHtmlImageAndLinkAreHandledToo() {
         let result = safe("<img src=\"https://example.com/p.png\" alt=\"pixel\"> <a href=\"http://example.com\">x</a> <a href=\"https://example.com\">y</a>")
         #expect(result.text == "pixel x</a> <a href=\"https://example.com\">y</a>")

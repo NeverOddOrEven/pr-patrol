@@ -161,7 +161,8 @@ public enum CommentRenderer {
     }
 
     private static func oneLine(_ text: String, _ tally: SafeguardTally?) -> String {
-        safe(text, tally: tally).text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        // Joined first, so that the safeguards read the line GitHub will: an image split over two lines is one here.
+        safe(text.split(whereSeparator: \.isNewline).joined(separator: " "), tally: tally).text
     }
 
     /// "the description", or "commit `abc1234`". The agent wrote it, so anything else is quoted as plain text.

@@ -105,13 +105,21 @@ enum Safeguards {
         let lines = text.components(separatedBy: "\n")
         let code = fencedLines(lines)
         var result: [String] = []
+        var paragraph: [String] = []
         for (index, line) in lines.enumerated() {
-            if code.contains(index) {
+            if code.contains(index) || line.allSatisfy(\.isWhitespace) {
+                if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, &report)) }
+                paragraph = []
                 result.append(line)
-            } else if let kept = proseLine(line, &report) {
-                result.append(kept)
+            } else if let destination = referenceDefinition(line), !isHTTPS(destination) {
+                // Left out, and the lines around it stay one paragraph. An https one is an ordinary line of its
+                // paragraph: kept apart it would split an image written around it.
+                report.links += 1
+            } else {
+                paragraph.append(line)
             }
         }
+        if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, &report)) }
         return result.joined(separator: "\n")
     }
 
@@ -159,16 +167,15 @@ enum Safeguards {
         return inside
     }
 
-    // MARK: One line of prose
+    // MARK: One paragraph of prose
 
-    private static func proseLine(_ line: String, _ report: inout SafeguardReport) -> String? {
-        if let destination = referenceDefinition(line) {
-            if isHTTPS(destination) { return line }
-            report.links += 1
-            return nil
-        }
+    /// Lines with no blank line or fenced block between them, made safe as one text: GitHub reads a link, an image or a
+    /// tag that is spread over them as one.
+    private static func paragraph(_ lines: [String], _ report: inout SafeguardReport) -> String {
         var masks = Masks()
-        var text = maskCodeSpans(Array(line), &masks)
+        // Code spans are still found a line at a time. One taken to run over several lines would hide them from the
+        // passes below wherever GitHub breaks those lines apart, at a heading or a list item.
+        var text = lines.map { maskCodeSpans(Array($0), &masks) }.joined(separator: "\n")
         text = links(Array(text), &masks, &report)
         text = bareLinks(text, &masks, &report)
         text = mentions(text, &report)
@@ -179,8 +186,8 @@ enum Safeguards {
         destination.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("https://")
     }
 
-    /// Only a whole definition: a line with more after the destination than a title is a paragraph to GitHub, and has
-    /// to go through the passes for prose. A footnote (`[^1]: …`) is one too.
+    /// The destination of a line that is a whole link reference definition. A line with more after the destination than
+    /// a title is a paragraph to GitHub, and so is a footnote (`[^1]: …`).
     private static func referenceDefinition(_ line: String) -> String? {
         line.firstMatch(of: /^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*<?([^\s>]+)>?[ \t]*(?:"[^"]*"|'[^']*'|\([^)]*\))?[ \t]*$/)
             .map { String($0.output.1) }
@@ -264,9 +271,10 @@ enum Safeguards {
                 index += 2
             } else if character == "!", index + 1 < characters.count, characters[index + 1] == "[",
                       let close = closing(characters, from: index + 1, "[", "]") {
-                // An image, inline or by reference: its alt text stays, whatever it pointed to.
+                // An image, inline or by reference: its alt text stays, whatever it pointed to. The alt text is made safe
+                // as well, since it may hold an image of its own.
                 report.images += 1
-                result += String(characters[(index + 2)..<close])
+                result += links(Array(characters[(index + 2)..<close]), &masks, &report)
                 index = close + 1
                 if index < characters.count, characters[index] == "(", let end = closing(characters, from: index, "(", ")") {
                     index = end + 1
@@ -279,13 +287,19 @@ enum Safeguards {
                 // What the label holds is made safe as well: `[![badge](…)](…)` is how an image is usually linked.
                 let label = links(Array(characters[(index + 1)..<close]), &masks, &report)
                 let content = String(characters[(close + 2)..<end])
-                if isHTTPS(destination(content)) {
-                    result += "[\(label)](" + masks.mask(content) + ")"
-                } else {
+                if !isHTTPS(destination(content)) {
                     report.links += 1
                     result += label
+                    index = end + 1
+                } else if content.contains(where: \.isNewline) {
+                    // Not kept from the passes below: GitHub may end the link's line at a heading or a list item and
+                    // read the lines after it as text. The link still works where it is one.
+                    result += "[\(label)]("
+                    index = close + 2
+                } else {
+                    result += "[\(label)](" + masks.mask(content) + ")"
+                    index = end + 1
                 }
-                index = end + 1
             } else if character == "<", let end = characters[index...].firstIndex(of: ">"),
                       let replacement = tag(String(characters[index...end]), &masks, &report) {
                 result += replacement
@@ -317,10 +331,11 @@ enum Safeguards {
         switch name {
         case "img":
             report.images += 1
-            return attribute("alt", in: inner) ?? ""
+            return attribute("alt", in: inner).map { links(Array($0), &masks, &report) } ?? ""
         case "a":
             guard let href = attribute("href", in: inner) else { return nil }
-            if isHTTPS(href) { return masks.mask(tag) }
+            // One spread over lines is left to the passes below, as a link's destination is.
+            if isHTTPS(href) { return tag.contains(where: \.isNewline) ? nil : masks.mask(tag) }
             report.links += 1
             return ""
         default:
