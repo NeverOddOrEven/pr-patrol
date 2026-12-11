@@ -341,8 +341,10 @@ import Testing
         #expect(await world.run.github.replies.count == 1)
         let row = try #require(try await world.run.state.heldPost(id: id))
         #expect(row.status == .waiting && row.detail == "Replied; not resolved yet, not dismissed yet")
-        #expect(ReplyPayload(json: row.payload)?.attempt?.done == [.reply] && ReplyPayload(json: row.payload)?.attempt?.ended == false)
+        #expect(ReplyPayload(json: row.payload)?.attempt?.done == [.reply] && ReplyPayload(json: row.payload)?.attempt?.ended == true)
         #expect(try await world.dismissals().isEmpty)
+        // It failed, it wasn't cut short: a restart has nothing to read back and no quit to report.
+        #expect(await world.queue.recoverInterrupted().isEmpty)
 
         await world.run.github.set(resolveError: nil)
         try await world.queue.post(id: id)

@@ -154,6 +154,9 @@ public struct ResolutionAnswers: HeldPostKindHandler {
             loaded.payload.attempt = attempt
             try? await state.updateHeldPost(id: id, payload: loaded.payload.json, detail: nil)
         } catch {
+            // The attempt is over, and what landed is known, so there is nothing for a restart to read back.
+            attempt.ended = true
+            loaded.payload.attempt = attempt
             try? await state.updateHeldPost(id: id, payload: loaded.payload.json, detail: loaded.payload.progress())
             if let error = error as? HeldPostError { throw error }
             throw HeldPostError(error.localizedDescription)

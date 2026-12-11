@@ -10,7 +10,8 @@ public struct ReplyPayload: Codable, Equatable, Sendable {
         public var startedAt: Date
         public var steps: [Step]
         public var done: [Step] = []
-        /// Set once every step has landed, or once a restart has read GitHub and said what is left.
+        /// Set once the attempt is over: every step landed, one failed, or a restart has read GitHub and said what is
+        /// left. Still unset at launch, it means PR Patrol quit partway.
         public var ended = false
     }
 
@@ -352,7 +353,10 @@ public struct ReplyAnswers: HeldPostKindHandler {
             loaded.payload.attempt = attempt
             try? await state.updateHeldPost(id: id, payload: loaded.payload.json, detail: nil)
         } catch {
-            // What did land stays on the row, so that Post finishes it and says what is done.
+            // What did land stays on the row, so that Post finishes it and says what is done. The attempt is over, and
+            // what landed is known, so there is nothing for a restart to read back.
+            attempt.ended = true
+            loaded.payload.attempt = attempt
             try? await state.updateHeldPost(id: id, payload: loaded.payload.json, detail: loaded.payload.progress())
             if let error = error as? HeldPostError { throw error }
             throw HeldPostError(error.localizedDescription)

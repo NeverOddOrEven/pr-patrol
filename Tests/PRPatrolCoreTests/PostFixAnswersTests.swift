@@ -496,6 +496,8 @@ private func entry(
         let row = try await world.row(id)
         #expect(row.status == .waiting && row.detail == "Replied; not resolved yet")
         #expect(ResolutionPayload(json: row.payload)?.attempt?.done == [.reply])
+        // It failed, it wasn't cut short: a restart has nothing to read back and no quit to report.
+        #expect(await world.queue.recoverInterrupted().isEmpty)
 
         // A poll in between must not take the reply for the user's own, typed by hand.
         let detail = try #require(await world.run.github.detail(1))
