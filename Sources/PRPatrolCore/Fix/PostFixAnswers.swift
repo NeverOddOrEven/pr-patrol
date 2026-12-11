@@ -160,7 +160,6 @@ public enum PostFixAnswers {
 
     /// What one pass over a session or a pull request found.
     public struct Result: Equatable, Sendable {
-        /// Items made.
         public var made = 0
         public var notes: [String] = []
         /// No pull request of it had an answers file.

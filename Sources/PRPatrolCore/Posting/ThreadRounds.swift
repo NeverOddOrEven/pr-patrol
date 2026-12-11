@@ -36,7 +36,6 @@ public enum ThreadRounds {
         return rounds
     }
 
-    /// Whether `rounds` is at the limit.
     public static func atLimit(_ rounds: Int, limit: Int) -> Bool { rounds >= limit }
 
     /// - Parameters:

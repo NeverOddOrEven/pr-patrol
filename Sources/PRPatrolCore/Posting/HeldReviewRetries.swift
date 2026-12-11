@@ -10,7 +10,6 @@ import Foundation
 /// - Every other reason waits for a click, always.
 public actor HeldReviewRetries {
     public struct Report: Equatable, Sendable {
-        /// Rows that were posted.
         public var posted: [HeldPostRecord] = []
         /// Rows that now wait for a click where they didn't before, each with its new reason.
         public var nowWaiting: [HeldPostRecord] = []
