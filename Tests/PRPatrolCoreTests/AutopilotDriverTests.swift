@@ -43,6 +43,23 @@ private actor FakeStarter: RunStarting {
     }
 }
 
+private final class PendingReviews: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = false
+    private var count = 0
+
+    var asked: Int { lock.withLock { count } }
+
+    func set(pending: Bool) { lock.withLock { self.pending = pending } }
+
+    func ask(_ prKey: String) -> Bool {
+        lock.withLock {
+            count += 1
+            return pending
+        }
+    }
+}
+
 private struct Rig {
     let clock = TestClock()
     let home: TemporaryDirectory
@@ -426,6 +443,29 @@ private struct Rig {
         try await rig.add(1)
         let standing = await rig.driver(pending: [rig.key(1)]).standing()
         #expect(standing.dueByPendingReview == [rig.key(1)] && standing.dueByLimit.isEmpty)
+    }
+
+    @Test func standingAsksGitHubAboutAPendingReviewAtMostOnceAMinuteAndStartingAlwaysAsks() async throws {
+        let rig = try await Rig()
+        try await rig.add(1)
+        let github = PendingReviews()
+        let driver = AutopilotDriver(
+            state: rig.state, config: rig.config, starter: rig.starter, hasPendingReview: { github.ask($0) },
+            calendar: Rig.calendar, now: { [clock = rig.clock] in clock.now }
+        )
+        #expect(await driver.standing().dueByPendingReview.isEmpty)
+        github.set(pending: true)
+        #expect(await driver.standing().dueByPendingReview.isEmpty)
+        #expect(github.asked == 1)
+
+        rig.clock.advance(AutopilotDriver.pendingReviewFreshness + 1)
+        #expect(await driver.standing().dueByPendingReview == [rig.key(1)])
+        #expect(github.asked == 2)
+
+        // A start goes by what GitHub says now, not by what standing kept.
+        github.set(pending: false)
+        #expect(await driver.afterPoll().started.map(\.prKey) == [rig.key(1)])
+        #expect(github.asked == 3)
     }
 
     @Test func nothingIsListedWhereAutopilotIsOff() async throws {

@@ -292,7 +292,8 @@ private actor Count {
         #expect(await polls.value == 0)
 
         await scheduler.set(.asleep, active: false)
-        try await Task.sleep(for: .milliseconds(300))
+        // Not a fixed wait: with every suite running at once the poll can take longer than any short one to start.
+        try await until { let status = await scheduler.current; return status.lastPoll != nil && !status.isPolling }
         #expect(await polls.value == 1)
 
         // Unlocking again within the interval waits for the scheduled time.

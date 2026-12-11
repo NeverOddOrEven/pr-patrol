@@ -29,16 +29,16 @@ extension AppModel {
     /// Polls a repository just when its first pull request's content has settled, so that the review starts then and not
     /// at the next full poll. Nothing starts while polling is paused: the scheduler holds the poll back (SPEC §9).
     private func armSettleTimer() {
-        settleTimer?.cancel()
-        guard let next = autopilotStanding.upNext.first else { return }
+        guard let next = autopilotStanding.upNext.first else {
+            settleTimer.cancel()
+            return
+        }
         let delay = max(next.settlesAt.timeIntervalSinceNow, 0) + 1
         let repository = next.repoKey
-        settleTimer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self else { return }
-            // In a task of its own: the poll reloads, which arms this timer again and so cancels this task, and a
-            // cancelled poll skips its fingerprinting.
-            Task { await self.scheduler?.pollNow(repositories: [repository]) }
+        // The poll reloads, which arms this timer again. `DelayedAction` keeps that from cancelling the poll, and a
+        // cancelled poll skips its fingerprinting.
+        settleTimer.schedule(after: .seconds(delay)) { [weak self] in
+            await self?.scheduler?.pollNow(repositories: [repository])
         }
     }
 

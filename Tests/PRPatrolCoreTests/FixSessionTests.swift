@@ -559,6 +559,24 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(await world.coordinator.openSessions().isEmpty)
     }
 
+    @Test func sandboxCommandsIsForReviewsAndNeverASessionOnTheBranch() async throws {
+        let world = try await world()
+        try await world.config.update { $0.agents.permissions.sandbox = true }
+        let fix = try await world.coordinator.startFix(prKey: world.key())
+        #expect(!fix.arguments.contains("--settings"))
+        await world.coordinator.terminalEnded(runID: fix.runID, exitStatus: 0)
+        let blank = try await world.coordinator.startBlank(prKey: world.key())
+        #expect(!blank.arguments.contains("--settings"))
+        await world.coordinator.terminalEnded(runID: blank.runID, exitStatus: 0)
+
+        guard case .terminal(let review) = try await world.coordinator.start(RunRequest(prKey: world.key())) else {
+            Issue.record("not a terminal review")
+            return
+        }
+        #expect(review.arguments.contains("--settings"))
+        await world.coordinator.terminalEnded(runID: review.runID, exitStatus: 0)
+    }
+
     @Test func runOptionsChooseTheModelButNeverMakeASessionOnTheBranchHeadless() async throws {
         let world = try await world(feedback: false)
         let launch = try await world.coordinator.startBlank(prKey: world.key(), overrides: SettingsOverride(

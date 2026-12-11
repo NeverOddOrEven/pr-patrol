@@ -354,6 +354,25 @@ import Testing
         #expect(landed == 0 && attempts == 1, "not tried again")
     }
 
+    @Test func aRetryThatMeetsAFailureThatWontPassStopsTryingAndWaitsForAClick() async throws {
+        let world = try await World()
+        await world.run.github.set(reviewErrors: [.server(status: 502, message: "bad gateway"), .forbidden("Resource not accessible")])
+        let snapshot = try await world.review()
+        _ = await world.posting.automatic(snapshot)
+        #expect(try await world.rows().first?.retryUntil != nil)
+
+        world.clock.advance(300)
+        await world.retries.afterPoll()
+        let row = try #require(try await world.rows().first)
+        #expect(row.reason == .postFailed && row.retryUntil == nil && row.detail?.contains("Resource not accessible") == true)
+
+        world.clock.advance(300)
+        #expect(await world.retries.afterPoll() == HeldReviewRetries.Report())
+        let landed = await world.landed()
+        let attempts = await world.run.github.reviews.count
+        #expect(landed == 0 && attempts == 2, "one that would pass, one that won't, and no third")
+    }
+
     @Test func aRetryMeetsTheGateIfItWasTurnedOnMeanwhile() async throws {
         let world = try await World()
         await world.run.github.set(reviewErrors: [.server(status: 500, message: "oops")])

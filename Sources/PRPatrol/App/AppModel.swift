@@ -122,7 +122,7 @@ final class AppModel {
     var sweepRequest: SweepRequest?
     /// Polls a repository when its first pull request's content has settled. Rebuilt from the database at every reload, so
     /// nothing is lost by a quit: the settle clock is `contentChangedAt`.
-    @ObservationIgnored var settleTimer: Task<Void, Never>?
+    @ObservationIgnored let settleTimer = DelayedAction()
     /// Sessions on the branch that were running when PR Patrol last quit or crashed, newest first, until continued or
     /// dismissed.
     var interruptedSessions: [BranchSessionRecord] = []

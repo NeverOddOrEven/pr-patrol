@@ -63,6 +63,20 @@ import Testing
         #expect(try await state.run("old")?.closedAs == .nothingToPost)
     }
 
+    @Test func aNewerRunPostedBeforeClosuresWereKeptStillStandsInTheWay() async throws {
+        let state = try await world()
+        try await state.save(run("old", at: 1, status: .findingsReady, head: "old-head", fingerprint: "old-fp"))
+        try await state.save(run("new", at: 2, status: .posted, head: "new-head", fingerprint: "new-fp"))
+        try await state.modifyPR(ref.key) {
+            $0.lastReviewedSha = "new-head"
+            $0.lastReviewedFingerprint = "new-fp"
+        }
+        try await state.markReviewed(runID: "old", closedAs: .nothingToPost, status: .finished)
+        let pr = try #require(try await state.pr(ref.key))
+        #expect(pr.lastReviewedSha == "new-head")
+        #expect(pr.lastReviewedFingerprint == "new-fp")
+    }
+
     @Test func aPollKeepsWhatAPostingRecorded() async throws {
         let state = try await world()
         try await state.save(run("a", at: 1, status: .findingsReady))
