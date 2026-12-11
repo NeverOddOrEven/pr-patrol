@@ -48,6 +48,10 @@ public actor AutopilotDriver {
     private var putBackDone = false
     private var working = false
     private var again = false
+    /// What GitHub last said about the user's pending review on a pull request that is due, for `standing`: the app
+    /// reads that at every reload, which mustn't wait on GitHub each time.
+    private var pendingReviewAnswers: [String: (asked: Date, pending: Bool)] = [:]
+    static let pendingReviewFreshness: TimeInterval = 60
 
     public init(
         state: StateStore, config: ConfigStore, starter: any RunStarting,
@@ -229,14 +233,25 @@ public actor AutopilotDriver {
         standing.startedToday = await startedToday(at: input.now)
         standing.upNext = Autopilot.upNext(input).map { Standing.Waiting(prKey: $0.prKey, repoKey: $0.repoKey, kind: $0.kind, settlesAt: $0.settlesAt) }
         standing.due = Autopilot.candidates(input)
+        let due = Set(standing.due.map(\.prKey))
+        pendingReviewAnswers = pendingReviewAnswers.filter { due.contains($0.key) }
         for candidate in standing.due {
             if let limit = standing.dailyLimit, standing.startedToday >= limit {
                 standing.dueByLimit.append(candidate.prKey)
-            } else if await hasPendingReview(candidate.prKey) {
+            } else if await recentPendingReview(candidate.prKey, at: input.now) {
                 standing.dueByPendingReview.append(candidate.prKey)
             }
         }
         return standing
+    }
+
+    private func recentPendingReview(_ prKey: String, at date: Date) async -> Bool {
+        if let known = pendingReviewAnswers[prKey], date.timeIntervalSince(known.asked) < Self.pendingReviewFreshness {
+            return known.pending
+        }
+        let pending = await hasPendingReview(prKey)
+        pendingReviewAnswers[prKey] = (date, pending)
+        return pending
     }
 
     private func startedToday(at date: Date) async -> Int {

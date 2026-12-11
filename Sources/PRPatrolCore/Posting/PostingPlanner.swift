@@ -487,8 +487,8 @@ public enum PostingPlanner {
     static let questionsHeading = "Questions for the author"
 
     /// What the "For your agent" block lists: what this review posts, which is what the user's choices left of the run's
-    /// findings, and PR Patrol's earlier open threads that this run isn't answering. Most severe first, and this review's
-    /// own findings before an earlier thread of the same severity.
+    /// findings, and PR Patrol's earlier open threads that this run neither answers nor found dealt with. Most severe
+    /// first, and this review's own findings before an earlier thread of the same severity.
     static func fixBriefItems(_ planned: [PlannedFinding], replies: [PlannedReply], _ input: PostingInput) -> [FixBriefItem] {
         guard let source = input.fixBrief else { return [] }
         var items: [FixBriefItem] = []
@@ -505,7 +505,19 @@ public enum PostingPlanner {
             ))
         }
         let answered = Set(replies.map(\.threadID))
-        items += source.earlier.filter { !answered.contains($0.threadID) }.map(\.item)
+        // Found dealt with, though nothing is said on the thread: `resolveFixed` is off, or it was said by an earlier run.
+        // A resolution the user unchecked is one they don't stand behind, so its thread stays a task.
+        let dealtWith = Set(input.document.resolutions.filter { resolution in
+            guard input.contextThreads.contains(resolution.threadId),
+                  !input.triage.excludedResolutions.contains(resolution.threadId)
+            else { return false }
+            switch resolution.status {
+            case .fixed: return true
+            case .fixedLater: return resolution.number.map { input.stack?.isAbove($0) == true } ?? false
+            case .stillPresent, .unclear: return false
+            }
+        }.map(\.threadId))
+        items += source.earlier.filter { !answered.contains($0.threadID) && !dealtWith.contains($0.threadID) }.map(\.item)
         return items.enumerated().sorted { (rank($0.element.severity), $0.offset) < (rank($1.element.severity), $1.offset) }.map(\.element)
     }
 

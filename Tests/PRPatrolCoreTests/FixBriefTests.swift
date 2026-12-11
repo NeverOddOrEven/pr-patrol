@@ -200,6 +200,46 @@ private func body(_ plan: PostingPlan) -> String { plan.review?.body ?? "" }
         #expect(text.contains("Thread: https://x/1"))
     }
 
+    @Test func anEarlierThreadFoundDealtWithIsNotATaskEvenWhenNothingIsSaidOnIt() {
+        let earlier = [
+            FixBriefInput.Earlier(threadID: "T1", item: item("Fixed quietly", location: "src/old.swift:4")),
+            FixBriefInput.Earlier(threadID: "T2", item: item("Fixed above", location: "src/old.swift:5")),
+            FixBriefInput.Earlier(threadID: "T3", item: item("Unchecked", location: "src/old.swift:6")),
+            FixBriefInput.Earlier(threadID: "T4", item: item("Still there", location: "src/old.swift:7")),
+        ]
+        var review = ReviewConfig()
+        review.resolveFixed = false
+        var triage = Triage()
+        triage.excludedResolutions = ["T3"]
+        var later = ThreadResolution(threadId: "T2", status: .fixedLater, evidence: "Done above.")
+        later.number = 8
+        var input = input(
+            [],
+            resolutions: [
+                ThreadResolution(threadId: "T1", status: .fixed, evidence: "Done."), later,
+                ThreadResolution(threadId: "T3", status: .fixed, evidence: "Done."),
+                ThreadResolution(threadId: "T4", status: .stillPresent, evidence: "No."),
+            ],
+            earlier: earlier,
+            threads: [
+                ExistingThread(threadID: "T1", commentID: 1, fingerprint: "fp1"),
+                ExistingThread(threadID: "T2", commentID: 2, fingerprint: "fp2", laterReplies: [8]),
+                ExistingThread(threadID: "T3", commentID: 3, fingerprint: "fp3"),
+                ExistingThread(threadID: "T4", commentID: 4, fingerprint: "fp4"),
+            ],
+            triage: triage, review: review
+        )
+        input.stack = try? JSONDecoder().decode(StackContext.self, from: Data("""
+        {"number": 7, "upstack": [], "members": [
+          {"number": 7, "title": "", "author": "", "branch": "a", "baseBranch": "main", "relation": "this", "description": ""},
+          {"number": 8, "title": "", "author": "", "branch": "b", "baseBranch": "a", "relation": "above", "parent": 7, "description": ""}
+        ]}
+        """.utf8))
+        let plan = PostingPlanner.plan(input)
+        #expect(plan.replies.isEmpty)
+        #expect(PostingPlanner.fixBriefItems([], replies: plan.replies, input).map(\.finding) == ["Unchecked", "Still there"])
+    }
+
     @Test func noBriefWhereTheInputHasNone() {
         let plan = PostingPlanner.plan(input([finding()], brief: false))
         #expect(plan.review?.comments.count == 1)
@@ -319,6 +359,7 @@ private func body(_ plan: PostingPlan) -> String { plan.review?.body ?? "" }
             ]),
         ]))
         try await world.run.state.save(ThreadRecord(threadId: "TE", prKey: world.run.key(), origin: .prpatrol, isResolved: false))
+        try await world.run.fake("stillpresent")
         let snapshot = try await world.review()
         let preview = try await world.posting.preview(runID: snapshot.runID)
         let text = body(preview.plan)

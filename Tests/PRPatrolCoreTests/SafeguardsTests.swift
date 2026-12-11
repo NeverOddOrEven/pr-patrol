@@ -64,6 +64,15 @@ private let zws = "\u{200B}"
         #expect(result.report == SafeguardReport(images: 3))
     }
 
+    @Test func anImageInsideALinkBecomesItsAltTextToo() {
+        let kept = safe("[![build](https://example.com/b.svg)](https://example.com/ci)")
+        #expect(kept.text == "[build](https://example.com/ci)")
+        #expect(kept.report == SafeguardReport(images: 1))
+        let dropped = safe("[![build](https://example.com/b.svg)](http://example.com/ci)")
+        #expect(dropped.text == "build")
+        #expect(dropped.report == SafeguardReport(links: 1, images: 1))
+    }
+
     @Test func anHtmlImageAndLinkAreHandledToo() {
         let result = safe("<img src=\"https://example.com/p.png\" alt=\"pixel\"> <a href=\"http://example.com\">x</a> <a href=\"https://example.com\">y</a>")
         #expect(result.text == "pixel x</a> <a href=\"https://example.com\">y</a>")
@@ -74,6 +83,12 @@ private let zws = "\u{200B}"
         let result = safe("See [one][a] and [two][b].\n\n[a]: http://example.com\n[b]: https://example.com")
         #expect(result.text == "See [one][a] and [two][b].\n\n[b]: https://example.com")
         #expect(result.report == SafeguardReport(links: 1))
+    }
+
+    @Test func aLineThatOnlyStartsLikeAReferenceDefinitionIsProse() {
+        let result = safe("[a]: https://example.com @octocat look\n[Note]: the lock is held\n[b]: https://example.com \"a title\"")
+        #expect(result.text == "[a]: https://example.com @\(zws)octocat look\n[Note]: the lock is held\n[b]: https://example.com \"a title\"")
+        #expect(result.report == SafeguardReport(mentions: 1))
     }
 
     @Test func anAutolinkAndABareAddressThatAreNotHttpsAreQuotedAsCode() {

@@ -36,7 +36,9 @@ extension AppModel {
         settleTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self else { return }
-            await scheduler?.pollNow(repositories: [repository])
+            // In a task of its own: the poll reloads, which arms this timer again and so cancels this task, and a
+            // cancelled poll skips its fingerprinting.
+            Task { await self.scheduler?.pollNow(repositories: [repository]) }
         }
     }
 

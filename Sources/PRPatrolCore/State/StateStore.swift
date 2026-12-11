@@ -682,7 +682,8 @@ public actor StateStore {
                     && (Column("closedAs") != nil || Column("status") == RunStatus.posted.rawValue)
                     // An automatic re-check marks nothing, so it doesn't stand in the way of an older run that does.
                     && !(Column("trigger") != RunTrigger.manual.rawValue && Column("harnessId") == HarnessTemplate.recheckID)
-                    && Column("closedAs") != RunClosure.superseded.rawValue)
+                    // A run posted before closures were kept has none, and `<>` is never true of NULL.
+                    && (Column("closedAs") == nil || Column("closedAs") != RunClosure.superseded.rawValue))
                 .fetchCount(db)
             if newer == 0, run.marksReviewed, var pr = try PRRecord.fetchOne(db, key: run.prKey) {
                 pr.lastReviewedSha = run.headSha

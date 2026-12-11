@@ -1049,10 +1049,13 @@ public actor PostingService {
         let at = now()
         var until: Date?
         var existing = try? await state.waitingReview(runID: run.id)
-        if let row = existing {
-            until = row.reason == reason ? row.retryUntil : (retries ? at.addingTimeInterval(Self.retryWindow) : nil)
+        if !retries {
+            // A failure that won't pass ends the retries, even when the row was held for one that would.
+            until = nil
+        } else if let row = existing, row.reason == reason {
+            until = row.retryUntil
         } else {
-            until = retries ? at.addingTimeInterval(Self.retryWindow) : nil
+            until = at.addingTimeInterval(Self.retryWindow)
         }
         var note = detail
         if let limit = until, limit <= at {

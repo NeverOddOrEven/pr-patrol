@@ -179,8 +179,11 @@ enum Safeguards {
         destination.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("https://")
     }
 
+    /// Only a whole definition: a line with more after the destination than a title is a paragraph to GitHub, and has
+    /// to go through the passes for prose. A footnote (`[^1]: …`) is one too.
     private static func referenceDefinition(_ line: String) -> String? {
-        line.firstMatch(of: /^ {0,3}\[[^\]]+\]:[ \t]*<?([^\s>]+)/).map { String($0.output.1) }
+        line.firstMatch(of: /^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*<?([^\s>]+)>?[ \t]*(?:"[^"]*"|'[^']*'|\([^)]*\))?[ \t]*$/)
+            .map { String($0.output.1) }
     }
 
     private static func maskCodeSpans(_ characters: [Character], _ masks: inout Masks) -> String {
@@ -273,7 +276,8 @@ enum Safeguards {
             } else if character == "[", let close = closing(characters, from: index, "[", "]"),
                       close + 1 < characters.count, characters[close + 1] == "(",
                       let end = closing(characters, from: close + 1, "(", ")") {
-                let label = String(characters[(index + 1)..<close])
+                // What the label holds is made safe as well: `[![badge](…)](…)` is how an image is usually linked.
+                let label = links(Array(characters[(index + 1)..<close]), &masks, &report)
                 let content = String(characters[(close + 2)..<end])
                 if isHTTPS(destination(content)) {
                     result += "[\(label)](" + masks.mask(content) + ")"

@@ -1159,6 +1159,9 @@ public actor RunCoordinator {
     private static func branchAccess(kind: SessionKind, config: Config, repository: RepositoryConfig, worktrees: [URL]) -> BranchAccess {
         let resolved = config.permissions(for: repository)
         var permissions = LaunchPermissions(resolved)
+        // Sandbox commands is for reviews. A session on the branch commits into the mirror, fetches and pushes, and the
+        // sandbox stops all three.
+        permissions.sandbox = false
         permissions.directories += worktrees.dropFirst().map(\.path)
         let unrestricted = kind == .blank
         var grok = repository.grok
