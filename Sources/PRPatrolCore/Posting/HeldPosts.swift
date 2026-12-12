@@ -106,7 +106,7 @@ public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
     /// The reason it waits, naming what would load where that is why.
     public var label: String {
         guard reason == .renderCheck, let detail else { return reason.label }
-        return "it may load from \(detail)"
+        return "it may load from elsewhere (\(detail))"
     }
 
     /// For a row that will post on its own: why it hasn't yet, and that it is tried again (SPEC §11). Nil for a row that

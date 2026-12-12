@@ -98,7 +98,7 @@ import Testing
         #expect(await world.run.github.reviews.isEmpty)
         let row = try #require(try await world.rows().first)
         #expect(row.reason == .renderCheck && row.detail == "evil.test" && row.retryUntil == nil)
-        #expect(row.label == "it may load from evil.test")
+        #expect(row.label == "it may load from elsewhere (evil.test)")
         #expect(try await world.run.state.run(snapshot.runID)?.status == .findingsReady)
 
         // Its preview names what would load, and the click sends it all the same.
@@ -160,7 +160,7 @@ import Testing
         try await world.run.config.update { $0.review.imageDomains = [] }
         await world.run.github.set(pendingReview: nil)
         let report = await world.retries.afterPoll()
-        #expect(report.posted.isEmpty && report.nowWaiting.map(\.label) == ["it may load from evil.test"])
+        #expect(report.posted.isEmpty && report.nowWaiting.map(\.label) == ["it may load from elsewhere (evil.test)"])
         #expect(await world.run.github.reviews.isEmpty)
     }
 

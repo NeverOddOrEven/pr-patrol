@@ -1,7 +1,9 @@
 # PR Patrol — Render check
 
-Status: **Phases 1–3 done 2026-12-12 (on branch `render-check`); Phase 4 next.** The owner confirmed the three decisions
-below the same day. Written against `f781ad3` on `main` (1,032 tests in 172 suites).
+Status: **built 2026-12-12: Phases 1–4, 1,053 tests in 174 suites passing, fast-forwarded into `main` locally, not
+pushed.** The owner confirmed the three decisions below the same day. Written against `f781ad3` on `main` (1,032 tests
+in 172 suites). Not covered: no corpus input was compared with a comment actually posted (only `POST /markdown`), and
+the new warnings haven't been looked at in the running app.
 
 ## Goal
 
