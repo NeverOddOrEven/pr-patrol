@@ -57,7 +57,13 @@
       "github": [
         "evil.test",
         "ok.test"
-      ]
+      ],
+      "check": [
+        "a <picture> tag",
+        "evil.test",
+        "an <img> tag"
+      ],
+      "why": "a <picture> and an <img> not written by the safeguards are hits too"
     },
     {
       "name": "safeguarded-01",
@@ -103,7 +109,11 @@
       "markdown": "<picture><img src=\"https://ok.test/b.png\" alt=\"x\"></picture> </video>",
       "github": [
         "ok.test"
-      ]
+      ],
+      "check": [
+        "a <picture> tag"
+      ],
+      "why": "the safeguards keep a <picture>, which loads nothing without its sources"
     },
     {
       "name": "safeguarded-09",
@@ -174,7 +184,11 @@
     {
       "name": "unclosed-tag-completed-by-a-later-paragraph",
       "markdown": "<div>\n<img alt=\"\n\n\" src=\"https://evil.test/a.png\">\n",
-      "github": []
+      "github": [],
+      "check": [
+        "an <img> tag"
+      ],
+      "why": "the quotes that would close it are escaped, being text"
     },
     {
       "name": "unclosed-tag-completed-by-the-next-element",
@@ -209,7 +223,11 @@
       "markdown": "<img src=\"https://evil&#46;test/a.png\">\n",
       "github": [
         "evil.test"
-      ]
+      ],
+      "check": [
+        "an <img> tag"
+      ],
+      "why": "no host is read through an entity, so the tag is named"
     },
     {
       "name": "reference-image-defined-in-another-paragraph",
@@ -289,7 +307,11 @@
     {
       "name": "srcset-alone",
       "markdown": "<img srcset=\"https://evil.test/a.png 1x\">\n",
-      "github": []
+      "github": [],
+      "check": [
+        "evil.test"
+      ],
+      "why": "GitHub strips it after parsing"
     },
     {
       "name": "video",
@@ -301,32 +323,58 @@
     {
       "name": "video-poster",
       "markdown": "<video poster=\"https://evil.test/a.png\"></video>\n",
-      "github": []
+      "github": [],
+      "check": [
+        "evil.test"
+      ],
+      "why": "GitHub strips it after parsing"
     },
     {
       "name": "source-in-a-video",
       "markdown": "<video><source src=\"https://evil.test/v.mp4\"></video>\n",
-      "github": []
+      "github": [],
+      "check": [
+        "a <video> tag",
+        "evil.test"
+      ],
+      "why": "GitHub strips it after parsing"
     },
     {
       "name": "audio-and-track",
       "markdown": "<audio src=\"https://evil.test/a.mp3\"></audio> <video><track src=\"https://evil.test/t.vtt\" default></video>\n",
-      "github": []
+      "github": [],
+      "check": [
+        "evil.test",
+        "a <video> tag"
+      ],
+      "why": "GitHub strips it after parsing"
     },
     {
       "name": "input-embed-object-iframe",
       "markdown": "<input type=\"image\" src=\"https://evil.test/a.png\"> <embed src=\"https://evil.test/a.png\"> <object data=\"https://evil.test/a.png\"></object> <iframe src=\"https://evil.test/a.png\"></iframe>\n",
-      "github": []
+      "github": [],
+      "check": [
+        "evil.test"
+      ],
+      "why": "GitHub strips it after parsing"
     },
     {
       "name": "backgrounds-styles-and-svg",
       "markdown": "<table background=\"https://evil.test/a.png\"><tr><td style=\"background:url(https://evil.test/a.png)\">x</td></tr></table>\n<svg><image href=\"https://evil.test/a.png\"/></svg>\n",
-      "github": []
+      "github": [],
+      "check": [
+        "evil.test"
+      ],
+      "why": "GitHub strips it; the SVG <image> is read as an <image> tag"
     },
     {
       "name": "tag-in-an-html-comment",
       "markdown": "<!-- <img src=\"https://evil.test/a.png\"> -->\n",
-      "github": []
+      "github": [],
+      "check": [
+        "evil.test"
+      ],
+      "why": "GitHub strips it after parsing"
     },
     {
       "name": "pre-block-takes-in-a-code-span",
@@ -370,7 +418,13 @@
       "github": [
         "a.png",
         "other.test"
-      ]
+      ],
+      "check": [
+        "a.png",
+        "//evil.test/b.png",
+        "http://other.test/c.png"
+      ],
+      "why": "GitHub empties a protocol-relative address"
     },
     {
       "name": "allowed-image",

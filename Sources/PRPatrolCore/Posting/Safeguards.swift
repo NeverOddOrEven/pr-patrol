@@ -25,7 +25,7 @@ extension ReviewConfig {
     public var safeguards: SafeguardPolicy { SafeguardPolicy(mentions: allowMentions, imageDomains: imageDomains) }
 }
 
-/// What making agent text safe to send changed (SPEC §8.1).
+/// What making agent text safe to send changed, and what it would load all the same (SPEC §8.1).
 public struct SafeguardReport: Equatable, Sendable {
     /// @-mentions given a zero-width space, so they read as written and notify nobody.
     public var mentions = 0
@@ -35,12 +35,16 @@ public struct SafeguardReport: Equatable, Sendable {
     public var images = 0
     /// Of those images, the hosts of the ones turned away only because `review.imageDomains` doesn't cover them.
     public var blockedImageHosts: [String] = []
+    /// What GitHub may still load from outside `review.imageDomains`, as `RenderCheck` reads the finished text. Not
+    /// something that was changed: it is what a post on its own is held for.
+    public var wouldLoad: [String] = []
 
-    public init(mentions: Int = 0, links: Int = 0, images: Int = 0, blockedImageHosts: [String] = []) {
+    public init(mentions: Int = 0, links: Int = 0, images: Int = 0, blockedImageHosts: [String] = [], wouldLoad: [String] = []) {
         self.mentions = mentions
         self.links = links
         self.images = images
         self.blockedImageHosts = blockedImageHosts
+        self.wouldLoad = wouldLoad
     }
 
     public var isEmpty: Bool { self == SafeguardReport() }
@@ -53,9 +57,10 @@ public struct SafeguardReport: Equatable, Sendable {
     public static func + (left: SafeguardReport, right: SafeguardReport) -> SafeguardReport {
         var sum = SafeguardReport(
             mentions: left.mentions + right.mentions, links: left.links + right.links, images: left.images + right.images,
-            blockedImageHosts: left.blockedImageHosts
+            blockedImageHosts: left.blockedImageHosts, wouldLoad: left.wouldLoad
         )
         right.blockedImageHosts.forEach { sum.blocked($0) }
+        sum.wouldLoad += right.wouldLoad.filter { !left.wouldLoad.contains($0) }
         return sum
     }
 
@@ -63,22 +68,36 @@ public struct SafeguardReport: Equatable, Sendable {
 
     /// "2 mentions neutralised, 1 image replaced by alt text (img.example.com isn't in review.imageDomains)", or nil when
     /// nothing was changed.
-    public var summary: String? {
+    public var changes: String? {
         var parts: [String] = []
         if mentions > 0 { parts.append("\(mentions) \(mentions == 1 ? "mention" : "mentions") neutralised") }
         if links > 0 { parts.append("\(links) non-https \(links == 1 ? "link" : "links") removed") }
         if images > 0 {
             var part = "\(images) \(images == 1 ? "image" : "images") replaced by alt text"
             if !blockedImageHosts.isEmpty {
-                // The agent wrote the names, and this is read in a row of the app.
-                var names = blockedImageHosts.prefix(3).map { $0.count > 60 ? String($0.prefix(60)) + "…" : $0 }
-                if blockedImageHosts.count > names.count { names.append("\(blockedImageHosts.count - names.count) more") }
-                let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
-                part += " (\(list) \(blockedImageHosts.count == 1 ? "isn't" : "aren't") in review.imageDomains)"
+                part += " (\(Self.list(blockedImageHosts)) \(blockedImageHosts.count == 1 ? "isn't" : "aren't") in review.imageDomains)"
             }
             parts.append(part)
         }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// "may load from outside review.imageDomains (evil.example.com)", or nil when nothing would.
+    public var warning: String? {
+        wouldLoad.isEmpty ? nil : "may load from outside review.imageDomains (\(Self.list(wouldLoad)))"
+    }
+
+    /// The changes and the warning together, or nil when there is neither.
+    public var summary: String? {
+        let parts = [changes, warning].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// "a.test, b.test and c.test", cut short. The agent wrote the names, and this is read in a row of the app.
+    static func list(_ all: [String]) -> String {
+        var names = all.prefix(3).map { $0.count > 60 ? String($0.prefix(60)) + "…" : $0 }
+        if all.count > names.count { names.append("\(all.count - names.count) more") }
+        return names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
     }
 }
 
