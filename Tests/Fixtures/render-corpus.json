@@ -1,0 +1,409 @@
+{
+  "measured": "2026-12-12",
+  "cases": [
+    {
+      "name": "open-earlier-backtick",
+      "markdown": "a ` stray\n`![x](https://evil.test/1.png)`\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "open-table-cell",
+      "markdown": "| a | b |\n|---|---|\n| `x | ![y](https://evil.test/2.png) | z` |\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "open-span-in-html-block",
+      "markdown": "<div>\n`<img src=\"https://evil.test/3.png\">`\n</div>\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "open-fence-in-html-block",
+      "markdown": "<div>\n```\n<img src=\"https://evil.test/4.png\">\n```\n</div>\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "open-span-from-an-attribute",
+      "markdown": "<img alt='`' src=\"https://evil.test/5.png\"> `x`\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "control-code-span",
+      "markdown": "see `![x](https://evil.test/6.png)` here\n",
+      "github": []
+    },
+    {
+      "name": "control-fence",
+      "markdown": "```\n<img src=\"https://evil.test/7.png\">\n```\n",
+      "github": []
+    },
+    {
+      "name": "control-blank-line-ends-the-block",
+      "markdown": "<details>\n\n`<img src=\"https://evil.test/8.png\">`\n\n</details>\n",
+      "github": []
+    },
+    {
+      "name": "open-picture-source",
+      "markdown": "<picture><source srcset=\"https://evil.test/9.png\"><img src=\"https://ok.test/a.png\"></picture>\n",
+      "github": [
+        "evil.test",
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-01",
+      "markdown": "\\![alt](https://evil.test/p.png)",
+      "github": []
+    },
+    {
+      "name": "safeguarded-02",
+      "markdown": "wow\\![alt](https://evil.test/p.png)",
+      "github": []
+    },
+    {
+      "name": "safeguarded-03",
+      "markdown": "\\![alt](https://evil.test/p.png)",
+      "github": []
+    },
+    {
+      "name": "safeguarded-04",
+      "markdown": "\\![alt][r]\n\n[r]: https://evil.test/p.png",
+      "github": []
+    },
+    {
+      "name": "safeguarded-05",
+      "markdown": "x &lt;img alt='' src=https://evil.test/p.png>",
+      "github": []
+    },
+    {
+      "name": "safeguarded-06",
+      "markdown": "![the chart in](https://ok.test/c.png)",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-07",
+      "markdown": "<img src=\"https://ok.test/a.png\" alt=\"x src=https://ok.test/a.png y\" width=\"40\">",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-08",
+      "markdown": "<picture><img src=\"https://ok.test/b.png\" alt=\"x\"></picture> </video>",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-09",
+      "markdown": "![a](https://ok.test/a.png) b @​octocat",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-10",
+      "markdown": "![a [b](https://evil.test/x.png) c](https://ok.test/y.png)",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-11",
+      "markdown": "a ![b](https://ok.test/in.png) c",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-12",
+      "markdown": "![a\\](https://evil.test/z.png) b](https://ok.test/y.png)",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-13",
+      "markdown": "![x &lt;img alt='](https://ok.test/y.png)' src=https://evil.test/p.png>",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-14",
+      "markdown": "[see &lt;img alt='](https://ok.test)' src=https://evil.test/p.png>",
+      "github": []
+    },
+    {
+      "name": "safeguarded-15",
+      "markdown": "![a # b](https://ok.test/y.png)",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-16",
+      "markdown": "![a](https://ok.test/y.png) b",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-17",
+      "markdown": "<img src=\"https://ok.test/a.png\" alt=\"a b\" height=\"10%\">",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "safeguarded-18",
+      "markdown": "!\\[x](https://evil.test/p.png) and \\![alt](https://evil.test/q.png)",
+      "github": []
+    },
+    {
+      "name": "unclosed-tag-completed-by-a-later-paragraph",
+      "markdown": "<div>\n<img alt=\"\n\n\" src=\"https://evil.test/a.png\">\n",
+      "github": []
+    },
+    {
+      "name": "unclosed-tag-completed-by-the-next-element",
+      "markdown": "<div>\n<img src=\"https://evil.test/a.png\" alt=\"x\"\n\nthe rest\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "entity-in-a-destination",
+      "markdown": "![x](https://evil&#46;test/a.png)\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "entity-in-a-scheme",
+      "markdown": "![x](&#104;ttps://evil.test/a.png)\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "backslash-in-a-destination",
+      "markdown": "![x](https://evil\\.test/a.png)\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "entity-in-an-attribute",
+      "markdown": "<img src=\"https://evil&#46;test/a.png\">\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "reference-image-defined-in-another-paragraph",
+      "markdown": "![x][r]\n\nSome text.\n\n[r]: https://evil.test/a.png\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "image-in-a-table",
+      "markdown": "| a |\n|---|\n| ![x](https://evil.test/a.png) |\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "image-in-a-list",
+      "markdown": "- one\n  - ![x](https://evil.test/a.png)\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "image-in-a-quote",
+      "markdown": "> quoted ![x](https://evil.test/a.png)\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "image-in-a-struck-task",
+      "markdown": "- [ ] ~~![x](https://evil.test/a.png)~~\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "tag-broken-over-lines",
+      "markdown": "a <img\nsrc=\"https://evil.test/a.png\"> b\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "footnote-image",
+      "markdown": "a[^1]\n\n[^1]: ![x](https://evil.test/a.png)\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "footnote-html-image",
+      "markdown": "a[^1]\n\n[^1]: <img src=\"https://evil.test/a.png\">\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "footnote-nobody-refers-to",
+      "markdown": "text\n\n[^1]: ![x](https://evil.test/a.png)\n",
+      "github": []
+    },
+    {
+      "name": "image-tag",
+      "markdown": "<image src=\"https://evil.test/a.png\">\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "uppercase-tag",
+      "markdown": "<IMG SRC=\"https://evil.test/a.png\">\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "srcset-alone",
+      "markdown": "<img srcset=\"https://evil.test/a.png 1x\">\n",
+      "github": []
+    },
+    {
+      "name": "video",
+      "markdown": "<video src=\"https://evil.test/v.mp4\"></video>\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "video-poster",
+      "markdown": "<video poster=\"https://evil.test/a.png\"></video>\n",
+      "github": []
+    },
+    {
+      "name": "source-in-a-video",
+      "markdown": "<video><source src=\"https://evil.test/v.mp4\"></video>\n",
+      "github": []
+    },
+    {
+      "name": "audio-and-track",
+      "markdown": "<audio src=\"https://evil.test/a.mp3\"></audio> <video><track src=\"https://evil.test/t.vtt\" default></video>\n",
+      "github": []
+    },
+    {
+      "name": "input-embed-object-iframe",
+      "markdown": "<input type=\"image\" src=\"https://evil.test/a.png\"> <embed src=\"https://evil.test/a.png\"> <object data=\"https://evil.test/a.png\"></object> <iframe src=\"https://evil.test/a.png\"></iframe>\n",
+      "github": []
+    },
+    {
+      "name": "backgrounds-styles-and-svg",
+      "markdown": "<table background=\"https://evil.test/a.png\"><tr><td style=\"background:url(https://evil.test/a.png)\">x</td></tr></table>\n<svg><image href=\"https://evil.test/a.png\"/></svg>\n",
+      "github": []
+    },
+    {
+      "name": "tag-in-an-html-comment",
+      "markdown": "<!-- <img src=\"https://evil.test/a.png\"> -->\n",
+      "github": []
+    },
+    {
+      "name": "pre-block-takes-in-a-code-span",
+      "markdown": "<pre>\n\n`<img src=\"https://evil.test/a.png\">`\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "style-block-takes-in-a-code-span",
+      "markdown": "<style>\n\n`<img src=\"https://evil.test/a.png\">`\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "math",
+      "markdown": "$![x](https://evil.test/a.png)$\n\n$$\n![y](https://evil.test/b.png)\n$$\n",
+      "github": [
+        "evil.test"
+      ]
+    },
+    {
+      "name": "indented-code",
+      "markdown": "    <img src=\"https://evil.test/a.png\">\n",
+      "github": []
+    },
+    {
+      "name": "tag-named-in-a-code-span",
+      "markdown": "Use `<img>` and `<video>` here.\n",
+      "github": []
+    },
+    {
+      "name": "link-and-bare-address",
+      "markdown": "[pic](https://evil.test/a.png) and https://evil.test/a.png and www.evil.test/b.png\n",
+      "github": []
+    },
+    {
+      "name": "relative-and-insecure-addresses",
+      "markdown": "![a](a.png) ![b](//evil.test/b.png) ![c](http://other.test/c.png)\n",
+      "github": [
+        "a.png",
+        "other.test"
+      ]
+    },
+    {
+      "name": "allowed-image",
+      "markdown": "![a chart](https://ok.test/a.png \"Title\")\n",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "allowed-image-on-a-subdomain",
+      "markdown": "![a](https://img.ok.test/a.png)\n",
+      "github": [
+        "img.ok.test"
+      ]
+    },
+    {
+      "name": "allowed-html-image",
+      "markdown": "<img src=\"https://ok.test/a.png\" alt=\"a &quot;b&quot;\" width=\"40\" height=\"10%\">\n",
+      "github": [
+        "ok.test"
+      ]
+    },
+    {
+      "name": "slash-after-the-tag-name",
+      "markdown": "<img/src=\"https://evil.test/a.png\">\n",
+      "github": []
+    },
+    {
+      "name": "slash-after-the-tag-name-in-an-html-block",
+      "markdown": "<div>\n<img/src=\"https://evil.test/a.png\">\n</div>\n",
+      "github": [
+        "evil.test"
+      ]
+    }
+  ]
+}
