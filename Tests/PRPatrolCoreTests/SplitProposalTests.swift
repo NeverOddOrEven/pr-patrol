@@ -57,6 +57,25 @@ import Testing
         #expect(try await world.held() == [.posted])
     }
 
+    @Test func aProposalThatWouldLoadAnImageSaysSoInItsPreview() async throws {
+        let world = try await World()
+        let id = try await world.review("split")
+        let item = try await world.waiting()
+        #expect(try await world.queue.preview(id: item.id).safeguards.wouldLoad.isEmpty)
+
+        let pr = try #require(try await world.run.state.pr(world.run.key()))
+        let file = world.run.remote.paths.runDirectory(for: pr.ref, runID: id).appending(path: "brief.json")
+        var brief = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var split = try #require(brief["split"] as? [String: Any])
+        split["reason"] = missedByTheSafeguards
+        brief["split"] = split
+        try JSONSerialization.data(withJSONObject: brief).write(to: file)
+
+        #expect(try await world.queue.preview(id: item.id).safeguards.wouldLoad == ["evil.test"])
+        try await world.queue.post(id: item.id)
+        #expect(await world.run.github.issueComments.count == 1)
+    }
+
     @Test func aLaterProposalReplacesTheWaitingOneAndABriefWithoutOneClosesIt() async throws {
         let world = try await World()
         try await world.review("split")

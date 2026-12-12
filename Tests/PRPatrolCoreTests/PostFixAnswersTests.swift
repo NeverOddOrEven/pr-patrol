@@ -404,6 +404,15 @@ private func entry(
         #expect(ResolutionPayload(json: try await world.row(id).payload)?.attempt?.ended == true)
     }
 
+    @Test(arguments: [PostFixAnswers.Outcome.fixed, .declined])
+    func anAnswerThatWouldLoadAnImageSaysSoInItsPreview(outcome: PostFixAnswers.Outcome) async throws {
+        let world = try await World()
+        let id = try await world.item(outcome: outcome, drafted: missedByTheSafeguards)
+        #expect(try await world.queue.preview(id: id).safeguards.wouldLoad == ["evil.test"])
+        try await world.queue.post(id: id)
+        #expect(await world.run.github.replies.count == 1)
+    }
+
     @Test func aDeclinedAnswerRepliesAsWrittenAndLeavesTheThreadOpen() async throws {
         let world = try await World()
         let id = try await world.item(outcome: .declined, drafted: "That is by design.")

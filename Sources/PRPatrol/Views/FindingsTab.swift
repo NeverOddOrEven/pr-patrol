@@ -147,6 +147,10 @@ struct FindingsTab: View {
                 Label("The pull request has moved to \(shortSHA(preview.currentHead)).", systemImage: "arrow.triangle.branch")
                     .foregroundStyle(.orange)
             }
+            if let warning = preview?.plan.safeguards.warning {
+                Label("This \(warning).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    .textSelection(.enabled)
+            }
             if preview?.hasPendingReview == true {
                 Label("You have a pending review on this pull request. Submit or delete it before posting.", systemImage: "pencil.circle")
                     .foregroundStyle(.orange)
@@ -168,7 +172,7 @@ struct FindingsTab: View {
         plan.isEmpty ? "Nothing left to send"
             : "\(plan.inlineCount) inline · \(plan.bodyCount) in body · \(plan.replies.count) fixed"
                 + (plan.briefCount > 0 ? " · \(plan.briefCount) from the brief" : "")
-                + (plan.safeguards.summary.map { " · \($0)" } ?? "")
+                + (plan.safeguards.changes.map { " · \($0)" } ?? "")
     }
 
     private func list(_ run: RunRecord, _ document: FindingsDocument) -> some View {

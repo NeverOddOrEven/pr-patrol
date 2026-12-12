@@ -30,6 +30,8 @@ public enum HeldPostReason: String, Codable, Sendable {
     case postFailed
     /// Someone approved the pull request after the review was held, so the findings may have been taken care of.
     case approvedSince
+    /// Something in it may load from outside `review.imageDomains`. `detail` names what.
+    case renderCheck
 
     public var label: String {
         switch self {
@@ -40,6 +42,7 @@ public enum HeldPostReason: String, Codable, Sendable {
         case .pendingReview: "you have a pending review on it"
         case .postFailed: "GitHub didn't take the post"
         case .approvedSince: "it was approved after the review"
+        case .renderCheck: "it may load from outside review.imageDomains"
         }
     }
 }
@@ -98,6 +101,12 @@ public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
+    }
+
+    /// The reason it waits, naming what would load where that is why.
+    public var label: String {
+        guard reason == .renderCheck, let detail else { return reason.label }
+        return "it may load from \(detail)"
     }
 
     /// For a row that will post on its own: why it hasn't yet, and that it is tried again (SPEC §11). Nil for a row that

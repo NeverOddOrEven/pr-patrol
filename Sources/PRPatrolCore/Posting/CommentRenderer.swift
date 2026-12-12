@@ -90,7 +90,7 @@ public enum CommentRenderer {
             parts.append(applicable ? block : "**Suggested change:**\n\n\(block)")
         }
         let tail = [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
-        return capped(parts.joined(separator: "\n\n"), tail: tail)
+        return checked(capped(parts.joined(separator: "\n\n"), tail: tail), policy, tally)
     }
 
     /// A finding listed in the review body.
@@ -111,10 +111,11 @@ public enum CommentRenderer {
     public static func fixedReply(
         sha: String, evidence: String, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
     ) -> String {
-        capped(
+        let body = capped(
             "✅ Fixed in \(shortSHA(sha)): \(safe(evidence, policy: policy, tally: tally).text)",
             tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
         )
+        return checked(body, policy, tally)
     }
 
     /// What PR Patrol says to someone who replied to its thread when the code doesn't settle it for them, or when the
@@ -122,7 +123,8 @@ public enum CommentRenderer {
     public static func answerReply(
         _ reply: String, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
     ) -> String {
-        capped(safe(reply, policy: policy, tally: tally).text, tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n"))
+        let body = capped(safe(reply, policy: policy, tally: tally).text, tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n"))
+        return checked(body, policy, tally)
     }
 
     /// For a PR Patrol thread a pull request stacked above deals with. The thread stays open.
@@ -130,11 +132,12 @@ public enum CommentRenderer {
         number: Int, evidence: String, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
     ) -> String {
         let evidence = safe(evidence, policy: policy, tally: tally).text
-        return capped(
+        let body = capped(
             "↗ Addressed in #\(number), which is stacked on this\(evidence.isEmpty ? "." : ": \(evidence)")\n\n"
                 + "Left open: the fix isn't on this branch, and matters only if this pull request merges without #\(number).",
             tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
         )
+        return checked(body, policy, tally)
     }
 
     /// A claim of the description or a commit that the code doesn't bear out, listed in the review body.
@@ -171,7 +174,7 @@ public enum CommentRenderer {
         // agent, so what is inside the fence is made safe too.
         let prompt = capped(safe(split.prompt, as: .agentBlock, tally: tally).text, tail: "", limit: bodyLimit / 2)
         let block = "<details>\n<summary>For your agent</summary>\n\n\(fenced(prompt, info: "text"))\n\n</details>"
-        return capped("\(head)\n\n\(block)", tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n"))
+        return checked(capped("\(head)\n\n\(block)", tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n")), policy, tally)
     }
 
     private static func oneLine(_ text: String, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> String {
@@ -191,6 +194,12 @@ public enum CommentRenderer {
         }
         let text = oneLine(source, policy, tally).replacingOccurrences(of: "`", with: "'")
         return "\"\(text.count > 80 ? String(text.prefix(80)) + "…" : text)\""
+    }
+
+    /// A finished body, with what GitHub may still load from it put in the tally.
+    private static func checked(_ body: String, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> String {
+        tally?.add(SafeguardReport(wouldLoad: RenderCheck.wouldLoad(in: body, policy: policy)))
+        return body
     }
 
     private static func capped(_ text: String, tail: String, limit: Int = bodyLimit) -> String {
@@ -243,6 +252,6 @@ public enum CommentRenderer {
         }
         // After the count above, which it isn't one of, into what is left, so it never pushes anything else out.
         if let block = fixBrief?(room - text.utf8.count - 2) { text += "\n\n\(block)" }
-        return capped(text, tail: tail)
+        return checked(capped(text, tail: tail), policy, tally)
     }
 }

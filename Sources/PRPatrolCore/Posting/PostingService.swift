@@ -6,6 +6,8 @@ public enum PostingError: LocalizedError, Equatable {
     case changed
     case busy
     case unavailable(String)
+    /// A post on its own that was stopped for what it may load from outside `review.imageDomains`.
+    case wouldLoad([String])
 
     public var errorDescription: String? {
         switch self {
@@ -16,6 +18,8 @@ public enum PostingError: LocalizedError, Equatable {
         case .changed: "Something changed on GitHub since the preview. Look at the new preview before posting."
         case .busy: "Posting for this pull request is already under way."
         case .unavailable(let reason): reason
+        case .wouldLoad(let what):
+            "It may load from outside review.imageDomains (\(SafeguardReport.list(what))), so nothing was posted. Posting it yourself sends it as it is."
         }
     }
 }
@@ -75,11 +79,16 @@ public struct PostingOptions: Sendable {
     public var expected: PostingPlan?
     /// For an automatic post: findings below this confidence are left out. A click leaves it nil.
     public var confidenceFloor: Double?
+    /// For an automatic post: nothing is sent if any of it may load from outside `review.imageDomains`. A click leaves
+    /// it false.
+    public var stopIfAnythingLoads: Bool
 
     public init(
         triage: Triage = Triage(), allowMovedHead: Bool = false, sendReview: Bool = true,
-        sendReplies: Bool = true, expected: PostingPlan? = nil, confidenceFloor: Double? = nil
+        sendReplies: Bool = true, expected: PostingPlan? = nil, confidenceFloor: Double? = nil,
+        stopIfAnythingLoads: Bool = false
     ) {
+        self.stopIfAnythingLoads = stopIfAnythingLoads
         self.confidenceFloor = confidenceFloor
         self.triage = triage
         self.allowMovedHead = allowMovedHead
@@ -483,6 +492,10 @@ public actor PostingService {
         let review = options.sendReview ? plan.review : nil
         let replies = options.sendReplies ? plan.replies : []
         if !(review == nil && replies.isEmpty) {
+            // Looked at first: a wait for a moved head or a pending review would promise a post that this stops.
+            if options.stopIfAnythingLoads, !plan.safeguards.wouldLoad.isEmpty {
+                throw PostingError.wouldLoad(plan.safeguards.wouldLoad)
+            }
             if gathered.currentHead != gathered.run.headSha, !options.allowMovedHead {
                 throw PostingError.headMoved(current: gathered.currentHead)
             }
@@ -985,7 +998,8 @@ public actor PostingService {
     /// A held post that will post on its own is tried again through here, so it meets the same gate and floor.
     ///
     /// For a run an automatic trigger started, the repository's gate holds everything, and the confidence floor leaves
-    /// out findings below it and holds those. A run the user started has neither.
+    /// out findings below it and holds those. A run the user started has neither. Whoever started it, the whole post is
+    /// held when any of it may load from outside `review.imageDomains`.
     public func attempt(_ run: RunRecord) async -> AutomaticPosting {
         var settings: EffectiveAutopilot?
         if run.trigger.isAutomatic, let repoKey = try? await state.pr(run.prKey)?.repoKey {
@@ -1004,7 +1018,8 @@ public actor PostingService {
             while true {
                 do {
                     let result = try await post(runID: run.id, options: PostingOptions(
-                        sendReplies: run.postMode == .comment, confidenceFloor: settings?.confidenceFloor
+                        sendReplies: run.postMode == .comment, confidenceFloor: settings?.confidenceFloor,
+                        stopIfAnythingLoads: true
                     ))
                     if result.belowFloor > 0 { await hold(run, .confidenceFloor) }
                     await supersedeOlder(than: run)
@@ -1032,6 +1047,8 @@ public actor PostingService {
         switch error {
         case PostingError.unavailable:
             return error.localizedDescription
+        case PostingError.wouldLoad(let what):
+            await hold(run, .renderCheck, detail: SafeguardReport.list(what))
         case PostingError.headMoved:
             await hold(run, .headMoved)
         case PostingError.pendingReview:

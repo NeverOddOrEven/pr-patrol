@@ -324,14 +324,17 @@ public enum PostingPlanner {
             plan.safeguards = tally.report
             return plan
         }
-        // The fallback says the same in other places, so only the review itself is counted.
+        // The fallback says the same in other places, so only the review itself is counted. It is still read for what
+        // would load: what one entry leaves open can change how the next is read.
         let review = request(planned, brief, input, fixItems: fixItems, inline: true, tally: tally)
-        let fallback = planned.contains { $0.placement == .inline } ? request(planned, brief, input, fixItems: fixItems, inline: false) : nil
+        let spare = SafeguardTally()
+        let fallback = planned.contains { $0.placement == .inline }
+            ? request(planned, brief, input, fixItems: fixItems, inline: false, tally: spare) : nil
         var plan = PostingPlan(
             findings: markingOmitted(planned, from: review), review: review, fallback: fallback,
             replies: replies, ignored: ignored, brief: markingOmitted(brief, from: review, runID: input.runID)
         )
-        plan.safeguards = tally.report
+        plan.safeguards = tally.report + SafeguardReport(wouldLoad: spare.report.wouldLoad)
         return plan
     }
 

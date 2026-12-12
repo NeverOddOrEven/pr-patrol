@@ -50,12 +50,12 @@ struct ReadyToPostList: View {
                 if let pr { Text(pr.title).lineLimit(2) }
                 HStack(spacing: 6) {
                     Text(item.text)
-                    Tag(item.record.reason.label)
+                    Tag(item.record.label)
                 }
                 .font(.caption)
                 if let mark = item.record.mark() {
                     Label(mark, systemImage: "arrow.clockwise").font(.caption).foregroundStyle(.secondary)
-                } else if let detail = item.record.detail {
+                } else if item.record.reason != .renderCheck, let detail = item.record.detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
@@ -85,6 +85,10 @@ struct HeldPreviewSheet: View {
             Text(request.item.text).font(.headline)
             if case .moved(let why) = preview.headCheck {
                 Label(why, systemImage: "arrow.triangle.branch").foregroundStyle(.orange)
+            }
+            if let warning = preview.safeguards.warning {
+                Label("This \(warning).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    .textSelection(.enabled)
             }
             if let context = preview.context {
                 // What people wrote is shown as plain text and nothing more.
@@ -116,7 +120,7 @@ struct HeldPreviewSheet: View {
             .padding(6)
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
             Text("This is the text exactly as it will be posted, as you.").font(.caption).foregroundStyle(.secondary)
-            if let changed = preview.safeguards.summary {
+            if let changed = preview.safeguards.changes {
                 Text("Made safe to send: \(changed).").font(.caption).foregroundStyle(.secondary)
             }
             HStack {

@@ -42,7 +42,7 @@ extension AppModel {
                 if let waiting {
                     await self?.loadHeldPosts()
                     if automatic {
-                        await self?.announceAutopilot(PatrolEvent(.autopilotHeld, summary: waiting.reason.label), prKey: snapshot.prKey)
+                        await self?.announceAutopilot(PatrolEvent(.autopilotHeld, summary: waiting.label), prKey: snapshot.prKey)
                     }
                 }
             }

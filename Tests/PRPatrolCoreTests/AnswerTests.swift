@@ -82,6 +82,17 @@ import Testing
         #expect(await world.run.github.replies.isEmpty)
     }
 
+    @Test func anAnswerThatWouldLoadAnImageSaysSoInItsPreview() async throws {
+        let world = try await World()
+        try await world.review("answer-counter")
+        let id = try await world.waiting().id
+        #expect(try await world.queue.preview(id: id).safeguards.wouldLoad.isEmpty)
+        try await world.queue.edit(id: id, body: missedByTheSafeguards)
+        #expect(try await world.queue.preview(id: id).safeguards.wouldLoad == ["evil.test"])
+        try await world.queue.post(id: id)
+        #expect(await world.run.github.replies.count == 1)
+    }
+
     @Test func aConcessionIsHeldTheSameWay() async throws {
         let world = try await World()
         try await world.review("answer-concede")

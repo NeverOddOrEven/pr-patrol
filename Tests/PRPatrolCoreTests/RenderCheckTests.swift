@@ -24,6 +24,9 @@ private struct Measured: Decodable, Sendable, CustomTestStringConvertible {
 
 private let allowing = SafeguardPolicy(imageDomains: ["ok.test"])
 
+/// The safeguards take the second line for code and leave it. GitHub pairs its first backtick with the one above.
+let missedByTheSafeguards = "a ` stray\n`![x](https://evil.test/a.png)`"
+
 @Suite struct RenderCheckTests {
     private func hits(_ body: String, _ policy: SafeguardPolicy = allowing) -> [String] {
         RenderCheck.wouldLoad(in: body, policy: policy)
@@ -139,5 +142,50 @@ private let allowing = SafeguardPolicy(imageDomains: ["ok.test"])
         let kept = CommentRenderer.safe(text, policy: allowing)
         #expect(kept.report.images == 0 && kept.text.contains("ok.test"))
         #expect(hits(kept.text).isEmpty)
+    }
+}
+
+@Suite struct RenderCheckInThePlanTests {
+    private func input(summary: String = "Summary.", problems: [String] = ["Plain."], evidence: String? = nil) -> PostingInput {
+        let findings = problems.enumerated().map { index, problem in
+            ReviewFinding(id: "F\(index + 1)", path: "a.txt", line: 1, quote: "one", severity: .high, finding: "Title", problem: problem)
+        }
+        let resolutions = evidence.map { [ThreadResolution(threadId: "T1", status: .fixed, evidence: $0)] } ?? []
+        return PostingInput(
+            runID: "r", headSha: "h", document: FindingsDocument(summary: summary, findings: findings, resolutions: resolutions),
+            diff: UnifiedDiff.parse(Data("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-zero\n+one\n".utf8)),
+            files: [.right: ["a.txt": ["one"]]], threads: [ExistingThread(threadID: "T1", commentID: 5, fingerprint: "fp")],
+            contextThreads: ["T1"]
+        )
+    }
+
+    private func hits(_ body: String) -> [String] { RenderCheck.wouldLoad(in: body, policy: SafeguardPolicy()) }
+
+    @Test func theSafeguardsDoMissIt() {
+        #expect(CommentRenderer.safe(missedByTheSafeguards) == SafeText(text: missedByTheSafeguards, report: SafeguardReport()))
+        #expect(hits(missedByTheSafeguards) == ["evil.test"])
+    }
+
+    @Test func theReviewBodyAnInlineCommentAndAReplyAreEachRead() {
+        for plan in [
+            PostingPlanner.plan(input(summary: missedByTheSafeguards)),
+            PostingPlanner.plan(input(problems: ["Plain.", missedByTheSafeguards])),
+            PostingPlanner.plan(input(evidence: missedByTheSafeguards)),
+        ] {
+            #expect(plan.safeguards.wouldLoad == ["evil.test"])
+            #expect(plan.safeguards.summary == "may load from outside review.imageDomains (evil.test)")
+            #expect(plan.safeguards.changes == nil)
+        }
+        #expect(PostingPlanner.plan(input(evidence: "Plain.")).safeguards.isEmpty)
+    }
+
+    /// Each comment alone is clean. Listed one after the other, the first one's `<pre>` takes the second in.
+    @Test func theFallbackBodyIsReadToo() throws {
+        let plan = PostingPlanner.plan(input(problems: ["x\n\n<pre>", "`<img src=\"https://evil.test/a.png\">`"]))
+        let review = try #require(plan.review)
+        #expect(review.comments.count == 2)
+        #expect(([review.body] + review.comments.map(\.body)).flatMap(hits).isEmpty)
+        #expect(hits(try #require(plan.fallback).body) == ["evil.test"])
+        #expect(plan.safeguards.wouldLoad == ["evil.test"])
     }
 }

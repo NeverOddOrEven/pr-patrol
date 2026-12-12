@@ -477,8 +477,8 @@ final class AppModel {
                 await self?.announceAutopilot(PatrolEvent(.autopilotPosted, summary: "The held review went out."), prKey: row.prKey)
             }
             for row in report.nowWaiting {
-                await services.logger.log(.info, "The held review of \(row.prKey) now waits for a click: \(row.reason.label).")
-                await self?.announceAutopilot(PatrolEvent(.autopilotHeld, summary: row.reason.label), prKey: row.prKey)
+                await services.logger.log(.info, "The held review of \(row.prKey) now waits for a click: \(row.label).")
+                await self?.announceAutopilot(PatrolEvent(.autopilotHeld, summary: row.label), prKey: row.prKey)
             }
             if !report.posted.isEmpty || !report.nowWaiting.isEmpty {
                 await self?.loadHeldPosts()

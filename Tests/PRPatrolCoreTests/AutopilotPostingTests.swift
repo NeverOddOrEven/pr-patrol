@@ -60,6 +60,7 @@ import Testing
                 finding.id = found.id
                 finding.finding = found.finding
                 finding.confidence = found.confidence
+                if !found.problem.isEmpty { finding.problem = found.problem }
                 // "x" stands for the line the diff really has; another quote isn't in it, so it goes in the body.
                 finding.quote = found.quote == "x" ? first.quote : found.quote
                 return finding
@@ -68,8 +69,99 @@ import Testing
         }
     }
 
-    private func finding(_ id: String, confidence: Double?, quote: String = "x") -> ReviewFinding {
-        ReviewFinding(id: id, path: "a.txt", line: 1, quote: quote, severity: .high, finding: "Title \(id) @someone", confidence: confidence)
+    private func finding(_ id: String, confidence: Double?, quote: String = "x", problem: String = "") -> ReviewFinding {
+        ReviewFinding(
+            id: id, path: "a.txt", line: 1, quote: quote, severity: .high, finding: "Title \(id) @someone", problem: problem,
+            confidence: confidence
+        )
+    }
+
+    /// An automatic review, one of whose findings would load an image from `evil.test`.
+    private func reviewThatWouldLoad(_ world: World, _ trigger: RunTrigger = .autopilot) async throws -> FindingsSnapshot {
+        let snapshot = try await world.review(trigger)
+        try await world.found(snapshot.runID, [
+            finding("F1", confidence: nil), finding("F2", confidence: nil, problem: missedByTheSafeguards),
+        ])
+        return snapshot
+    }
+
+    // MARK: What would load from outside the allowed domains
+
+    @Test func anAutomaticReviewThatWouldLoadAnImageIsHeldWholeAndNothingIsSent() async throws {
+        let world = try await World()
+        let snapshot = try await reviewThatWouldLoad(world)
+        guard case .held(let why) = await world.posting.automatic(snapshot) else {
+            Issue.record("posted")
+            return
+        }
+        #expect(why.contains("evil.test") && why.contains("nothing was posted"))
+        #expect(await world.run.github.reviews.isEmpty)
+        let row = try #require(try await world.rows().first)
+        #expect(row.reason == .renderCheck && row.detail == "evil.test" && row.retryUntil == nil)
+        #expect(row.label == "it may load from evil.test")
+        #expect(try await world.run.state.run(snapshot.runID)?.status == .findingsReady)
+
+        // Its preview names what would load, and the click sends it all the same.
+        let item = try #require(try await world.held.waiting().first)
+        #expect(try await world.held.preview(id: item.id).safeguards.wouldLoad == ["evil.test"])
+        try await world.held.post(id: item.id)
+        #expect(await world.landed() == 1)
+        #expect(try await world.rows().isEmpty)
+    }
+
+    @Test func aRunTheUserStartedIsHeldTooWhenItWouldPostOnItsOwn() async throws {
+        let world = try await World()
+        let snapshot = try await reviewThatWouldLoad(world, .manual)
+        guard case .held = await world.posting.automatic(snapshot) else {
+            Issue.record("posted")
+            return
+        }
+        #expect(await world.run.github.reviews.isEmpty)
+        #expect(try await world.rows().first?.reason == .renderCheck)
+    }
+
+    @Test func anImageFromADomainTheUserAllowsHoldsNothing() async throws {
+        let world = try await World()
+        try await world.run.config.update { $0.review.imageDomains = ["evil.test"] }
+        let snapshot = try await reviewThatWouldLoad(world)
+        guard case .posted = await world.posting.automatic(snapshot) else {
+            Issue.record("held")
+            return
+        }
+        #expect(try await world.rows().isEmpty)
+    }
+
+    @Test func aPostTheUserClicksGoesOutAndItsNoteNamesWhatWouldLoad() async throws {
+        let world = try await World()
+        let snapshot = try await reviewThatWouldLoad(world)
+        let result = try await world.posting.post(runID: snapshot.runID)
+        #expect(await world.landed() == 1)
+        #expect(result.summary.contains("may load from outside review.imageDomains (evil.test)"))
+    }
+
+    @Test func aHitIsSaidRatherThanAPendingReviewWhichWouldPromiseAPost() async throws {
+        let world = try await World()
+        await world.run.github.set(pendingReview: 77)
+        let snapshot = try await reviewThatWouldLoad(world)
+        _ = await world.posting.automatic(snapshot)
+        let row = try #require(try await world.rows().first)
+        #expect(row.reason == .renderCheck && row.retryUntil == nil)
+    }
+
+    @Test func aHeldReviewTriedAgainIsReadAgain() async throws {
+        let world = try await World()
+        try await world.run.config.update { $0.review.imageDomains = ["evil.test"] }
+        await world.run.github.set(pendingReview: 77)
+        let snapshot = try await reviewThatWouldLoad(world)
+        _ = await world.posting.automatic(snapshot)
+        #expect(try await world.rows().first?.reason == .pendingReview)
+
+        // The domain is taken off the list while it waits.
+        try await world.run.config.update { $0.review.imageDomains = [] }
+        await world.run.github.set(pendingReview: nil)
+        let report = await world.retries.afterPoll()
+        #expect(report.posted.isEmpty && report.nowWaiting.map(\.label) == ["it may load from evil.test"])
+        #expect(await world.run.github.reviews.isEmpty)
     }
 
     // MARK: The gate

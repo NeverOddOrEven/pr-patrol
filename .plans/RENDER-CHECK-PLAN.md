@@ -1,6 +1,6 @@
 # PR Patrol — Render check
 
-Status: **Phases 1 and 2 done 2026-12-12 (on branch `render-check`); Phase 3 next.** The owner confirmed the three decisions
+Status: **Phases 1–3 done 2026-12-12 (on branch `render-check`); Phase 4 next.** The owner confirmed the three decisions
 below the same day. Written against `f781ad3` on `main` (1,032 tests in 172 suites).
 
 ## Goal
