@@ -169,14 +169,21 @@ enum Safeguards {
             return "\u{E000}\(values.count - 1)\u{E001}"
         }
 
-        /// Latest first: a later mask may hold the token of an earlier one.
+        /// Earliest first, each from those before it: a later mask may hold the token of an earlier one. One read of
+        /// each text, since a search of the whole text for every mask takes minutes where there are thousands.
         func restore(_ text: String) -> String {
-            var text = text
-            for index in values.indices.reversed() {
-                text = text.replacingOccurrences(of: "\u{E000}\(index)\u{E001}", with: values[index])
+            var restored: [String] = []
+            func filled(_ text: String) -> String {
+                guard text.unicodeScalars.contains("\u{E000}") else { return text }
+                return text.replacing(Self.token) { match in
+                    Int(match.output.1).flatMap { $0 < restored.count ? restored[$0] : nil } ?? String(match.output.0)
+                }
             }
-            return text
+            for value in values { restored.append(filled(value)) }
+            return filled(text)
         }
+
+        private static var token: Regex<(Substring, Substring)> { /\x{E000}([0-9]+)\x{E001}/.matchingSemantics(.unicodeScalar) }
     }
 
     /// The text made safe, with `<!--` as written in its code where that opens no comment. It can: at the start of a line
@@ -288,30 +295,36 @@ enum Safeguards {
             .map { String($0.output.1) }
     }
 
-    /// The index of the character that closes the one at `open`, counting nested pairs.
-    private static func closing(_ characters: [Character], from open: Int, _ opener: Character, _ closer: Character) -> Int? {
-        var depth = 0
-        var index = open
+    /// For each `opener` in `characters`, the index of the character that closes it, counting nested pairs. Read once
+    /// for the whole text: looked for from each opener in turn, thousands left unclosed take minutes.
+    private static func closings(_ characters: [Character], _ opener: Character, _ closer: Character) -> [Int: Int] {
+        var found: [Int: Int] = [:]
+        var open: [Int] = []
+        var index = 0
         while index < characters.count {
             if characters[index] == "\\" {
                 index += 2
                 continue
             }
             if characters[index] == opener {
-                depth += 1
-            } else if characters[index] == closer {
-                depth -= 1
-                if depth == 0 { return index }
+                open.append(index)
+            } else if characters[index] == closer, let last = open.popLast() {
+                found[last] = index
             }
             index += 1
         }
-        return nil
+        return found
     }
+
+    private static let nesting = 32
 
     /// Markdown links, images, autolinks and the HTML tags that fetch or link.
     private static func links(
-        _ characters: [Character], _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
+        _ characters: [Character], depth: Int = 0, _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
     ) -> String {
+        // Nothing that reads well nests this far, and each level is a call: thousands deep, they overrun the stack.
+        // What is inside is left as text that can open no link, image or tag.
+        guard depth < nesting else { return String(characters).replacingOccurrences(of: "[", with: "&#91;").replacingOccurrences(of: "<", with: "&lt;") }
         var result = ""
         let stray = runLengths(characters)
         // A `!` that what was taken out has left right before a `[` would make an image of the link that follows.
@@ -324,6 +337,43 @@ enum Safeguards {
                 }
             }
             result += piece
+        }
+        let squares = closings(characters, "[", "]")
+        let rounds = closings(characters, "(", ")")
+        // Each of these reads on from where the last one stopped, so a text of `<` with no `>` is still read once.
+        var nextClose = 0
+        func close(from index: Int) -> Int? {
+            nextClose = max(nextClose, index)
+            while nextClose < characters.count, characters[nextClose] != ">" { nextClose += 1 }
+            return nextClose < characters.count ? nextClose : nil
+        }
+        var lastHref: (end: Int, at: Int?)?
+        func hasHref(from index: Int, to end: Int) -> Bool {
+            if lastHref?.end != end {
+                let at = (index..<max(index, end - 3)).last { String(characters[$0..<($0 + 4)]).lowercased() == "href" }
+                lastHref = (end, at)
+            }
+            return lastHref?.at.map { $0 > index } ?? false
+        }
+        /// Whether `tag` could have anything to say of what runs from the `<` at `index` to the `>` at `end`, told
+        /// without reading more of it than up to the next `<`.
+        func mayBeTag(_ index: Int, _ end: Int) -> Bool {
+            func isAlphanumeric(_ character: Character) -> Bool { character.isASCII && (character.isLetter || character.isNumber) }
+            var at = index + 1
+            guard at < end, characters[at].isASCII, characters[at].isLetter else { return false }
+            while at < end, isAlphanumeric(characters[at]) { at += 1 }
+            if at - index <= 7 {
+                switch String(characters[(index + 1)..<at]).lowercased() {
+                case "img", "image", "source", "video": return true
+                case "a": if hasHref(from: index, to: end) { return true }
+                default: break
+                }
+            }
+            // An autolink: a scheme, a colon, and no white space or `<` up to the `>`.
+            while at < end, isAlphanumeric(characters[at]) || "+.-".contains(characters[at]) { at += 1 }
+            guard at < end, characters[at] == ":" else { return false }
+            while at < end, !characters[at].isWhitespace, characters[at] != "<" { at += 1 }
+            return at >= end - 1
         }
         var index = 0
         while index < characters.count {
@@ -338,16 +388,16 @@ enum Safeguards {
                 result.append(characters[index + 1])
                 index += 2
             } else if character == "!", index + 1 < characters.count, characters[index + 1] == "[",
-                      let close = closing(characters, from: index + 1, "[", "]") {
+                      let close = squares[index + 1] {
                 // An image, inline or by reference. The alt text is made safe as well, since it may hold an image of
                 // its own.
-                let alt = closed(links(Array(characters[(index + 2)..<close]), policy, &masks, &report))
+                let alt = closed(links(Array(characters[(index + 2)..<close]), depth: depth + 1, policy, &masks, &report))
                 var address: String?
                 index = close + 1
-                if index < characters.count, characters[index] == "(", let end = closing(characters, from: index, "(", ")") {
+                if index < characters.count, characters[index] == "(", let end = rounds[index] {
                     address = destination(String(characters[(index + 1)..<end]))
                     index = end + 1
-                } else if index < characters.count, characters[index] == "[", let end = closing(characters, from: index, "[", "]") {
+                } else if index < characters.count, characters[index] == "[", let end = squares[index] {
                     index = end + 1
                 }
                 if let address, allowed(address, policy, &report) {
@@ -358,11 +408,11 @@ enum Safeguards {
                     report.images += 1
                     add(alt)
                 }
-            } else if character == "[", let close = closing(characters, from: index, "[", "]"),
+            } else if character == "[", let close = squares[index],
                       close + 1 < characters.count, characters[close + 1] == "(",
-                      let end = closing(characters, from: close + 1, "(", ")") {
+                      let end = rounds[close + 1] {
                 // What the label holds is made safe as well: `[![badge](…)](…)` is how an image is usually linked.
-                let label = closed(links(Array(characters[(index + 1)..<close]), policy, &masks, &report))
+                let label = closed(links(Array(characters[(index + 1)..<close]), depth: depth + 1, policy, &masks, &report))
                 let content = String(characters[(close + 2)..<end])
                 if !isHTTPS(destination(content)) {
                     report.links += 1
@@ -377,11 +427,11 @@ enum Safeguards {
                     add("[\(label)](" + masks.mask(content) + ")")
                     index = end + 1
                 }
-            } else if character == "<", let end = characters[index...].firstIndex(of: ">"),
+            } else if character == "<", let end = close(from: index), mayBeTag(index, end),
                       let replacement = tag(
                           String(characters[index...end]), between: result.unicodeScalars.last.map { Character($0) },
                           end + 1 < characters.count ? characters[end + 1] : nil,
-                          stray: stray, policy, &masks, &report
+                          stray: stray, depth: depth, policy, &masks, &report
                       ) {
                 add(replacement)
                 index = end + 1
@@ -430,7 +480,7 @@ enum Safeguards {
 
     /// What replaces an autolink or HTML tag, or nil to leave it as it is.
     private static func tag(
-        _ tag: String, between before: Character?, _ after: Character?, stray: Set<Int>, _ policy: SafeguardPolicy,
+        _ tag: String, between before: Character?, _ after: Character?, stray: Set<Int>, depth: Int, _ policy: SafeguardPolicy,
         _ masks: inout Masks, _ report: inout SafeguardReport
     ) -> String? {
         let inner = String(tag.dropFirst().dropLast())
@@ -456,7 +506,7 @@ enum Safeguards {
                 return masks.mask("<img src=\"\(source)\" alt=\"\(quoted)\"\(size)>")
             }
             report.images += 1
-            return closed(links(scalars(alt), policy, &masks, &report))
+            return closed(links(scalars(alt), depth: depth + 1, policy, &masks, &report))
         case "source", "video":
             // What a `<picture>` or a player loads beside its image. GitHub keeps both tags.
             report.images += 1
@@ -467,7 +517,12 @@ enum Safeguards {
             // Every one, since which of them GitHub takes isn't read here: `data-href` and text inside another
             // attribute's quotes look the same. One spread over lines is left to the passes below, as a link's
             // destination is.
-            if hrefs.allSatisfy(isHTTPS) { return tag.contains(where: \.isNewline) ? nil : masks.mask(tag) }
+            if hrefs.allSatisfy(isHTTPS) {
+                guard tag.contains(where: \.isNewline) else { return masks.mask(tag) }
+                // Left alone, it is read again from each `<a` inside it, so a long one is taken out instead: thousands
+                // of lines of them take minutes.
+                if tag.unicodeScalars.count <= 1000 { return nil }
+            }
             report.links += 1
             return ""
         default:

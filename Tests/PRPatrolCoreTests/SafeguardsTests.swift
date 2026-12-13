@@ -534,6 +534,52 @@ private let loadingTags = ["img", "image", "source", "video", "audio", "track", 
         #expect(PostingPlanner.plan(raw).findings.first?.placement == .skipped(.triagedOut))
     }
 
+    @Test func whatIsStoodInForComesBackBeforeACombiningMark() {
+        let made = CommentRenderer.safe("<http://e.test>\u{301} and `code`\u{301}", policy: strict).text
+        #expect(made == "`http://e.test`\u{301} and `code`\u{301}")
+    }
+
+    @Test(arguments: [
+        String(repeating: "word `code` ", count: 10_000),
+        "See `x\n" + String(repeating: "a\n", count: 20_000) + "` end.",
+        String(repeating: "[a ", count: 20_000),
+        String(repeating: "![a ", count: 20_000),
+        String(repeating: "<a ", count: 20_000),
+        String(repeating: "<a x ", count: 12_000) + ">",
+        String(repeating: "<a:b ", count: 12_000) + ">",
+        String(repeating: "<a href=https://o.test\n", count: 2_500) + ">",
+    ]) func longTextIsReadOnceAndNotOnceForEachThingInIt(text: String) {
+        // Each of these took from twelve seconds to minutes.
+        let time = ContinuousClock().measure { _ = CommentRenderer.safe(text, policy: strict) }
+        #expect(time < .seconds(6))
+    }
+
+    @Test func linksNestedThousandsDeepAreStillMadeSafe() {
+        // Each level was a call, and these overran the stack.
+        let links = String(repeating: "[", count: 3_000) + "a" + String(repeating: "](http://e.test)", count: 3_000)
+        let made = CommentRenderer.safe(links, policy: strict)
+        // What is left of the innermost ones is text, and its address is quoted as code.
+        let outsideCode = made.text.split(separator: "`", omittingEmptySubsequences: false).enumerated().filter { $0.offset.isMultiple(of: 2) }
+        #expect(made.report.links > 0 && !made.text.contains("[") && !outsideCode.contains { $0.element.contains("http://") })
+        let images = String(repeating: "![", count: 3_000) + "a" + String(repeating: "](https://evil.test/x.png)", count: 3_000)
+        #expect(RenderCheck.wouldLoad(in: CommentRenderer.safe(images, policy: strict).text, policy: strict).isEmpty)
+    }
+
+    @Test func aLongLinkTagOverManyLinesIsTakenOut() {
+        let tag = "<a href=https://o.test\n" + String(repeating: "title=x\n", count: 200) + ">"
+        let tally = SafeguardTally()
+        #expect(CommentRenderer.safe("See \(tag)this</a>.", policy: strict, tally: tally).text == "See this</a>.")
+        #expect(tally.report == SafeguardReport(links: 1))
+        #expect(CommentRenderer.safe("See <a href=https://o.test\ntitle=x>this</a>.", policy: strict).text.contains("<a href=https://o.test\ntitle=x>"))
+    }
+
+    @Test func aLessThanSignBeforeACombiningMarkOpensNoTag() {
+        // Neither GitHub nor a browser reads a tag there, so it stays as text and the link inside is quoted as any is.
+        #expect(CommentRenderer.safe("<\u{301}img src=http://evil.test/x.png>", policy: strict).text == "<\u{301}img src=`http://evil.test/x.png`>")
+        let block = CommentRenderer.safe("<div>\n<\u{301}img src=https://evil.test/x.png>", policy: strict).text
+        #expect(RenderCheck.wouldLoad(in: block, policy: strict).isEmpty)
+    }
+
     private let marker = Marker(runID: "r", findingID: "F1", fingerprint: "fp")
 
     @Test(arguments: [" ", "\n"]) func aBodyIsShortenedOutsideACodeSpan(separator: String) {
