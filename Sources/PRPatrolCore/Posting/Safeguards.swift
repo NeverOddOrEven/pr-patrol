@@ -118,8 +118,10 @@ public final class SafeguardTally {
 extension CommentRenderer {
     /// What a piece of agent text is for.
     public enum AgentTextKind: Sendable {
-        /// Markdown that GitHub renders.
+        /// Markdown that GitHub renders, from the start of a line.
         case prose
+        /// The same, going on from a line PR Patrol has begun, so its first line can open no block.
+        case continuation
         /// A block meant to be pasted into or read by an agent, shown in a fence. Code is left as written, but a mention
         /// in it would notify whoever it names when the block is rendered by anything else, so those are neutralised,
         /// whatever the policy says of mentions: in a fence GitHub notifies nobody anyway.
@@ -135,7 +137,8 @@ extension CommentRenderer {
     ///   `@`. Addresses (`a@b.com`) are left alone.
     /// - Only https links stay. Others, in Markdown or HTML, become their text.
     /// - An image stays only where the policy allows its domain. Others become their alt text.
-    /// - Code (fenced blocks and code spans) is left as written, except as `agentBlock` says.
+    /// - Code, as GitHub's parser reads it, is left as written, except as `agentBlock` says. A code block left open is
+    ///   closed.
     ///
     /// Pure. The report carries the counts, so a caller with several pieces can sum them or pass a `tally`.
     public static func safe(
@@ -144,8 +147,8 @@ extension CommentRenderer {
         var report = SafeguardReport()
         let result: String
         switch kind {
-        case .prose:
-            result = Safeguards.prose(clean(text), policy, &report)
+        case .prose, .continuation:
+            result = Safeguards.settled(clean(text), continuing: kind == .continuation, policy, &report)
         case .agentBlock:
             result = Safeguards.mentions(text.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), &report)
         }
@@ -174,26 +177,58 @@ enum Safeguards {
         }
     }
 
-    static func prose(_ text: String, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
-        let lines = text.components(separatedBy: "\n")
-        let code = fencedLines(lines)
+    /// `prose` over its own result until that stops changing: taking something out, or quoting a link, can change which
+    /// backticks pair, and so what is code.
+    static func settled(_ text: String, continuing: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
+        var text = text
+        for _ in 0..<4 {
+            let made = prose(text, continuing: continuing, policy, &report)
+            if made == text { break }
+            text = made
+        }
+        return text
+    }
+
+    private static func prose(_ text: String, continuing: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
+        // The parser ends a line at a lone carriage return too.
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+        let code = GitHubMarkdown.code(in: lines, continuing: continuing)
+        var masks = Masks()
         var result: [String] = []
         var paragraph: [String] = []
         for (index, line) in lines.enumerated() {
-            if code.contains(index) || line.allSatisfy(\.isWhitespace) {
-                if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &report)) }
+            if code.blockLines.contains(index) || line.allSatisfy(\.isWhitespace) {
+                if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &masks, &report)) }
                 paragraph = []
                 result.append(line)
-            } else if let destination = referenceDefinition(line), !isHTTPS(destination) {
+            } else if code.spans[index] == nil, let destination = referenceDefinition(line), !isHTTPS(destination) {
                 // Left out, and the lines around it stay one paragraph. An https one is an ordinary line of its
                 // paragraph: kept apart it would split an image written around it.
                 report.links += 1
             } else {
-                paragraph.append(line)
+                paragraph.append(masking(code.spans[index] ?? [], in: line, &masks))
             }
         }
-        if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &report)) }
-        return result.joined(separator: "\n")
+        if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &masks, &report)) }
+        let made = masks.restore(result.joined(separator: "\n"))
+        return GitHubMarkdown.openFence(in: made, continuing: continuing).map { "\(made)\n\($0)" } ?? made
+    }
+
+    private static func masking(_ spans: [Range<Int>], in line: String, _ masks: inout Masks) -> String {
+        guard !spans.isEmpty else { return line }
+        let scalars = Array(line.unicodeScalars)
+        var result = String.UnicodeScalarView()
+        var from = 0
+        for span in spans where span.lowerBound >= from {
+            var code = String.UnicodeScalarView()
+            code.append(contentsOf: scalars[span])
+            result.append(contentsOf: scalars[from..<span.lowerBound])
+            result.append(contentsOf: masks.mask(String(code)).unicodeScalars)
+            from = span.upperBound
+        }
+        result.append(contentsOf: scalars[from...])
+        return String(result)
     }
 
     /// Every mention outside what a caller has masked: an `@` that isn't the end of an address, followed by a login.
@@ -211,48 +246,17 @@ enum Safeguards {
         return result
     }
 
-    // MARK: Fences
-
-    private static func fence(_ line: String) -> (character: Character, length: Int, rest: Substring)? {
-        let trimmed = line.drop { $0 == " " }
-        guard line.count - trimmed.count <= 3, let first = trimmed.first, first == "`" || first == "~" else { return nil }
-        let run = trimmed.prefix { $0 == first }
-        guard run.count >= 3 else { return nil }
-        return (first, run.count, trimmed.dropFirst(run.count))
-    }
-
-    /// Lines of fenced blocks, fences included. A fence that is never closed holds nothing: what follows is treated as
-    /// prose, which can only neutralise more.
-    private static func fencedLines(_ lines: [String]) -> Set<Int> {
-        var inside: Set<Int> = []
-        var open: (index: Int, character: Character, length: Int)?
-        for (index, line) in lines.enumerated() {
-            guard let found = fence(line) else { continue }
-            if let current = open {
-                if found.character == current.character, found.length >= current.length, found.rest.allSatisfy({ $0 == " " }) {
-                    inside.formUnion(current.index...index)
-                    open = nil
-                }
-            } else if found.character == "~" || !found.rest.contains("`") {
-                open = (index, found.character, found.length)
-            }
-        }
-        return inside
-    }
-
     // MARK: One paragraph of prose
 
-    /// Lines with no blank line or fenced block between them, made safe as one text: GitHub reads a link, an image or a
+    /// Lines with no blank line or code block between them, made safe as one text: GitHub reads a link, an image or a
     /// tag that is spread over them as one.
-    private static func paragraph(_ lines: [String], _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
-        var masks = Masks()
-        // Code spans are still found a line at a time. One taken to run over several lines would hide them from the
-        // passes below wherever GitHub breaks those lines apart, at a heading or a list item.
-        var text = lines.map { maskCodeSpans(Array($0), &masks) }.joined(separator: "\n")
-        text = links(Array(text), policy, &masks, &report)
+    private static func paragraph(
+        _ lines: [String], _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
+    ) -> String {
+        var text = links(Array(lines.joined(separator: "\n")), policy, &masks, &report)
         text = bareLinks(text, &masks, &report)
         if !policy.mentions { text = mentions(text, &report) }
-        return masks.restore(text)
+        return text
     }
 
     private static func isHTTPS(_ destination: String) -> Bool {
@@ -264,52 +268,6 @@ enum Safeguards {
     private static func referenceDefinition(_ line: String) -> String? {
         line.firstMatch(of: /^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*<?([^\s>]+)>?[ \t]*(?:"[^"]*"|'[^']*'|\([^)]*\))?[ \t]*$/)
             .map { String($0.output.1) }
-    }
-
-    private static func maskCodeSpans(_ characters: [Character], _ masks: inout Masks) -> String {
-        var result = ""
-        var index = 0
-        while index < characters.count {
-            let character = characters[index]
-            if character == "\\", index + 1 < characters.count {
-                result.append(character)
-                result.append(characters[index + 1])
-                index += 2
-            } else if character == "`" {
-                let length = run(characters, at: index)
-                var search = index + length
-                var end: Int?
-                while search < characters.count {
-                    if characters[search] == "`" {
-                        let closing = run(characters, at: search)
-                        if closing == length {
-                            end = search
-                            break
-                        }
-                        search += closing
-                    } else {
-                        search += 1
-                    }
-                }
-                if let end {
-                    result += masks.mask(String(characters[index..<(end + length)]))
-                    index = end + length
-                } else {
-                    result += String(repeating: "`", count: length)
-                    index += length
-                }
-            } else {
-                result.append(character)
-                index += 1
-            }
-        }
-        return result
-    }
-
-    private static func run(_ characters: [Character], at start: Int) -> Int {
-        var length = 0
-        while start + length < characters.count, characters[start + length] == characters[start] { length += 1 }
-        return length
     }
 
     /// The index of the character that closes the one at `open`, counting nested pairs.
@@ -337,6 +295,7 @@ enum Safeguards {
         _ characters: [Character], _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
     ) -> String {
         var result = ""
+        let stray = runLengths(characters)
         // A `!` that what was taken out has left right before a `[` would make an image of the link that follows.
         // Escaped, it reads the same and the link stays a link.
         func add(_ piece: String) {
@@ -394,7 +353,10 @@ enum Safeguards {
                     index = end + 1
                 }
             } else if character == "<", let end = characters[index...].firstIndex(of: ">"),
-                      let replacement = tag(String(characters[index...end]), policy, &masks, &report) {
+                      let replacement = tag(
+                          String(characters[index...end]), between: result.last, end + 1 < characters.count ? characters[end + 1] : nil,
+                          stray: stray, policy, &masks, &report
+                      ) {
                 add(replacement)
                 index = end + 1
             } else if character == "[", index > 0, characters[index - 1] == "!" {
@@ -442,17 +404,19 @@ enum Safeguards {
 
     /// What replaces an autolink or HTML tag, or nil to leave it as it is.
     private static func tag(
-        _ tag: String, _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
+        _ tag: String, between before: Character?, _ after: Character?, stray: Set<Int>, _ policy: SafeguardPolicy,
+        _ masks: inout Masks, _ report: inout SafeguardReport
     ) -> String? {
         let inner = String(tag.dropFirst().dropLast())
         if inner.firstMatch(of: /^[A-Za-z][A-Za-z0-9+.\-]*:[^\s<>]*$/) != nil {
             if isHTTPS(inner) { return masks.mask(tag) }
             report.links += 1
-            return masks.mask("`" + inner.replacingOccurrences(of: "`", with: "'") + "`")
+            return quoted(inner, between: before, after, stray: stray, &masks)
         }
         guard let name = inner.firstMatch(of: /^([A-Za-z][A-Za-z0-9]*)(?:\s|\/|$)/)?.output.1.lowercased() else { return nil }
         switch name {
-        case "img":
+        // An HTML parser reads `<image>` as `<img>`.
+        case "img", "image":
             let alt = attribute("alt", in: inner) ?? ""
             if let source = attribute("src", in: inner), allowed(source, policy, &report) {
                 // Written again from what was read, so GitHub can't take another address from the tag than the one
@@ -493,12 +457,30 @@ enum Safeguards {
         return nil
     }
 
+    /// The lengths of the runs of backticks in `characters`. With code masked, these are the ones that open none.
+    private static func runLengths(_ characters: [Character]) -> Set<Int> {
+        Set(characters.split { $0 != "`" }.map(\.count))
+    }
+
+    /// A link as code, which reads the same and isn't one. Its backticks are kept apart from a backtick or code beside
+    /// it, which they would run into, and are as many as no stray run has, which would pair with them.
+    private static func quoted(
+        _ link: String, between before: Character?, _ after: Character?, stray: Set<Int>, _ masks: inout Masks
+    ) -> String {
+        var length = 1
+        while stray.contains(length) { length += 1 }
+        let fence = String(repeating: "`", count: length)
+        let code = masks.mask(fence + link.replacingOccurrences(of: "`", with: "'") + fence)
+        return (before == "`" || before == "\u{E001}" ? " " : "") + code + (after == "`" || after == "\u{E000}" ? " " : "")
+    }
+
     /// Links GitHub makes of plain text: a scheme and `//`, `www.`, and `mailto:`. Those that aren't https are quoted as
     /// code, which reads the same and isn't a link; https ones are left alone, and kept from the passes after this.
     private static func bareLinks(_ text: String, _ masks: inout Masks, _ report: inout SafeguardReport) -> String {
         let pattern = "(?<![A-Za-z0-9])((?:[A-Za-z][A-Za-z0-9+.\\-]*://|www\\.|mailto:|xmpp:)[^\\s<>\\x{E000}\\x{E001}]+)"
         guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
         var result = text
+        let stray = runLengths(Array(text))
         let matches = expression.matches(in: text, range: NSRange(text.startIndex..., in: text))
         for match in matches.reversed() {
             guard let range = Range(match.range(at: 1), in: result) else { continue }
@@ -513,7 +495,9 @@ enum Safeguards {
                 result.replaceSubrange(range, with: masks.mask(link) + trailing)
             } else {
                 report.links += 1
-                result.replaceSubrange(range, with: masks.mask("`" + link.replacingOccurrences(of: "`", with: "'") + "`") + trailing)
+                let before = range.lowerBound > result.startIndex ? result[result.index(before: range.lowerBound)] : nil
+                let after = trailing.first ?? (range.upperBound < result.endIndex ? result[range.upperBound] : nil)
+                result.replaceSubrange(range, with: quoted(link, between: before, after, stray: stray, &masks) + trailing)
             }
         }
         return result

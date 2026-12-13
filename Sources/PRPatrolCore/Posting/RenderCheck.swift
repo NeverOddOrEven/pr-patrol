@@ -1,5 +1,4 @@
 import cmark_gfm
-import cmark_gfm_extensions
 import Foundation
 
 /// Reads a finished comment with the parser GitHub's renderer is built on, and says what it may load from outside
@@ -12,7 +11,7 @@ enum RenderCheck {
         func note(_ what: String) {
             if !found.contains(what) { found.append(what) }
         }
-        walk(body) { node in
+        GitHubMarkdown.walk(body) { node in
             switch cmark_node_get_type(node) {
             case CMARK_NODE_IMAGE:
                 // Entities and escapes are already decoded. An image with no address loads nothing.
@@ -30,26 +29,6 @@ enum RenderCheck {
             }
         }
         return found
-    }
-
-    private static func walk(_ markdown: String, _ visit: (UnsafeMutablePointer<cmark_node>) -> Void) {
-        cmark_gfm_core_extensions_ensure_registered()
-        // GitHub renders footnotes, and fetches an image in one straight from where it is.
-        let parser = cmark_parser_new(CMARK_OPT_FOOTNOTES)
-        defer { cmark_parser_free(parser) }
-        for name in ["table", "autolink", "strikethrough", "tasklist"] {
-            cmark_parser_attach_syntax_extension(parser, cmark_find_syntax_extension(name))
-        }
-        cmark_parser_feed(parser, markdown, markdown.utf8.count)
-        let document = cmark_parser_finish(parser)
-        defer { cmark_node_free(document) }
-        let iterator = cmark_iter_new(document)
-        defer { cmark_iter_free(iterator) }
-        while cmark_iter_next(iterator) != CMARK_EVENT_DONE {
-            if cmark_iter_get_event_type(iterator) == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iterator) {
-                visit(node)
-            }
-        }
     }
 
     /// Raw HTML is read as text, not parsed: a tag one block leaves open can be closed by what follows it. An HTML

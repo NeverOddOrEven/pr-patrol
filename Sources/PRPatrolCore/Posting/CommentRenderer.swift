@@ -36,7 +36,11 @@ public enum CommentRenderer {
 
     /// Agent text can't be allowed to carry a marker PR Patrol would later believe. Only `safe` calls it.
     static func clean(_ text: String) -> String {
-        text.replacingOccurrences(of: "<!--", with: "&lt;!--").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = text.replacingOccurrences(of: "<!--", with: "&lt;!--")
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Indented this far, the first line begins a code block.
+        let indentation = String(text.prefix { $0.isWhitespace }.reversed().prefix { $0 == " " || $0 == "\t" }.reversed())
+        return !trimmed.isEmpty && (indentation.contains("\t") || indentation.count >= 4) ? indentation + trimmed : trimmed
     }
 
     private static func headline(_ finding: ReviewFinding, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> String {
@@ -75,7 +79,15 @@ public enum CommentRenderer {
     private static func sections(_ finding: ReviewFinding, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> [String] {
         [("Problem", finding.problem), ("Consequence", finding.consequence), ("Recommendation", finding.recommendation)]
             .filter { !$0.1.isEmpty }
-            .map { "**\($0.0):** \(safe($0.1, policy: policy, tally: tally).text)" }
+            .map { "**\($0.0):**" + following($0.1, policy, tally) }
+    }
+
+    /// `text` made safe, as what follows a label: after a space, or on lines of its own where it begins with what a
+    /// label on the same line would break, as a code block. Empty where nothing is left.
+    private static func following(_ text: String, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> String {
+        let ownLine = GitHubMarkdown.beginsBlock(clean(text))
+        let made = safe(text, as: ownLine ? .prose : .continuation, policy: policy, tally: tally).text
+        return made.isEmpty ? "" : (ownLine ? "\n\n" : " ") + made
     }
 
     /// - Parameter applicable: Whether GitHub could apply the suggestion to the commented lines.
@@ -112,7 +124,7 @@ public enum CommentRenderer {
         sha: String, evidence: String, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
     ) -> String {
         let body = capped(
-            "✅ Fixed in \(shortSHA(sha)): \(safe(evidence, policy: policy, tally: tally).text)",
+            "✅ Fixed in \(shortSHA(sha)):" + following(evidence, policy, tally),
             tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
         )
         return checked(body, policy, tally)
@@ -131,9 +143,9 @@ public enum CommentRenderer {
     public static func laterReply(
         number: Int, evidence: String, footer: String?, marker: Marker, policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
     ) -> String {
-        let evidence = safe(evidence, policy: policy, tally: tally).text
+        let evidence = following(evidence, policy, tally)
         let body = capped(
-            "↗ Addressed in #\(number), which is stacked on this\(evidence.isEmpty ? "." : ": \(evidence)")\n\n"
+            "↗ Addressed in #\(number), which is stacked on this\(evidence.isEmpty ? "." : ":\(evidence)")\n\n"
                 + "Left open: the fix isn't on this branch, and matters only if this pull request merges without #\(number).",
             tail: [footer, marker.text].compactMap { $0 }.joined(separator: "\n")
         )
@@ -146,8 +158,7 @@ public enum CommentRenderer {
     ) -> String {
         let status = claim.status == .partial ? "Partly found in the code" : "Not found in the code"
         var parts = ["**\(status):** \(oneLine(claim.claim, policy, tally))"]
-        let evidence = safe(claim.evidence, policy: policy, tally: tally).text
-        parts.append("*Claimed in \(source(claim.source, policy, tally)).*" + (evidence.isEmpty ? "" : " \(evidence)"))
+        parts.append("*Claimed in \(source(claim.source, policy, tally)).*" + following(claim.evidence, policy, tally))
         return capped(parts.joined(separator: "\n\n"), tail: marker.text, limit: bodyLimit / 3)
     }
 
@@ -179,7 +190,7 @@ public enum CommentRenderer {
 
     private static func oneLine(_ text: String, _ policy: SafeguardPolicy, _ tally: SafeguardTally?) -> String {
         // Joined first, so that the safeguards read the line GitHub will: an image split over two lines is one here.
-        safe(text.split(whereSeparator: \.isNewline).joined(separator: " "), policy: policy, tally: tally).text
+        safe(text.split(whereSeparator: \.isNewline).joined(separator: " "), as: .continuation, policy: policy, tally: tally).text
     }
 
     /// "the description", or "commit `abc1234`". The agent wrote it, so anything else is quoted as plain text.

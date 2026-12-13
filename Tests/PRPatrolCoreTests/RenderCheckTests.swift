@@ -24,8 +24,8 @@ private struct Measured: Decodable, Sendable, CustomTestStringConvertible {
 
 private let allowing = SafeguardPolicy(imageDomains: ["ok.test"])
 
-/// The safeguards take the second line for code and leave it. GitHub pairs its first backtick with the one above.
-let missedByTheSafeguards = "a ` stray\n`![x](https://evil.test/a.png)`"
+/// The safeguards leave `<input>` alone, and as an image button it names an address.
+let missedByTheSafeguards = "<input type=\"image\" src=\"https://evil.test/a.png\">"
 
 @Suite struct RenderCheckTests {
     private func hits(_ body: String, _ policy: SafeguardPolicy = allowing) -> [String] {

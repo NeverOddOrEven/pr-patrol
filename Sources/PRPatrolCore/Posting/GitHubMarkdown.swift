@@ -1,0 +1,137 @@
+import cmark_gfm
+import cmark_gfm_extensions
+import Foundation
+
+/// The parser GitHub's renderer is built on (swift-cmark), set to read what GitHub reads.
+///
+/// `continuing` is for a text that goes on from a line already begun, so its first line can open no block.
+enum GitHubMarkdown {
+    /// Visits each node of `markdown`'s tree.
+    static func walk(_ markdown: String, _ visit: (UnsafeMutablePointer<cmark_node>) -> Void) {
+        cmark_gfm_core_extensions_ensure_registered()
+        // GitHub renders footnotes, and fetches an image in one straight from where it is.
+        let parser = cmark_parser_new(CMARK_OPT_FOOTNOTES)
+        defer { cmark_parser_free(parser) }
+        for name in ["table", "autolink", "strikethrough", "tasklist"] {
+            cmark_parser_attach_syntax_extension(parser, cmark_find_syntax_extension(name))
+        }
+        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        let document = cmark_parser_finish(parser)
+        defer { cmark_node_free(document) }
+        let iterator = cmark_iter_new(document)
+        defer { cmark_iter_free(iterator) }
+        while cmark_iter_next(iterator) != CMARK_EVENT_DONE {
+            if cmark_iter_get_event_type(iterator) == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iterator) {
+                visit(node)
+            }
+        }
+    }
+
+    /// What of a text is code: the lines of its code blocks, fences included, and the stretches of its other lines that
+    /// its code spans cover, backticks included, counted in unicode scalars and in order.
+    struct Code {
+        var blockLines: Set<Int> = []
+        var spans: [Int: [Range<Int>]] = [:]
+    }
+
+    static func code(in lines: [String], continuing: Bool) -> Code {
+        let begun = continuing ? "x " : ""
+        var code = Code()
+        walk(begun + lines.joined(separator: "\n")) { node in
+            guard cmark_node_get_type(node) == CMARK_NODE_CODE_BLOCK else { return }
+            var block = block(node)
+            if let fence = block.fence, block.last + 1 < lines.count, closes(lines[block.last + 1], fence) {
+                block.last += 1
+            }
+            code.blockLines.formUnion(block.first...block.last)
+        }
+
+        // The parser's columns leave out quote markers, indentation and escaped pipes, so a span can't be found by them.
+        // Each run of backticks is numbered instead: a span's text then begins with the number of the run that opens it.
+        var runs: [(line: Int, range: Range<Int>, escaped: Bool)] = []
+        var numbered = lines
+        for (line, text) in lines.enumerated() where !code.blockLines.contains(line) {
+            let scalars = Array(text.unicodeScalars)
+            var copy = String.UnicodeScalarView()
+            var index = 0
+            while index < scalars.count {
+                let start = index
+                while index < scalars.count, scalars[index] == "`" { index += 1 }
+                if index > start {
+                    copy.append(contentsOf: scalars[start..<index])
+                    copy.append(contentsOf: "\u{E002}\(runs.count)\u{E003}".unicodeScalars)
+                    // A backslash outside code takes the first backtick for itself.
+                    let escaped = !scalars[..<start].reversed().prefix { $0 == "\\" }.count.isMultiple(of: 2)
+                    runs.append((line, start..<index, escaped))
+                } else {
+                    copy.append(scalars[index] == "\u{E002}" ? "?" : scalars[index])
+                    index += 1
+                }
+            }
+            numbered[line] = String(copy)
+        }
+        walk(begun + numbered.joined(separator: "\n")) { node in
+            guard cmark_node_get_type(node) == CMARK_NODE_CODE, let literal = cmark_node_get_literal(node),
+                  let match = String(cString: literal).firstMatch(of: /\x{E002}([0-9]+)\x{E003}/),
+                  let number = Int(match.output.1), number < runs.count
+            else { return }
+            let opener = runs[number]
+            let from = opener.range.lowerBound + (opener.escaped ? 1 : 0)
+            guard let closer = runs[(number + 1)...].first(where: { $0.range.count == opener.range.upperBound - from }) else { return }
+            for line in opener.line...closer.line {
+                let start = line == opener.line ? from : 0
+                let end = line == closer.line ? closer.range.upperBound : lines[line].unicodeScalars.count
+                code.spans[line, default: []].append(start..<end)
+            }
+        }
+        // Footnotes are visited last, wherever they are written.
+        code.spans = code.spans.mapValues { $0.sorted { $0.lowerBound < $1.lowerBound } }
+        return code
+    }
+
+    /// The fence that closes `text`'s last code block, where it was left open and would take in whatever is written
+    /// after it.
+    static func openFence(in text: String, continuing: Bool) -> String? {
+        let lines = text.components(separatedBy: "\n").count
+        var fence: String?
+        walk((continuing ? "x " : "") + text) { node in
+            // One inside a quote or a list ends where that does.
+            guard cmark_node_get_type(node) == CMARK_NODE_CODE_BLOCK, let parent = cmark_node_parent(node),
+                  cmark_node_get_type(parent) == CMARK_NODE_DOCUMENT
+            else { return }
+            let block = block(node)
+            if block.last + 1 >= lines { fence = block.fence }
+        }
+        return fence
+    }
+
+    private static func closes(_ line: String, _ fence: String) -> Bool {
+        let line = line.drop { " \t>".contains($0) }
+        return line.hasPrefix(fence) && line.drop { $0 == fence.first }.allSatisfy(\.isWhitespace)
+    }
+
+    /// A code block's first line, the last one it holds text of (a closing fence is after it), and its fence if it has
+    /// one. Counted from what it holds: the parser's end line can take in the line after a block that was cut off.
+    private static func block(_ node: UnsafeMutablePointer<cmark_node>) -> (first: Int, last: Int, fence: String?) {
+        let first = Int(cmark_node_get_start_line(node)) - 1
+        let held = cmark_node_get_literal(node).map { String(cString: $0).utf8.count { $0 == UInt8(ascii: "\n") } } ?? 0
+        var length: Int32 = 0
+        var offset: Int32 = 0
+        var character: CChar = 0
+        guard cmark_node_get_fenced(node, &length, &offset, &character) == 1 else { return (first, first + max(held, 1) - 1, nil) }
+        let fence = String(repeating: Character(UnicodeScalar(UInt8(bitPattern: character))), count: Int(length))
+        return (first, first + held, fence)
+    }
+
+    /// Whether `text` opens with what only the start of a line can: code, a list, a quote, a heading or a table. Raw
+    /// HTML reads well enough without.
+    static func beginsBlock(_ text: String) -> Bool {
+        var first: cmark_node_type?
+        walk(text) { node in
+            if first == nil, let parent = cmark_node_parent(node), cmark_node_get_type(parent) == CMARK_NODE_DOCUMENT {
+                first = cmark_node_get_type(node)
+            }
+        }
+        return first.map { $0 != CMARK_NODE_PARAGRAPH && $0 != CMARK_NODE_HTML_BLOCK } ?? false
+    }
+}

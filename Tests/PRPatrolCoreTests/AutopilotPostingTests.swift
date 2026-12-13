@@ -77,11 +77,11 @@ import Testing
     }
 
     /// An automatic review, one of whose findings would load an image from `evil.test`.
-    private func reviewThatWouldLoad(_ world: World, _ trigger: RunTrigger = .autopilot) async throws -> FindingsSnapshot {
+    private func reviewThatWouldLoad(
+        _ world: World, _ trigger: RunTrigger = .autopilot, problem: String = missedByTheSafeguards
+    ) async throws -> FindingsSnapshot {
         let snapshot = try await world.review(trigger)
-        try await world.found(snapshot.runID, [
-            finding("F1", confidence: nil), finding("F2", confidence: nil, problem: missedByTheSafeguards),
-        ])
+        try await world.found(snapshot.runID, [finding("F1", confidence: nil), finding("F2", confidence: nil, problem: problem)])
         return snapshot
     }
 
@@ -123,7 +123,7 @@ import Testing
     @Test func anImageFromADomainTheUserAllowsHoldsNothing() async throws {
         let world = try await World()
         try await world.run.config.update { $0.review.imageDomains = ["evil.test"] }
-        let snapshot = try await reviewThatWouldLoad(world)
+        let snapshot = try await reviewThatWouldLoad(world, problem: "![x](https://evil.test/a.png)")
         guard case .posted = await world.posting.automatic(snapshot) else {
             Issue.record("held")
             return
@@ -150,14 +150,13 @@ import Testing
 
     @Test func aHeldReviewTriedAgainIsReadAgain() async throws {
         let world = try await World()
-        try await world.run.config.update { $0.review.imageDomains = ["evil.test"] }
         await world.run.github.set(pendingReview: 77)
-        let snapshot = try await reviewThatWouldLoad(world)
+        let snapshot = try await reviewThatWouldLoad(world, problem: "Plain.")
         _ = await world.posting.automatic(snapshot)
         #expect(try await world.rows().first?.reason == .pendingReview)
 
-        // The domain is taken off the list while it waits.
-        try await world.run.config.update { $0.review.imageDomains = [] }
+        // What would be posted changes while it waits.
+        try await world.found(snapshot.runID, [finding("F1", confidence: nil, problem: missedByTheSafeguards)])
         await world.run.github.set(pendingReview: nil)
         let report = await world.retries.afterPoll()
         #expect(report.posted.isEmpty && report.nowWaiting.map(\.label) == ["it may load from elsewhere (evil.test)"])

@@ -32,9 +32,9 @@ private let strict = SafeguardPolicy(mentions: false)
         #expect(result.report.mentions == 1)
     }
 
-    @Test func aFenceThatIsNeverClosedHoldsNothing() {
-        let result = safe("```\n@octocat\nstill going")
-        #expect(result.text == "```\n@\(zws)octocat\nstill going")
+    @Test func aFenceThatIsNeverClosedIsCodeToItsEndAndIsClosed() {
+        #expect(safe("```\n@octocat\nstill going") == SafeText(text: "```\n@octocat\nstill going\n```", report: SafeguardReport()))
+        #expect(safe("x\n\n~~~~\n<img src=\"https://example.com/a.png\">").text == "x\n\n~~~~\n<img src=\"https://example.com/a.png\">\n~~~~")
     }
 
     @Test func aLongerFenceIsNotClosedByAShorterOne() {
@@ -276,6 +276,120 @@ private let strict = SafeguardPolicy(mentions: false)
         #expect(safe("Wow![unclosed and \\![alt](https://example.com/p.png)").text == "Wow![unclosed and \\![alt](https://example.com/p.png)")
         let once = safe("!![](x)[alt](https://example.com/p.png)")
         #expect(safe(once.text) == SafeText(text: once.text, report: SafeguardReport()))
+    }
+}
+
+/// Every tag the render check looks for.
+private let loadingTags = ["img", "image", "source", "video", "audio", "track", "picture", "embed", "object", "iframe", "input"]
+    .map { "<\($0) src=\"https://evil.test/a\">" }.joined(separator: " ")
+
+@Suite struct SafeguardsCodeTests {
+    private func safe(_ text: String) -> SafeText { CommentRenderer.safe(text, policy: strict) }
+    private func wouldLoad(_ text: String) -> [String] { RenderCheck.wouldLoad(in: text, policy: strict) }
+
+    @Test(arguments: [
+        "a `§` b", "a ``§`` b", "a ``x ` §`` b", "a \\``§` b", "`a` then `§` then `b`", "é ☃ `§` 🙂", "a `x\n§` b", "a `x\r\n§` b",
+        "```\n§\n```", "~~~html\n§\n~~~", "````\n```\n§\n```\n````", "Text:\n\n    §", "    §", "\t§", "\n\n    §\n\n    §",
+        "- item\n\n    ```\n    §\n    ```", "10. item\n\n        §", "- ```\n  §\n  ```", "> ```\n> §\n> ```", ">     §",
+        "> a `x\n> §` b", "- a `x\n  §` b", "| a |\n|---|\n| `§` |", "| a | b |\n|---|---|\n| x \\| `y` | \\| `§` |", "# h `§`",
+        "term `§`\n===", "[`§`](https://ok.example/x)", "**`§`**", "text[^1]\n\n[^1]: note `§`", "`§` and `http://x.test` @octocat `@dev`",
+    ])
+    func aTagInCodeIsPostedAsWritten(shape: String) {
+        let text = shape.replacingOccurrences(of: "§", with: loadingTags)
+        let result = safe(text.replacingOccurrences(of: "@octocat", with: "octocat"))
+        let expected = text.replacingOccurrences(of: "@octocat", with: "octocat").replacingOccurrences(of: "\r\n", with: "\n")
+        #expect(result.text == expected.trimmingCharacters(in: .newlines))
+        #expect(result.report.isEmpty)
+        #expect(wouldLoad(result.text).isEmpty)
+    }
+
+    /// Each of these only looks like code, or has code beside the tag.
+    @Test(arguments: [
+        "\\`§\\`", "`§", "``§`", "a `x\n\n§` b", "a `x\n# h\n§` b", "- `a\n- §` b", "a ` stray\n`§`", "<a title=\"`\">x</a> § `",
+        "```\ncode\n```\n§", "> ```\n> code\n> ```\n§", "> ```\n> code\n§", "- ```\n  code\n  ```\n§", "    code\n§", "    code\n\n§",
+        "`code` § `code`", "| a | b |\n|---|---|\n| ` | § ` |", "> quote\n\n    ```\n\n§",
+    ])
+    func aTagThatOnlyLooksLikeCodeIsStillTakenOut(shape: String) {
+        let result = safe(shape.replacingOccurrences(of: "§", with: "<img src=\"https://evil.test/z.png\" alt=\"gone\">"))
+        #expect(!result.text.contains("evil.test"), "\(result.text)")
+        #expect(result.report.images == 1)
+        #expect(wouldLoad(result.text).isEmpty)
+    }
+
+    @Test func aLineHoldingCodeIsNotDroppedAsADefinition() {
+        let text = "a `x\n[y`]: not a definition"
+        #expect(safe(text) == SafeText(text: text, report: SafeguardReport()))
+    }
+
+    @Test func aLineThatOnlyStartsLikeAClosingFenceIsNotCode() {
+        let result = safe("- ```\n\n```@octocat`")
+        #expect(result.text == "- ```\n\n```@\(zws)octocat`")
+    }
+
+    /// Taking the link out leaves the backticks on each side of it as one run, which no longer closes the span.
+    @Test func whatStopsBeingCodeWhenSomethingIsTakenOutIsMadeSafeToo() {
+        let result = safe("`![a](https://evil.test/a.png)`<a href=\"http://evil.test\">`")
+        #expect(wouldLoad(result.text).isEmpty)
+        #expect(!result.text.contains("evil.test/a.png"), "\(result.text)")
+    }
+
+    @Test func aStrayBacktickDoesNotPairWithTheOnesThatQuoteALink() {
+        #expect(safe("a ` and http://x.test here").text == "a ` and ``http://x.test`` here")
+    }
+
+    @Test func aLinkQuotedBesideCodeDoesNotRunIntoIt() {
+        #expect(safe("`a`http://x.test").text == "`a` `http://x.test`")
+        #expect(safe("<ftp://x.test>`b`").text == "`ftp://x.test` `b`")
+    }
+
+    @Test func anImageTagIsTreatedAsAnImgTag() {
+        #expect(safe("See <image src=\"https://evil.test/a.png\" alt=\"chart\"> here").text == "See chart here")
+        let allowed = CommentRenderer.safe("<IMAGE src=\"https://ok.test/a.png\">", policy: SafeguardPolicy(imageDomains: ["ok.test"]))
+        #expect(allowed == SafeText(text: "<img src=\"https://ok.test/a.png\" alt=\"\">", report: SafeguardReport()))
+    }
+
+    private let marker = Marker(runID: "r", findingID: "F1", fingerprint: "fp")
+
+    private func comment(_ problem: String, _ consequence: String = "", title: String = "T") -> String {
+        let finding = ReviewFinding(
+            id: "F1", path: "a.swift", line: 1, quote: "q", severity: .high, finding: title, problem: problem, consequence: consequence
+        )
+        return CommentRenderer.inline(finding, applicable: false, footer: nil, marker: marker)
+    }
+
+    @Test(arguments: ["```\nT\n```", "    §", "> `§`", "- `§`", "# `§`"])
+    func textThatBeginsWithABlockStartsOnItsOwnLine(shape: String) {
+        let text = shape.replacingOccurrences(of: "§", with: loadingTags)
+        let body = comment(text, text)
+        #expect(body.contains("**Problem:**\n\n\(text)\n\n**Consequence:**\n\n\(text)"))
+        #expect(wouldLoad(body).isEmpty)
+        let replies = [
+            CommentRenderer.fixedReply(sha: "abc1234", evidence: text, footer: nil, marker: marker),
+            CommentRenderer.laterReply(number: 2, evidence: text, footer: nil, marker: marker),
+            CommentRenderer.mismatch(BriefClaim(id: "C1", claim: "c", status: .notFound, evidence: text), marker: marker),
+        ]
+        for reply in replies {
+            #expect(reply.contains("\n\n\(text)"))
+            #expect(wouldLoad(reply).isEmpty)
+        }
+    }
+
+    @Test func otherTextStaysOnTheLabelsLine() {
+        #expect(comment("Plain `<input>`.\n\n```\n<input>\n```").contains("**Problem:** Plain `<input>`.\n\n```\n<input>\n```"))
+        #expect(comment("  Plain.  ").contains("**Problem:** Plain."))
+        #expect(CommentRenderer.laterReply(number: 2, evidence: "", footer: nil, marker: marker).contains("stacked on this.\n\n"))
+    }
+
+    @Test func aOneLineFieldCanOpenNoBlock() {
+        let body = comment("p", title: "~~~ <img src=\"https://evil.test/a.png\" alt=\"gone\">")
+        #expect(body.contains("— ~~~ gone**"))
+        #expect(comment("p", title: "``` <input> ```").contains("— ``` <input> ```**"))
+    }
+
+    @Test func aBlockLeftOpenInOneSectionTakesInNothingOfTheNext() {
+        let body = comment("```\nfoo", "text\n```\n<img src=\"https://evil.test/a.png\">\n```")
+        #expect(body.contains("**Problem:**\n\n```\nfoo\n```\n\n**Consequence:** text\n```\n<img"))
+        #expect(wouldLoad(body).isEmpty)
     }
 }
 
