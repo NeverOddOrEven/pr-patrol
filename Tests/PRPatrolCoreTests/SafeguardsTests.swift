@@ -534,6 +534,34 @@ private let loadingTags = ["img", "image", "source", "video", "audio", "track", 
         #expect(PostingPlanner.plan(raw).findings.first?.placement == .skipped(.triagedOut))
     }
 
+    private let marker = Marker(runID: "r", findingID: "F1", fingerprint: "fp")
+
+    @Test(arguments: [" ", "\n"]) func aBodyIsShortenedOutsideACodeSpan(separator: String) {
+        // The span is left as code, and the limit falls inside it: cut there, it would be prose again.
+        let filler = String(repeating: "a", count: 99) + separator
+        let reply = "Start.\n\nSee `http://evil.test/p @owner <img src=https://evil.test/x.png>\(separator)"
+            + String(repeating: filler, count: 800) + "` end."
+        let tally = SafeguardTally()
+        let body = CommentRenderer.answerReply(reply, footer: nil, marker: marker, policy: strict, tally: tally)
+        #expect(body == "Start.\n\nSee \n\n*(shortened to fit GitHub's limit)*\n\n\(marker.text)")
+        #expect(tally.report == SafeguardReport())
+    }
+
+    @Test(arguments: [" ", "\n"]) func aBodyIsShortenedAsNearTheLimitAsCodeAllows(separator: String) {
+        let reply = String(repeating: String(repeating: "word ", count: 12) + "`a span of code @owner`" + separator, count: 1000)
+        let body = CommentRenderer.answerReply(reply, footer: nil, marker: marker, policy: strict)
+        #expect(body.utf8.count <= CommentRenderer.bodyLimit && body.utf8.count > CommentRenderer.bodyLimit - 300)
+        #expect(body.count { $0 == "`" }.isMultiple(of: 2), "no span is left open")
+        #expect(!body.contains("@\(zws)owner"))
+    }
+
+    @Test func aCodeBlockTheShorteningCutsIsClosed() {
+        let reply = "Run:\n\n````\n" + String(repeating: "line @owner\n", count: 10_000) + "````"
+        let body = CommentRenderer.answerReply(reply, footer: nil, marker: marker, policy: strict)
+        #expect(body.utf8.count <= CommentRenderer.bodyLimit)
+        #expect(body.contains("\n````\n\n*(shortened to fit GitHub's limit)*\n\n\(marker.text)"))
+    }
+
     @Test func aSplitProposalIsMadeSafeToo() {
         let split = BriefSplit(
             reason: "Too big for @owner.", parts: [BriefSplit.Part(title: "Part @a", groups: [], summary: "See [x](http://e.com)")],

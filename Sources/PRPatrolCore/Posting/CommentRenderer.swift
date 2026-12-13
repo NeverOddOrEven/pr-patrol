@@ -219,8 +219,7 @@ public enum CommentRenderer {
         let room = limit - tail.utf8.count - 100
         var text = text
         if text.utf8.count > room {
-            while text.utf8.count > room, !text.isEmpty { text = String(text.prefix(text.count * 9 / 10)) }
-            text += "\n\n*(shortened to fit GitHub's limit)*"
+            text = GitHubMarkdown.start(of: text, fitting: room) + "\n\n*(shortened to fit GitHub's limit)*"
         }
         return tail.isEmpty ? text : "\(text)\n\n\(tail)"
     }

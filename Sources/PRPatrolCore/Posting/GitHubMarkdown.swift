@@ -64,6 +64,8 @@ public enum GitHubMarkdown {
     struct Code {
         var blockLines: Set<Int> = []
         var spans: [Int: [Range<Int>]] = [:]
+        /// The lines whose end a code span runs over, into the next line.
+        var runsOver: Set<Int> = []
     }
 
     static func code(in lines: [String], continuing: Bool) -> Code {
@@ -114,6 +116,7 @@ public enum GitHubMarkdown {
                 let start = line == opener.line ? from : 0
                 let end = line == closer.line ? closer.range.upperBound : lines[line].unicodeScalars.count
                 code.spans[line, default: []].append(start..<end)
+                if line < closer.line { code.runsOver.insert(line) }
             }
         }
         // Footnotes are visited last, wherever they are written.
@@ -135,6 +138,57 @@ public enum GitHubMarkdown {
             if block.last + 1 >= lines { fence = block.fence }
         }
         return fence
+    }
+
+    /// The longest start of `text` within `room` bytes that reads as it did in the whole: cut outside any code span,
+    /// and with a code block the cut leaves open closed. Cut anywhere, what was left as code could turn into prose.
+    static func start(of text: String, fitting room: Int) -> String {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+        let code = code(in: lines, continuing: false)
+        var budget = room
+        while budget > 0 {
+            var made = cut(lines, code, to: budget)
+            if let fence = openFence(in: made, continuing: false) { made += "\n\(fence)" }
+            if made.utf8.count <= room { return made }
+            budget -= made.utf8.count - room
+        }
+        return ""
+    }
+
+    private static func cut(_ lines: [String], _ code: Code, to room: Int) -> String {
+        var line = 0
+        var left = room
+        while line < lines.count, lines[line].utf8.count + 1 <= left {
+            left -= lines[line].utf8.count + 1
+            line += 1
+        }
+        guard line < lines.count else { return lines.joined(separator: "\n") }
+        var offset = 0
+        for scalar in lines[line].unicodeScalars {
+            let width = UTF8.width(scalar)
+            if width > left { break }
+            left -= width
+            offset += 1
+        }
+        if offset == lines[line].unicodeScalars.count, line + 1 < lines.count {
+            line += 1
+            offset = 0
+        }
+        while true {
+            if let span = code.spans[line]?.first(where: { $0.lowerBound < offset && offset < $0.upperBound }) {
+                offset = span.lowerBound
+            }
+            // At the start of a line, the cut may still be inside a span that began on a line before.
+            guard offset == 0, line > 0, code.runsOver.contains(line - 1),
+                  let span = code.spans[line - 1]?.max(by: { $0.upperBound < $1.upperBound })
+            else { break }
+            line -= 1
+            offset = span.lowerBound
+        }
+        var partial = String.UnicodeScalarView()
+        partial.append(contentsOf: lines[line].unicodeScalars.prefix(offset))
+        return (lines[..<line] + (offset > 0 ? [String(partial)] : [])).joined(separator: "\n")
     }
 
     private static func closes(_ line: String, _ fence: String) -> Bool {
