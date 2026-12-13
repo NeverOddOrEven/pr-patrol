@@ -202,9 +202,11 @@ public enum CommentRenderer {
         if words.count == 2, trimmed.lowercased().hasPrefix("commit "), words[1].wholeMatch(of: /[0-9a-fA-F]{4,64}/) != nil {
             return "commit `\(words[1].prefix(12))`"
         }
-        // Before it is made safe: taking the backticks out afterwards would turn what was left as code into prose.
-        let text = oneLine(source.replacingOccurrences(of: "`", with: "'"), policy, tally)
-        return "\"\(text.count > 80 ? String(text.prefix(80)) + "…" : text)\""
+        // Rid of its backticks and shortened before it is made safe: either done afterwards would turn what was left as
+        // code into prose.
+        let plain = trimmed.replacingOccurrences(of: "`", with: "'").split(whereSeparator: \.isNewline).joined(separator: " ")
+        let text = oneLine(plain.count > 80 ? String(plain.prefix(80)) : plain, policy, tally)
+        return "\"\(text)\(plain.count > 80 ? "…" : "")\""
     }
 
     /// A finished body, with what GitHub may still load from it put in the tally.

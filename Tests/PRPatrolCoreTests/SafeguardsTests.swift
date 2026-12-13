@@ -277,6 +277,52 @@ private let strict = SafeguardPolicy(mentions: false)
         let once = safe("!![](x)[alt](https://example.com/p.png)")
         #expect(safe(once.text) == SafeText(text: once.text, report: SafeguardReport()))
     }
+
+    @Test func aStandInCharacterTheAgentWroteBringsNothingBack() {
+        // Each pass put back one layer, so the tag a code span held came back as prose after the last one.
+        let open = "\u{E000}", close = "\u{E001}"
+        let span = "`a\n\(close)\n\(close)\n\(close)\n<img src=https://evil.test/x.png> @octocat\nb`"
+        let result = safe(span + "\n\n\(open)4\(open)3\(open)2\(open)1\(close)")
+        #expect(!result.text.contains("<img") && !result.text.contains("@octocat"))
+        #expect(!result.text.unicodeScalars.contains { (0xE000...0xE005).contains($0.value) })
+    }
+
+    @Test func aLineOfOtherWhiteSpaceDoesNotEndAParagraph() {
+        // GitHub reads these as one paragraph, and so as one image.
+        for space in ["\u{A0}", "\u{0C}", "\u{2003}"] {
+            let result = safe("![alt\n\(space)\n](https://evil.test/x.png)")
+            #expect(!result.text.contains("evil.test"), "\(space.unicodeScalars.map(\.value))")
+            #expect(result.report.images == 1)
+        }
+    }
+
+    @Test func aBracketWithACombiningMarkIsStillABracket() {
+        for mark in ["\u{FE0F}", "\u{301}"] {
+            #expect(safe("![\(mark)x](https://evil.test/a.png)").text == "\(mark)x")
+            let afterWhatWasRemoved = safe("!<img src=http://x.test/a.png>[\(mark)a](https://evil.test/a.png)").text
+            #expect(afterWhatWasRemoved.unicodeScalars.starts(with: "\\![".unicodeScalars), "the ! left behind makes no image of the link")
+        }
+    }
+
+    @Test func aBackslashDoesNotHideATag() {
+        // In an HTML block a backslash escapes nothing, and a bare link takes one for its own.
+        #expect(safe("<div>\\<img src=https://evil.test/a.png>").text == "<div>\\")
+        #expect(!safe("https://example.com/a\\<img src=https://evil.test/a.png>").text.contains("<img"))
+        #expect(safe("Write \\<b> and \\[a\\].").text == "Write \\<b> and \\[a\\].")
+    }
+
+    @Test func aSourceIsShortenedBeforeItIsMadeSafe() {
+        // Cut afterwards, a link quoted as code lost its closing backtick and was a link again.
+        let source = CommentRenderer.source("see http://evil.test/" + String(repeating: "a", count: 90), strict)
+        #expect(source.count { $0 == "`" } == 2 && source.hasSuffix("`…\""))
+    }
+
+    @Test func aLinkTagIsKeptOnlyWhereEveryAddressInItIsHTTPS() {
+        #expect(safe("<a data-href=\"https://a.test\" href=\"http://evil.test\">x</a>").text == "x</a>")
+        #expect(safe("<a title=\" href=https://a.test \" href=\"http://evil.test\">x</a>").text == "x</a>")
+        let kept = "<a href=\"https://a.test\" data-href=\"https://b.test\">x</a>"
+        #expect(safe(kept).text == kept)
+    }
 }
 
 /// Every tag the render check looks for.

@@ -182,6 +182,9 @@ enum Safeguards {
     /// The text made safe, with `<!--` as written in its code where that opens no comment. It can: at the start of a line
     /// that a code span runs over, GitHub reads the comment before the span.
     static func settled(_ text: String, continuing: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
+        // The characters the passes stand text in with are taken out of what the agent wrote: one written there would
+        // be put back as the text of a mask, which is safe only where it was read.
+        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { !(0xE000...0xE005).contains($0.value) }))
         var found = report
         let made = settled(text, continuing: continuing, commentsInSpans: true, policy, &found)
         guard GitHubMarkdown.opensComment(in: made, continuing: continuing) else {
@@ -218,7 +221,8 @@ enum Safeguards {
         var result: [String] = []
         var paragraph: [String] = []
         for (index, line) in lines.enumerated() {
-            if code.blockLines.contains(index) || line.allSatisfy(\.isWhitespace) {
+            // Only spaces and tabs make a line blank to the parser: any other white space goes on with the paragraph.
+            if code.blockLines.contains(index) || line.allSatisfy({ $0 == " " || $0 == "\t" }) {
                 if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &masks, &report)) }
                 paragraph = []
                 result.append(asWritten(line))
@@ -263,11 +267,15 @@ enum Safeguards {
     private static func paragraph(
         _ lines: [String], _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
     ) -> String {
-        var text = links(Array(lines.joined(separator: "\n")), policy, &masks, &report)
+        var text = links(scalars(lines.joined(separator: "\n")), policy, &masks, &report)
         text = bareLinks(text, &masks, &report)
         if !policy.mentions { text = mentions(text, &report) }
         return text
     }
+
+    /// One character for each unicode scalar, as the parser reads text: a `[` with a combining mark after it is still a
+    /// bracket to GitHub.
+    private static func scalars(_ text: String) -> [Character] { text.unicodeScalars.map { Character($0) } }
 
     private static func isHTTPS(_ destination: String) -> Bool {
         destination.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("https://")
@@ -309,16 +317,23 @@ enum Safeguards {
         // A `!` that what was taken out has left right before a `[` would make an image of the link that follows.
         // Escaped, it reads the same and the link stays a link.
         func add(_ piece: String) {
-            if piece.first == "[", result.last == "!" {
-                let escapes = result.dropLast().reversed().prefix { $0 == "\\" }.count
-                if escapes.isMultiple(of: 2) { result.insert("\\", at: result.index(before: result.endIndex)) }
+            if piece.unicodeScalars.first == "[", result.unicodeScalars.last == "!" {
+                let escapes = result.unicodeScalars.dropLast().reversed().prefix { $0 == "\\" }.count
+                if escapes.isMultiple(of: 2) {
+                    result.unicodeScalars.insert("\\", at: result.unicodeScalars.index(before: result.unicodeScalars.endIndex))
+                }
             }
             result += piece
         }
         var index = 0
         while index < characters.count {
             let character = characters[index]
-            if character == "\\", index + 1 < characters.count {
+            if character == "\\", index + 1 < characters.count, characters[index + 1] == "<" {
+                // Not skipped as an escaped character: in an HTML block, or after a bare link that takes the backslash
+                // for its own, the `<` still opens a tag.
+                result.append(character)
+                index += 1
+            } else if character == "\\", index + 1 < characters.count {
                 result.append(character)
                 result.append(characters[index + 1])
                 index += 2
@@ -364,7 +379,8 @@ enum Safeguards {
                 }
             } else if character == "<", let end = characters[index...].firstIndex(of: ">"),
                       let replacement = tag(
-                          String(characters[index...end]), between: result.last, end + 1 < characters.count ? characters[end + 1] : nil,
+                          String(characters[index...end]), between: result.unicodeScalars.last.map { Character($0) },
+                          end + 1 < characters.count ? characters[end + 1] : nil,
                           stray: stray, policy, &masks, &report
                       ) {
                 add(replacement)
@@ -440,15 +456,18 @@ enum Safeguards {
                 return masks.mask("<img src=\"\(source)\" alt=\"\(quoted)\"\(size)>")
             }
             report.images += 1
-            return closed(links(Array(alt), policy, &masks, &report))
+            return closed(links(scalars(alt), policy, &masks, &report))
         case "source", "video":
             // What a `<picture>` or a player loads beside its image. GitHub keeps both tags.
             report.images += 1
             return ""
         case "a":
-            guard let href = attribute("href", in: inner) else { return nil }
-            // One spread over lines is left to the passes below, as a link's destination is.
-            if isHTTPS(href) { return tag.contains(where: \.isNewline) ? nil : masks.mask(tag) }
+            let hrefs = attributes("href", in: inner)
+            guard !hrefs.isEmpty else { return nil }
+            // Every one, since which of them GitHub takes isn't read here: `data-href` and text inside another
+            // attribute's quotes look the same. One spread over lines is left to the passes below, as a link's
+            // destination is.
+            if hrefs.allSatisfy(isHTTPS) { return tag.contains(where: \.isNewline) ? nil : masks.mask(tag) }
             report.links += 1
             return ""
         default:
@@ -456,15 +475,14 @@ enum Safeguards {
         }
     }
 
-    private static func attribute(_ name: String, in tag: String) -> String? {
+    private static func attribute(_ name: String, in tag: String) -> String? { attributes(name, in: tag).first }
+
+    private static func attributes(_ name: String, in tag: String) -> [String] {
         let pattern = "(?i)\\b\(name)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"
-        guard let expression = try? NSRegularExpression(pattern: pattern),
-              let match = expression.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag))
-        else { return nil }
-        for group in 1...3 {
-            if let range = Range(match.range(at: group), in: tag) { return String(tag[range]) }
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return expression.matches(in: tag, range: NSRange(tag.startIndex..., in: tag)).compactMap { match in
+            (1...3).lazy.compactMap { Range(match.range(at: $0), in: tag) }.first.map { String(tag[$0]) }
         }
-        return nil
     }
 
     /// The lengths of the runs of backticks in `characters`. With code masked, these are the ones that open none.
