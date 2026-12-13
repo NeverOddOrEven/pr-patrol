@@ -34,9 +34,8 @@ public enum CommentRenderer {
         return "<sub>AI-assisted review · PR Patrol · \(names.replacingOccurrences(of: "<", with: "&lt;"))</sub>"
     }
 
-    /// Agent text can't be allowed to carry a marker PR Patrol would later believe. Only `safe` calls it.
+    /// Trimmed, keeping the indentation that begins a code block.
     static func clean(_ text: String) -> String {
-        let text = text.replacingOccurrences(of: "<!--", with: "&lt;!--")
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Indented this far, the first line begins a code block.
         let indentation = String(text.prefix { $0.isWhitespace }.reversed().prefix { $0 == " " || $0 == "\t" }.reversed())
@@ -203,7 +202,8 @@ public enum CommentRenderer {
         if words.count == 2, trimmed.lowercased().hasPrefix("commit "), words[1].wholeMatch(of: /[0-9a-fA-F]{4,64}/) != nil {
             return "commit `\(words[1].prefix(12))`"
         }
-        let text = oneLine(source, policy, tally).replacingOccurrences(of: "`", with: "'")
+        // Before it is made safe: taking the backticks out afterwards would turn what was left as code into prose.
+        let text = oneLine(source.replacingOccurrences(of: "`", with: "'"), policy, tally)
         return "\"\(text.count > 80 ? String(text.prefix(80)) + "…" : text)\""
     }
 

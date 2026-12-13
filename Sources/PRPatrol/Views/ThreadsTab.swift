@@ -395,7 +395,7 @@ private enum PostMetrics {
     /// The body without what GitHub wouldn't show as text: PR Patrol's hidden markers, and the tags it sets small print in.
     static func readable(_ body: String) -> String {
         cleaned.value(for: body) { body in
-            body.replacing(/<!--.*?-->/.dotMatchesNewlines(), with: "")
+            GitHubMarkdown.withoutComments(body)
                 .replacing(/<\/?sub>/, with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }

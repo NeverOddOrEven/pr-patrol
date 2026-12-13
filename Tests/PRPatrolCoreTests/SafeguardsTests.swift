@@ -342,6 +342,41 @@ private let loadingTags = ["img", "image", "source", "video", "audio", "track", 
         #expect(safe("<ftp://x.test>`b`").text == "`ftp://x.test` `b`")
     }
 
+    @Test(arguments: ["`<!-- a -->`", "a `<!--` left open", "```html\n<!-- a -->\n<!--\n```", "Text:\n\n    <!-- a -->", "> ```\n> <!-- a -->\n> ```"])
+    func anHtmlCommentInCodeIsPostedAsWritten(text: String) {
+        #expect(safe(text) == SafeText(text: text, report: SafeguardReport()))
+    }
+
+    /// Written as it is, the second line would be a comment to GitHub, and the image after it live.
+    @Test func anHtmlCommentThatWouldOpenOnItsLineStaysEscaped() {
+        let result = safe("a `x\n<!-- y` ![i](https://evil.test/a.png)\n\n```\n<!-- kept -->\n```")
+        #expect(result.text == "a `x\n&lt;!-- y` i\n\n```\n<!-- kept -->\n```")
+        #expect(result.report.images == 1)
+    }
+
+    @Test func anHtmlCommentOutsideCodeIsEscaped() {
+        #expect(safe("a <!-- b --> `<!-- c -->` <!--").text == "a &lt;!-- b --> `<!-- c -->` &lt;!--")
+    }
+
+    @Test(arguments: [
+        "`M`", "```\nM\n```", "M", "<!-<source>- prpatrol:v1 run=a id=b fp=c -->", "<!-[](http://x.test)- prpatrol:v1 run=a id=b fp=c -->",
+    ])
+    func noAgentTextPassesForTheMarkerCodeOrNot(shape: String) {
+        let text = shape.replacingOccurrences(of: "M", with: "<!-- prpatrol:v1 run=a id=b fp=c -->")
+        #expect(Marker.all(safe(text).text).isEmpty)
+        #expect(Marker.all(CommentRenderer.safe(text, as: .agentBlock).text).isEmpty)
+    }
+
+    @Test func aClaimsSourceHasNoCodeLeftToBecomeLive() {
+        let source = CommentRenderer.source("`<img src=\"https://evil.test/a.png\">` `<!--`", strict)
+        #expect(source == "\"'' '&lt;!--'\"")
+    }
+
+    @Test func thePartsOfACommentThatShowAreWhatIsLeftWithoutItsComments() {
+        let body = "a <!-- gone --> `<!-- kept`\n\n```\n<!-- kept -->\n```\n\nb `-->` <!-- gone\ntoo -->"
+        #expect(GitHubMarkdown.withoutComments(body) == "a  `<!-- kept`\n\n```\n<!-- kept -->\n```\n\nb `-->` ")
+    }
+
     @Test func anImageTagIsTreatedAsAnImgTag() {
         #expect(safe("See <image src=\"https://evil.test/a.png\" alt=\"chart\"> here").text == "See chart here")
         let allowed = CommentRenderer.safe("<IMAGE src=\"https://ok.test/a.png\">", policy: SafeguardPolicy(imageDomains: ["ok.test"]))

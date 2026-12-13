@@ -184,7 +184,7 @@ public enum EventDiffer {
     }
 
     static func excerpt(_ body: String) -> String {
-        let withoutComments = body.replacing(/<!--.*?-->/.dotMatchesNewlines(), with: "")
+        let withoutComments = GitHubMarkdown.withoutComments(body)
         let line = withoutComments.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty } ?? ""

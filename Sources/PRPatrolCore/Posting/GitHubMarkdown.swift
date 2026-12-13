@@ -5,7 +5,39 @@ import Foundation
 /// The parser GitHub's renderer is built on (swift-cmark), set to read what GitHub reads.
 ///
 /// `continuing` is for a text that goes on from a line already begun, so its first line can open no block.
-enum GitHubMarkdown {
+public enum GitHubMarkdown {
+    /// `markdown` without its HTML comments, which don't show. What looks like one inside code does, and stays.
+    public static func withoutComments(_ markdown: String) -> String {
+        guard markdown.contains("<!--") else { return markdown }
+        var lines = markdown.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        let code = code(in: lines, continuing: false)
+        for index in lines.indices {
+            let spans = code.blockLines.contains(index) ? [0..<lines[index].unicodeScalars.count] : code.spans[index] ?? []
+            lines[index] = replacing(spans, in: lines[index]) {
+                $0.replacingOccurrences(of: "<!--", with: "\u{E004}").replacingOccurrences(of: "-->", with: "\u{E005}")
+            }
+        }
+        return lines.joined(separator: "\n").replacing(/<!--.*?-->/.dotMatchesNewlines(), with: "")
+            .replacingOccurrences(of: "\u{E004}", with: "<!--").replacingOccurrences(of: "\u{E005}", with: "-->")
+    }
+
+    /// `line` with each of `spans`, counted in unicode scalars and in order, put through `change`.
+    static func replacing(_ spans: [Range<Int>], in line: String, _ change: (String) -> String) -> String {
+        guard !spans.isEmpty else { return line }
+        let scalars = Array(line.unicodeScalars)
+        var result = String.UnicodeScalarView()
+        var from = 0
+        for span in spans where span.lowerBound >= from {
+            var piece = String.UnicodeScalarView()
+            piece.append(contentsOf: scalars[span])
+            result.append(contentsOf: scalars[from..<span.lowerBound])
+            result.append(contentsOf: change(String(piece)).unicodeScalars)
+            from = span.upperBound
+        }
+        result.append(contentsOf: scalars[from...])
+        return String(result)
+    }
+
     /// Visits each node of `markdown`'s tree.
     static func walk(_ markdown: String, _ visit: (UnsafeMutablePointer<cmark_node>) -> Void) {
         cmark_gfm_core_extensions_ensure_registered()
@@ -121,6 +153,17 @@ enum GitHubMarkdown {
         guard cmark_node_get_fenced(node, &length, &offset, &character) == 1 else { return (first, first + max(held, 1) - 1, nil) }
         let fence = String(repeating: Character(UnicodeScalar(UInt8(bitPattern: character))), count: Int(length))
         return (first, first + held, fence)
+    }
+
+    /// Whether GitHub would read an HTML comment in `text`.
+    static func opensComment(in text: String, continuing: Bool) -> Bool {
+        var opens = false
+        walk((continuing ? "x " : "") + text) { node in
+            let type = cmark_node_get_type(node)
+            guard type == CMARK_NODE_HTML_BLOCK || type == CMARK_NODE_HTML_INLINE, let literal = cmark_node_get_literal(node) else { return }
+            if String(cString: literal).contains("<!--") { opens = true }
+        }
+        return opens
     }
 
     /// Whether `text` opens with what only the start of a line can: code, a list, a quote, a heading or a table. Raw

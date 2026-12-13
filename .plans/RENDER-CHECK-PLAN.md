@@ -5,8 +5,8 @@ pushed.** The owner confirmed the three decisions below the same day. Written ag
 in 172 suites). Not covered: no corpus input was compared with a comment actually posted (only `POST /markdown`), and
 the new warnings haven't been looked at in the running app.
 
-**Follow-up 2026-12-13**, at the owner's request, 1,065 tests in 175 suites passing: the safeguards now ask the same
-parser what is code, so a tag in a code block or between backticks is posted as written, and `<image>` is treated as
+**Follow-up 2026-12-13**, at the owner's request, 1,071 tests in 175 suites passing: the safeguards now ask the same
+parser what is code, so a tag or an HTML comment in a code block or between backticks is posted as written, and `<image>` is treated as
 `<img>`. This takes up the first item under Not in this plan.
 
 ## Goal

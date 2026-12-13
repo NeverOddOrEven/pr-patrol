@@ -1,3 +1,4 @@
+import PRPatrolCore
 import SwiftUI
 
 /// GitHub-style Markdown from someone else's text, drawn with Foundation's parser. Images aren't loaded (their
@@ -80,8 +81,7 @@ enum MarkdownBlock {
     }
 
     static func parse(_ source: String) -> [MarkdownBlock]? {
-        let prepared = source
-            .replacing(/<!--.*?-->/.dotMatchesNewlines(), with: "")
+        let prepared = GitHubMarkdown.withoutComments(source)
             // GitHub's task lists, which Foundation's parser doesn't know.
             .replacing(/(?m)^(\s*[-*+]\s+)\[ \]/) { "\($0.output.1)☐" }
             .replacing(/(?m)^(\s*[-*+]\s+)\[[xX]\]/) { "\($0.output.1)☑" }

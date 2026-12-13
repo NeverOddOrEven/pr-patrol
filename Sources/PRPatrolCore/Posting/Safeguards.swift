@@ -130,15 +130,16 @@ extension CommentRenderer {
 
     /// The one entry point for every piece of **agent** text that is posted: a finding's prose, the summary, reply
     /// evidence, a brief's mismatches and questions, a split proposal's text and its prompt. Not for PR Patrol's own
-    /// fragments, which are its to write, and never for the assembled body. It also does what `clean` always did, so a
-    /// caller needn't remember two calls: text that would pass for PR Patrol's hidden marker is escaped.
+    /// fragments, which are its to write, and never for the assembled body. It also trims, and breaks up the start of
+    /// text that would pass for PR Patrol's hidden marker, in code too, so a caller needn't remember two calls.
     ///
     /// - Where the policy doesn't allow mentions, an @-mention of a person or team gets a zero-width space after the
     ///   `@`. Addresses (`a@b.com`) are left alone.
     /// - Only https links stay. Others, in Markdown or HTML, become their text.
     /// - An image stays only where the policy allows its domain. Others become their alt text.
-    /// - Code, as GitHub's parser reads it, is left as written, except as `agentBlock` says. A code block left open is
-    ///   closed.
+    /// - Outside code, `<!--` is escaped, so it can't open a comment that hides what follows.
+    /// - Code, as GitHub's parser reads it, is otherwise left as written, except as `agentBlock` says. A code block left
+    ///   open is closed.
     ///
     /// Pure. The report carries the counts, so a caller with several pieces can sum them or pass a `tally`.
     public static func safe(
@@ -150,10 +151,11 @@ extension CommentRenderer {
         case .prose, .continuation:
             result = Safeguards.settled(clean(text), continuing: kind == .continuation, policy, &report)
         case .agentBlock:
-            result = Safeguards.mentions(text.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), &report)
+            result = Safeguards.mentions(text, &report)
         }
         tally?.add(report)
-        return SafeText(text: result, report: report)
+        // Last, over the whole result: nothing above may leave the start of a marker PR Patrol would later believe.
+        return SafeText(text: result.replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)"), report: report)
     }
 }
 
@@ -177,22 +179,40 @@ enum Safeguards {
         }
     }
 
+    /// The text made safe, with `<!--` as written in its code where that opens no comment. It can: at the start of a line
+    /// that a code span runs over, GitHub reads the comment before the span.
+    static func settled(_ text: String, continuing: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
+        var found = report
+        let made = settled(text, continuing: continuing, commentsInSpans: true, policy, &found)
+        guard GitHubMarkdown.opensComment(in: made, continuing: continuing) else {
+            report = found
+            return made
+        }
+        // Code blocks keep theirs either way: nothing in one changes how the text is read.
+        return settled(text, continuing: continuing, commentsInSpans: false, policy, &report)
+    }
+
     /// `prose` over its own result until that stops changing: taking something out, or quoting a link, can change which
     /// backticks pair, and so what is code.
-    static func settled(_ text: String, continuing: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
+    private static func settled(
+        _ text: String, continuing: Bool, commentsInSpans: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport
+    ) -> String {
         var text = text
         for _ in 0..<4 {
-            let made = prose(text, continuing: continuing, policy, &report)
+            let made = prose(text, continuing: continuing, commentsInSpans: commentsInSpans, policy, &report)
             if made == text { break }
             text = made
         }
         return text
     }
 
-    private static func prose(_ text: String, continuing: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport) -> String {
-        // The parser ends a line at a lone carriage return too.
+    private static func prose(
+        _ text: String, continuing: Bool, commentsInSpans: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport
+    ) -> String {
+        // The parser ends a line at a lone carriage return too. Each `<!--` is stood in for until it is known whether it
+        // is in code.
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-            .components(separatedBy: "\n")
+            .replacingOccurrences(of: "<!--", with: commentStart).components(separatedBy: "\n")
         let code = GitHubMarkdown.code(in: lines, continuing: continuing)
         var masks = Masks()
         var result: [String] = []
@@ -201,35 +221,25 @@ enum Safeguards {
             if code.blockLines.contains(index) || line.allSatisfy(\.isWhitespace) {
                 if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &masks, &report)) }
                 paragraph = []
-                result.append(line)
+                result.append(asWritten(line))
             } else if code.spans[index] == nil, let destination = referenceDefinition(line), !isHTTPS(destination) {
                 // Left out, and the lines around it stay one paragraph. An https one is an ordinary line of its
                 // paragraph: kept apart it would split an image written around it.
                 report.links += 1
             } else {
-                paragraph.append(masking(code.spans[index] ?? [], in: line, &masks))
+                paragraph.append(GitHubMarkdown.replacing(code.spans[index] ?? [], in: line) {
+                    masks.mask(commentsInSpans ? asWritten($0) : $0)
+                })
             }
         }
         if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &masks, &report)) }
-        let made = masks.restore(result.joined(separator: "\n"))
+        let made = masks.restore(result.joined(separator: "\n")).replacingOccurrences(of: commentStart, with: "&lt;!--")
         return GitHubMarkdown.openFence(in: made, continuing: continuing).map { "\(made)\n\($0)" } ?? made
     }
 
-    private static func masking(_ spans: [Range<Int>], in line: String, _ masks: inout Masks) -> String {
-        guard !spans.isEmpty else { return line }
-        let scalars = Array(line.unicodeScalars)
-        var result = String.UnicodeScalarView()
-        var from = 0
-        for span in spans where span.lowerBound >= from {
-            var code = String.UnicodeScalarView()
-            code.append(contentsOf: scalars[span])
-            result.append(contentsOf: scalars[from..<span.lowerBound])
-            result.append(contentsOf: masks.mask(String(code)).unicodeScalars)
-            from = span.upperBound
-        }
-        result.append(contentsOf: scalars[from...])
-        return String(result)
-    }
+    private static let commentStart = "\u{E004}"
+
+    private static func asWritten(_ code: String) -> String { code.replacingOccurrences(of: commentStart, with: "<!--") }
 
     /// Every mention outside what a caller has masked: an `@` that isn't the end of an address, followed by a login.
     static func mentions(_ text: String, _ report: inout SafeguardReport) -> String {
