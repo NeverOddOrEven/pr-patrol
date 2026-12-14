@@ -4,8 +4,7 @@ import Foundation
 /// Everything it needs is in the rows (`retryUntil`, `lastTriedAt`), so a restart loses nothing.
 ///
 /// - A review held for the user's pending review posts once that review is gone. If the branch moved meanwhile it
-///   becomes `headMoved`, and if anyone has approved the pull request at this content it becomes `approvedSince`: both
-///   wait for a click.
+///   becomes `headMoved` and waits for a click.
 /// - A review held for a failure that can pass is tried again after each poll until `retryUntil`.
 /// - Every other reason waits for a click, always.
 public actor HeldReviewRetries {
@@ -45,13 +44,9 @@ public actor HeldReviewRetries {
             }
             if row.reason == .pendingReview {
                 if await posting.hasPendingReview(prKey: row.prKey) { continue }
-                // The review is gone. The branch or an approval may have made the findings stale meanwhile.
+                // The review is gone. The branch may have moved meanwhile and made the findings stale.
                 if pr.headSha != row.headSha {
                     await wait(&row, as: .headMoved, &report)
-                    continue
-                }
-                if Autopilot.isApproved(pr) {
-                    await wait(&row, as: .approvedSince, &report)
                     continue
                 }
             } else if row.reason != .postFailed {

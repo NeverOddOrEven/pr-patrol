@@ -28,7 +28,7 @@ public enum HeldPostReason: String, Codable, Sendable {
     case pendingReview
     /// GitHub didn't take the post. `detail` holds its words.
     case postFailed
-    /// Someone approved the pull request after the review was held, so the findings may have been taken care of.
+    /// No longer set, as an approval holds no post. Kept so that rows stored with it still load.
     case approvedSince
     /// Something in it may load from outside `review.imageDomains`. `detail` names what.
     case renderCheck

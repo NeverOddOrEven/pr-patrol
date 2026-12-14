@@ -367,20 +367,42 @@ import Testing
         #expect(await world.run.github.reviews.isEmpty)
     }
 
-    @Test func aPendingReviewThatGoesAfterAnApprovalBecomesApprovedSince() async throws {
+    @Test(arguments: ["someone", "me"])
+    func aPendingReviewThatGoesAfterAnApprovalStillPosts(approver: String) async throws {
         let world = try await World()
         await world.run.github.set(pendingReview: 77)
         let snapshot = try await world.review()
         _ = await world.posting.automatic(snapshot)
         await world.run.github.set(pendingReview: nil)
-        let approval = SubmittedReview(id: "a", author: "someone", state: "APPROVED", submittedAt: world.clock.now.addingTimeInterval(60))
+        let approval = SubmittedReview(id: "a", author: approver, state: "APPROVED", submittedAt: world.clock.now.addingTimeInterval(60))
         try await world.run.state.modifyPR(world.run.key()) {
             $0.contentChangedAt = world.clock.now.addingTimeInterval(-3600)
             $0.detail = PullRequestDetail(number: 1, reviews: [approval])
         }
         let report = await world.retries.afterPoll()
-        #expect(report.nowWaiting.first?.reason == .approvedSince)
+        #expect(report.posted.count == 1 && report.nowWaiting.isEmpty)
+        #expect(await world.landed() == 1)
+        #expect(try await world.rows().isEmpty)
+    }
+
+    @Test func aRowStoredAsApprovedSinceStillLoadsAndWaitsForAClick() async throws {
+        let world = try await World()
+        await world.run.github.set(pendingReview: 77)
+        let snapshot = try await world.review()
+        _ = await world.posting.automatic(snapshot)
+        await world.run.github.set(pendingReview: nil)
+        // Written as text, as an earlier version left it: nothing sets this reason now.
+        try await world.run.state.database.write {
+            try $0.execute(sql: "UPDATE heldPosts SET reason = 'approvedSince', retryUntil = NULL")
+        }
+        let row = try #require(try await world.rows().first)
+        #expect(row.reason == .approvedSince)
+        #expect(await world.retries.afterPoll() == HeldReviewRetries.Report())
         #expect(await world.run.github.reviews.isEmpty)
+
+        try await world.held.post(id: try #require(row.id))
+        #expect(await world.landed() == 1)
+        #expect(try await world.rows().isEmpty)
     }
 
     @Test func aFailureThatPassesIsTriedAgainAfterThePollAndNothingIsSentTwice() async throws {

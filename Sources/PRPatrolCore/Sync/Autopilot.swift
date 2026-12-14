@@ -260,7 +260,7 @@ public enum Autopilot {
         return waiting ? .findingsWaiting : nil
     }
 
-    /// Someone approved, or the user has a review pending: nothing more is said on the pull request on its own.
+    /// Someone approved, or the user has a review pending: no run starts on its own.
     private static func quietened(_ pr: PullRequest) -> Exclusion? {
         if isApproved(pr.record) { return .approved }
         return pr.hasPendingReview ? .pendingReview : nil
