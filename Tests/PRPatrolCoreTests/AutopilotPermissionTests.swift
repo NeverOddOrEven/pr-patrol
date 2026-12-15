@@ -208,6 +208,25 @@ private func decode(_ yaml: String) throws -> Config {
         #expect(!headless.contains("--settings"))
     }
 
+    @Test func claudesEffortIsPinnedInTheOneSettingsBlockSoNoVariableOrUserSettingBeatsIt() throws {
+        var chosen = request(.headless, permissions: permissions(.auto, sandbox: true))
+        chosen.effort = "high"
+        for arguments in [try ClaudeAdapter().arguments(chosen), try ClaudeAdapter().resumeArguments(sessionID: "S", chosen)] {
+            #expect(arguments.count { $0 == "--settings" } == 1)
+            let index = try #require(arguments.firstIndex(of: "--settings"))
+            let json = try #require(JSONSerialization.jsonObject(with: Data(arguments[index + 1].utf8)) as? [String: [String: Any]])
+            #expect(json["env"] as? [String: String] == ["CLAUDE_CODE_EFFORT_LEVEL": "high"])
+            #expect(json["sandbox"]?["enabled"] as? Bool == true)
+            #expect(arguments.contains(["--effort", "high"]))
+        }
+        // Without the sandbox the block holds the effort alone, and with neither there is none.
+        chosen.permissions = permissions(.standard)
+        let plain = try ClaudeAdapter().arguments(chosen)
+        let index = try #require(plain.firstIndex(of: "--settings"))
+        #expect(plain[index + 1] == #"{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"high"}}"#)
+        #expect(!(try ClaudeAdapter().arguments(request(.headless, permissions: permissions(.standard)))).contains("--settings"))
+    }
+
     @Test func claudesSandboxIsASettingsBlockThatBlocksTheNetworkAndTheWayOut() throws {
         let arguments = try ClaudeAdapter().arguments(request(.headless, permissions: permissions(.auto, sandbox: true)))
         let index = try #require(arguments.firstIndex(of: "--settings"))
@@ -425,10 +444,10 @@ private func decode(_ yaml: String) throws -> Config {
     @Test func anAutomaticReviewAsksForAutoWhereTheUsersOwnIsStandard() async throws {
         let world = try await world(agent: .claude, mode: .standard, sandbox: false, autopilot: .init(mode: .auto, sandbox: true))
         let manual = try await terminal(world)
-        #expect(manual.arguments.contains("--dangerously-skip-permissions") && !manual.arguments.contains("--settings"))
+        #expect(manual.arguments.contains("--dangerously-skip-permissions") && !manual.arguments.contains { $0.contains(#""sandbox""#) })
         await world.coordinator.terminalEnded(runID: manual.runID, exitStatus: 0)
         let automatic = try await terminal(world, trigger: .autopilot)
-        #expect(automatic.arguments.contains(["--permission-mode", "auto"]) && automatic.arguments.contains("--settings"))
+        #expect(automatic.arguments.contains(["--permission-mode", "auto"]) && automatic.arguments.contains { $0.contains(#""sandbox""#) })
     }
 }
 

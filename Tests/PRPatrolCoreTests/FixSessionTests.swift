@@ -623,17 +623,17 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         let world = try await world()
         try await world.config.update { $0.agents.permissions.sandbox = true }
         let fix = try await world.coordinator.startFix(prKey: world.key())
-        #expect(!fix.arguments.contains("--settings"))
+        #expect(!fix.arguments.contains { $0.contains(#""sandbox""#) })
         await world.coordinator.terminalEnded(runID: fix.runID, exitStatus: 0)
         let blank = try await world.coordinator.startBlank(prKey: world.key())
-        #expect(!blank.arguments.contains("--settings"))
+        #expect(!blank.arguments.contains { $0.contains(#""sandbox""#) })
         await world.coordinator.terminalEnded(runID: blank.runID, exitStatus: 0)
 
         guard case .terminal(let review) = try await world.coordinator.start(RunRequest(prKey: world.key())) else {
             Issue.record("not a terminal review")
             return
         }
-        #expect(review.arguments.contains("--settings"))
+        #expect(review.arguments.contains { $0.contains(#""sandbox""#) })
         await world.coordinator.terminalEnded(runID: review.runID, exitStatus: 0)
     }
 

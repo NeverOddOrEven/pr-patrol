@@ -145,13 +145,32 @@ public enum AgentEnvironment {
         "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_EXECPATH", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT",
     ]
 
+    /// Variables that would override a permission or setting PR Patrol chooses for the session, whichever tool reads
+    /// them: each beats the matching flag, or has none (sources in docs/agent-cli-notes.md). Ones that only tighten,
+    /// such as `GROK_SANDBOX` and `CLAUDE_CODE_SAFE_MODE`, stay.
+    private static let overrides: Set<String> = [
+        "COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL", "GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
+        "GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP",
+        "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_DISABLE_1M_CONTEXT", "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS",
+        "GROK_SANDBOX_AUTO_ALLOW_BASH", "GROK_FOLDER_TRUST", "GROK_WEB_FETCH",
+    ]
+
+    static func isOverride(_ name: String) -> Bool {
+        // Claude Code's switches for its checks on destructive removals: `..._DANGEROUS_RM_TIMEOUT`, `..._RM_PROMPT`, `..._RM_DENY`.
+        overrides.contains(name) || (name.hasPrefix("CLAUDE_CODE_DISABLE_") && name.contains("_RM_"))
+    }
+
     /// - Parameter secrets: PR Patrol's tokens; any variable holding one is dropped, whatever its name.
     public static func make(base: [String: String], secrets: Set<String> = [], terminal: Bool = false) -> [String: String] {
         var environment = base.filter { entry in
             !LoginShell.tokenVariables.contains(entry.key)
                 && !nesting.contains(entry.key)
+                && !isOverride(entry.key)
                 && !secrets.contains { !$0.isEmpty && entry.value.contains($0) }
         }
+        // Copilot otherwise reads the bash login profile again for its shell commands, which can bring back a token
+        // or a variable dropped here.
+        environment["COPILOT_DISABLE_LOGIN_SHELL_ENV"] = "1"
         if terminal {
             environment["TERM"] = "xterm-256color"
             environment["COLORTERM"] = "truecolor"

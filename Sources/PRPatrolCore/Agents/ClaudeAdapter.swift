@@ -52,7 +52,8 @@ public struct ClaudeAdapter: AgentAdapter {
         try validate([request.model, request.effort, request.sessionID] + permissions.values)
         var arguments: [String] = []
         if let model = request.model { arguments += ["--model", model] }
-        if !["", "default"].contains(request.effort) { arguments += ["--effort", request.effort] }
+        let effort = ["", "default"].contains(request.effort) ? nil : request.effort
+        if let effort { arguments += ["--effort", effort] }
         let effective = AgentPermissionSupport.resolve(.claude, mode: permissions.mode, sandbox: permissions.sandbox)
         switch effective.mode {
         case .restricted:
@@ -72,7 +73,7 @@ public struct ClaudeAdapter: AgentAdapter {
         case .standard, .allowAll:
             arguments.append("--dangerously-skip-permissions")
         }
-        if effective.sandbox { arguments += ["--settings", try Self.sandboxSettings()] }
+        if let settings = try Self.settings(sandbox: effective.sandbox, effort: effort) { arguments += ["--settings", settings] }
         if !permissions.directories.isEmpty { arguments += ["--add-dir"] + permissions.directories }
         if !request.deniedCommands.isEmpty {
             arguments.append("--disallowedTools")
@@ -81,10 +82,15 @@ public struct ClaudeAdapter: AgentAdapter {
         return arguments + request.extraArgs
     }
 
-    /// The sandbox as a settings block. Without `deniedDomains` the network stays open; without `failIfUnavailable` a
-    /// platform that can't sandbox runs unsandboxed without saying so; and `allowUnsandboxedCommands: false` removes the
-    /// agent's own way out of it. Writes are left at the sandbox's default: the worktree, and Claude Code's own temp folder.
-    static func sandboxSettings() throws -> String {
+    /// The one `--settings` value, or nil when there is nothing to set.
+    ///
+    /// The sandbox: without `deniedDomains` the network stays open; without `failIfUnavailable` a platform that can't
+    /// sandbox runs unsandboxed without saying so; and `allowUnsandboxedCommands: false` removes the agent's own way out
+    /// of it. Writes are left at the sandbox's default: the worktree, and Claude Code's own temp folder.
+    ///
+    /// The effort: `CLAUDE_CODE_EFFORT_LEVEL` beats `--effort`, and an `env` block in the user's settings replaces the
+    /// environment the process is started with, so dropping the variable from that isn't enough. Set here it wins.
+    static func settings(sandbox: Bool, effort: String?) throws -> String? {
         struct Settings: Encodable {
             struct Sandbox: Encodable {
                 struct Network: Encodable { var deniedDomains = ["*"] }
@@ -93,11 +99,14 @@ public struct ClaudeAdapter: AgentAdapter {
                 var failIfUnavailable = true
                 var network = Network()
             }
-            var sandbox = Sandbox()
+            var sandbox: Sandbox?
+            var env: [String: String]?
         }
+        guard sandbox || effort != nil else { return nil }
+        let settings = Settings(sandbox: sandbox ? Settings.Sandbox() : nil, env: effort.map { ["CLAUDE_CODE_EFFORT_LEVEL": $0] })
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return String(decoding: try encoder.encode(Settings()), as: UTF8.self)
+        return String(decoding: try encoder.encode(settings), as: UTF8.self)
     }
 
     // The prompt comes first because `--disallowedTools` takes every value that follows it.

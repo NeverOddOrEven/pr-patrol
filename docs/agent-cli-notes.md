@@ -322,8 +322,32 @@ its resolved thread and the bot's, the workflow on its branch (`closed-loop-prob
   MCP tools are usable with permissions bypassed. To leave MCP servers out, set
   `agents.claude.extraArgs: ["--strict-mcp-config"]` (listed in `--help`; its effect here
   hasn't been tested).
-- Variables set by a surrounding Claude Code session (`CLAUDECODE`, `CLAUDE_CODE_*`) are
-  removed from the agent's environment.
+- Variables set by a surrounding Claude Code session are removed from the agent's environment: a fixed list
+  (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ID` and the like, in `AgentEnvironment.nesting`), not
+  every `CLAUDE_CODE_*`.
+- **Variables that override a permission or setting PR Patrol chooses are removed too** (`AgentEnvironment.overrides`,
+  for every tool and every kind of session; checked 2026-12-15, none run live):
+
+  | Variable | Effect | Source |
+  |---|---|---|
+  | `COPILOT_ALLOW_ALL` | approves all tools; exactly `true` also trusts the folder | `copilot help environment` (1.0.124) |
+  | `COPILOT_ASSISTED_APPROVAL` | turns the judge on; terminal sessions refuse to start | same |
+  | `GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS`, `GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP` | `-p` loads hooks and MCP from an untrusted folder | 1.0.124 `cli-main.js`, undocumented |
+  | `CLAUDE_CODE_EFFORT_LEVEL` | beats `--effort` and `/effort` | [env-vars](https://code.claude.com/docs/en/env-vars.md) |
+  | `CLAUDE_CODE_DISABLE_1M_CONTEXT` | removes the `[1m]` models | same |
+  | `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS`, `CLAUDE_CODE_DISABLE_*_RM_*` (`DANGEROUS_RM_TIMEOUT`, `INLINE_SHELL_RM_PROMPT`, `MOUNTED_DRIVE_RM_PROMPT`, `SUBSTITUTION_RM_PROMPT`, `POWERSHELL_CMD_RM_DENY`) | turn off checks on destructive removals; read only from the launch environment | same |
+  | `GROK_SANDBOX_AUTO_ALLOW_BASH` | with a sandbox profile, shell commands skip prompts | Grok `26-config-reference.md` |
+  | `GROK_FOLDER_TRUST` | `0` turns off the trust gate | Grok `10-hooks.md` |
+  | `GROK_WEB_FETCH` | enables web fetch | Grok `05-configuration.md` |
+
+  Variables that only tighten (`GROK_SANDBOX`, `CLAUDE_CODE_SAFE_MODE`) stay. None was found for `cursor-agent`.
+- Claude Code writes a settings `env` block over the environment it was started with, so a
+  `CLAUDE_CODE_EFFORT_LEVEL` in `~/.claude/settings.json` survives the removal. When an effort is chosen, PR Patrol
+  therefore sets the variable to it in the one `--settings` value it passes, beside the sandbox block. This also fixes
+  the level against `/effort` in a terminal session. With no effort chosen, nothing is pinned and the user's own
+  setting applies. Whether an empty value counts as unset isn't documented (`auto` and `unset` send no level).
+- `COPILOT_DISABLE_LOGIN_SHELL_ENV=1` is set for every session: Copilot otherwise reads the bash login profile again
+  for its shell commands, which can bring back a removed token or variable (`copilot help environment`).
 
 ## Cursor (unverified)
 

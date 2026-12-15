@@ -15,6 +15,7 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
     @Test func claudeInteractivePutsThePromptFirstAndExtrasLast() throws {
         #expect(try ClaudeAdapter().arguments(request(.interactive)) == [
             "go", "--session-id", "S", "--model", "m", "--effort", "high", "--dangerously-skip-permissions",
+            "--settings", #"{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"high"}}"#,
             "--disallowedTools", "Bash(gh:*)", "Bash(git push:*)", "--extra",
         ])
     }
@@ -403,6 +404,29 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         #expect(environment["TERM"] == "xterm-256color")
         for removed in ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "HOMEBREW_KEY", "CLAUDECODE"] {
             #expect(environment[removed] == nil, "\(removed)")
+        }
+    }
+
+    @Test func agentEnvironmentCarriesNothingThatOverridesAPermissionOrSetting() {
+        let overrides = [
+            "COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL", "GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
+            "GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_DISABLE_1M_CONTEXT",
+            "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT",
+            "CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT", "CLAUDE_CODE_DISABLE_MOUNTED_DRIVE_RM_PROMPT",
+            "CLAUDE_CODE_DISABLE_SUBSTITUTION_RM_PROMPT", "CLAUDE_CODE_DISABLE_POWERSHELL_CMD_RM_DENY",
+            "GROK_SANDBOX_AUTO_ALLOW_BASH", "GROK_FOLDER_TRUST", "GROK_WEB_FETCH",
+        ]
+        let kept = [
+            "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "COPILOT_HOME", "COPILOT_MODEL", "GROK_HOME", "GROK_SANDBOX",
+            "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_DISABLE_TELEMETRY", "XAI_API_KEY",
+        ]
+        var base = ["PATH": "/bin", "COPILOT_DISABLE_LOGIN_SHELL_ENV": "0"]
+        for name in overrides + kept { base[name] = "1" }
+        for terminal in [false, true] {
+            let environment = AgentEnvironment.make(base: base, terminal: terminal)
+            for name in overrides { #expect(environment[name] == nil, "\(name)") }
+            for name in kept { #expect(environment[name] == "1", "\(name)") }
+            #expect(environment["COPILOT_DISABLE_LOGIN_SHELL_ENV"] == "1")
         }
     }
 
