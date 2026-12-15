@@ -474,7 +474,9 @@ final class AppModel {
             let report = await services.retries.afterPoll(repoKeys: read)
             for row in report.posted {
                 await services.logger.log(.info, "Posted the held review of \(row.prKey) that was waiting for a pending review or a failure to pass.")
-                await self?.announceAutopilot(PatrolEvent(.autopilotPosted, summary: "The held review went out."), prKey: row.prKey)
+                let nothing = row.id.map(report.sentNothing.contains) ?? false
+                let summary = nothing ? "The held review is settled: nothing of it was left to send." : "The held review went out."
+                await self?.announceAutopilot(PatrolEvent(.autopilotPosted, summary: summary), prKey: row.prKey)
             }
             for row in report.nowWaiting {
                 await services.logger.log(.info, "The held review of \(row.prKey) now waits for a click: \(row.label).")

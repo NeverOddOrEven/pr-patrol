@@ -113,6 +113,12 @@ public struct PostingResult: Equatable, Sendable {
     public var answered = 0
     public var resolved = 0
     public var heldReplies = 0
+    /// Replies, and resolves that may yet work, that failed and are still owed. Posting again sends only these.
+    public var unsentReplies = 0
+    /// Whether every one of those failures is of a kind that passes by itself.
+    public var unsentCanPass = true
+    /// What the first of them said.
+    public var unsentWhy: String?
     /// Findings left out for their confidence, which wait in Ready to Post.
     public var belowFloor = 0
     /// What making the agent's text safe changed in what was sent.
@@ -133,6 +139,7 @@ public struct PostingResult: Equatable, Sendable {
         if replied > 0 || resolved > 0 {
             parts.append("\(Self.count(replied, "reply", "replies")), \(Self.count(resolved, "thread", "threads")) resolved")
         }
+        if unsentReplies > 0 { parts.append("\(Self.count(unsentReplies, "thread update", "thread updates")) not sent") }
         if heldReplies > 0 { parts.append("\(Self.count(heldReplies, "fixed-thread reply", "fixed-thread replies")) waiting for you") }
         if belowFloor > 0 { parts.append("\(Self.count(belowFloor, "finding", "findings")) below the confidence floor waiting for you") }
         if let changed = safeguards.summary { parts.append(changed) }
@@ -141,6 +148,12 @@ public struct PostingResult: Equatable, Sendable {
 
     private static func count(_ number: Int, _ one: String, _ many: String) -> String {
         "\(number) \(number == 1 ? one : many)"
+    }
+
+    mutating func owe(_ error: any Error) {
+        unsentReplies += 1
+        unsentCanPass = unsentCanPass && PostingService.isPassing(error)
+        unsentWhy = unsentWhy ?? error.localizedDescription
     }
 }
 
@@ -593,6 +606,14 @@ public actor PostingService {
             }
         }
         await send(replies, gathered: gathered, into: &result, sent: &sent, resolved: &resolved)
+        // The run's row in Ready to Post goes only once nothing is owed: it is what sends the rest.
+        if reviewDealtWith, settled {
+            if result.unsentReplies == 0 {
+                try? await state.settleHeldReview(runID: runID, as: .posted, at: now())
+            } else {
+                try? await state.markHeldReviewOwesReplies(runID: runID)
+            }
+        }
         let answered = result.answered
         if answered > 0 { try? await state.modifyRun(runID) { $0.answeredCount = answered } }
         do {
@@ -790,7 +811,6 @@ public actor PostingService {
         }
         // Only now has the PR been reviewed: the findings went out, or a pending review holds them.
         try await state.markReviewed(runID: gathered.run.id, closedAs: .posted)
-        try? await state.settleHeldReview(runID: gathered.run.id, as: .posted, at: now())
         await pin(gathered.pr.ref, sha: gathered.run.headSha)
     }
 
@@ -971,6 +991,7 @@ public actor PostingService {
                 }
             } catch {
                 result.warnings.append("Couldn't reply to a fixed thread: \(error.localizedDescription)")
+                result.owe(error)
                 continue
             }
             guard reply.resolve else { continue }
@@ -985,6 +1006,8 @@ public actor PostingService {
                 try await state.save(record)
             } catch {
                 result.warnings.append("Replied, but couldn't resolve the thread: \(error.localizedDescription)")
+                // One that won't pass, such as no permission to resolve, stays a warning: the reply is what mattered.
+                if Self.isPassing(error) { result.owe(error) }
             }
         }
     }
@@ -1031,8 +1054,17 @@ public actor PostingService {
                         sendReplies: run.postMode == .comment, confidenceFloor: settings?.confidenceFloor,
                         stopIfAnythingLoads: true
                     ))
-                    if result.belowFloor > 0 { await hold(run, .confidenceFloor) }
+                    if result.unsentReplies > 0 {
+                        // Ahead of the floor: the next try applies that again.
+                        await hold(run, .postFailed, detail: result.unsentWhy, retries: result.unsentCanPass)
+                        try? await state.markHeldReviewOwesReplies(runID: run.id)
+                    } else if result.belowFloor > 0 {
+                        await hold(run, .confidenceFloor)
+                    }
                     await supersedeOlder(than: run)
+                    if result.unsentReplies > 0, result.reviewID == nil, result.replied == 0, result.resolved == 0 {
+                        return .held(result.warnings.joined(separator: " "))
+                    }
                     return .posted(result)
                 } catch PostingError.busy {
                     // A rewrite that arrives mid-post is sent once the earlier one is done.

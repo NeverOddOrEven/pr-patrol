@@ -76,6 +76,8 @@ public struct HeldPostRecord: Codable, Equatable, Sendable, FetchableRecord, Mut
     public var threadId: String?
     /// What the kind needs to post again after a restart, as JSON its handler reads.
     public var payload: String?
+    /// The `payload` of a `review` row whose run counts as posted while thread replies of it are still owed.
+    public static let owesReplies = "replies"
     /// The user's version of the text, when they have changed it. `payload` keeps the draft as it was first made.
     public var editedBody: String?
 
@@ -190,7 +192,8 @@ public protocol HeldPostKindHandler: Sendable {
     func post(_ item: HeldPostRecord, allowMovedHead: Bool) async throws
     /// Tries again an item that posts on its own, as the automatic post that held it would have. Throws, with the new
     /// reason kept on the item, if it still isn't posted. A kind whose items always wait for a click needn't say.
-    func retry(_ item: HeldPostRecord) async throws
+    /// - Returns: Whether anything went to GitHub: with everything left out in the Findings tab, nothing does.
+    func retry(_ item: HeldPostRecord) async throws -> Bool
     /// Whether the user may rewrite the text before it posts (`HeldPosts.edit`).
     var isEditable: Bool { get }
     /// The most an edit may hold, in characters.
@@ -201,8 +204,9 @@ public protocol HeldPostKindHandler: Sendable {
 }
 
 extension HeldPostKindHandler {
-    public func retry(_ item: HeldPostRecord) async throws {
+    public func retry(_ item: HeldPostRecord) async throws -> Bool {
         try await post(item, allowMovedHead: false)
+        return true
     }
 
     public var isEditable: Bool { false }
@@ -306,12 +310,15 @@ public actor HeldPosts {
     }
 
     /// Tries again an item that posts on its own. Not a click: it never posts past a moved head.
-    public func retry(id: Int64) async throws {
+    /// - Returns: Whether anything went to GitHub.
+    @discardableResult
+    public func retry(id: Int64) async throws -> Bool {
         guard posting.insert(id).inserted else { throw HeldPostError("It is already being posted.") }
         defer { posting.remove(id) }
         let (record, handler) = try await find(id)
-        try await handler.retry(record)
+        let sent = try await handler.retry(record)
         try await state.markHeldPostPosted(id: id, at: now())
+        return sent
     }
 
     /// Posts each waiting item whose head check passes, and leaves the others for the user.

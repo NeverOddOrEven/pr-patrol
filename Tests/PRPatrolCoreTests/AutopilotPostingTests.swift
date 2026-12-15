@@ -43,6 +43,21 @@ import Testing
             return try #require(await run.coordinator.findings(runID: id))
         }
 
+        /// A thread PR Patrol opened earlier, which the next review finds fixed: it replies there and resolves it.
+        func seedFixedThread() async throws {
+            let marker = Marker(runID: "r0", findingID: "F1", fingerprint: "fp1").text
+            let detail = PullRequestDetail(number: 1, threads: [ReviewThread(id: "T1", path: "a.txt", line: 1, comments: [
+                ThreadComment(id: "c1", databaseId: 501, author: "me", body: "**high** Something is wrong\n\n" + marker),
+            ])])
+            await run.github.set(detail: detail)
+            try await run.state.save(ThreadRecord(threadId: "T1", prKey: run.key(), origin: .prpatrol, isResolved: false))
+            try await run.state.modifyPR(run.key()) { $0.detail = detail }
+            try await run.state.save([FindingRecord(
+                runId: "r0", findingId: "F1", prKey: run.key(), fingerprint: "fp1", path: "a.txt", requestedLine: 1,
+                severity: .high, category: "correctness", quote: "changed 1", status: .posted, threadId: "T1"
+            )])
+        }
+
         /// Reviews GitHub kept. The mock also counts the requests it refused, in `reviews`.
         func landed() async -> Int { await run.github.details[1]?.reviews.count ?? 0 }
 
@@ -189,6 +204,87 @@ import Testing
         #expect(try await world.run.state.run(snapshot.runID)?.status == .posted)
         #expect(try await world.rows().isEmpty)
         #expect(try await world.rows(.posted).count == 1)
+    }
+
+    // MARK: Replies that didn't go
+
+    @Test func aReplyGitHubDidNotTakeIsHeldAndSentAfterALaterPollWithoutASecondReview() async throws {
+        let world = try await World()
+        try await world.seedFixedThread()
+        let snapshot = try await world.review()
+        await world.run.github.set(replyError: .server(status: 502, message: "bad gateway"))
+        guard case .posted(let result) = await world.posting.automatic(snapshot) else {
+            Issue.record("held, though the review landed")
+            return
+        }
+        #expect(result.unsentReplies == 1 && result.replied == 0)
+        #expect(await world.landed() == 1)
+        #expect(try await world.run.state.run(snapshot.runID)?.status == .posted)
+        let row = try #require(try await world.rows().first)
+        #expect(row.reason == .postFailed && row.payload == HeldPostRecord.owesReplies)
+        #expect(row.retryUntil == world.clock.now.addingTimeInterval(PostingService.retryWindow))
+        // A start doesn't take the row for one a kill left behind, though its run is posted.
+        #expect(try await world.run.state.settleStaleHeldReviews(at: world.clock.now) == 0)
+
+        // Failing again keeps the day it has, and with nothing landing says held.
+        world.clock.advance(3600)
+        #expect(await world.retries.afterPoll().posted.isEmpty)
+        #expect(try await world.rows().first?.retryUntil == row.retryUntil)
+        let run = try #require(try await world.run.state.run(snapshot.runID))
+        guard case .held = await world.posting.attempt(run) else {
+            Issue.record("posted, though nothing went")
+            return
+        }
+        #expect(try await world.rows().count == 1)
+
+        await world.run.github.set(replyError: nil)
+        #expect(await world.retries.afterPoll().posted.map(\.id) == [row.id])
+        #expect(await world.run.github.replies.count == 1)
+        #expect(await world.run.github.resolved == ["T1"])
+        #expect(await world.landed() == 1)
+        #expect(try await world.rows().isEmpty)
+    }
+
+    @Test func aClickWhoseReplyFailsSaysSoAndKeepsTheItemForWhatIsLeft() async throws {
+        let world = try await World(gate: true)
+        try await world.seedFixedThread()
+        _ = await world.posting.automatic(try await world.review())
+        let item = try #require(try await world.held.waiting().first)
+        await world.run.github.set(replyError: .forbidden("Resource not accessible"))
+        await #expect(throws: HeldPostError.self) { try await world.held.post(id: item.id) }
+        #expect(await world.landed() == 1)
+        #expect(try await world.rows().count == 1)
+
+        await world.run.github.set(replyError: nil)
+        try await world.held.post(id: item.id)
+        #expect(await world.run.github.replies.count == 1)
+        #expect(await world.landed() == 1)
+        #expect(try await world.rows().isEmpty)
+    }
+
+    @Test func aResolveThatFailsAfterItsReplyIsHeldOnlyWhenTheFailureCanPass() async throws {
+        let world = try await World()
+        try await world.seedFixedThread()
+        await world.run.github.set(resolveError: .server(status: 502, message: "bad gateway"))
+        _ = await world.posting.automatic(try await world.review())
+        #expect(await world.run.github.replies.count == 1)
+        #expect(try await world.rows().first?.reason == .postFailed)
+        await world.run.github.set(resolveError: nil)
+        #expect(await world.retries.afterPoll().posted.count == 1)
+        // Only the resolve was left.
+        #expect(await world.run.github.replies.count == 1)
+        #expect(await world.run.github.resolved == ["T1"])
+        #expect(try await world.rows().isEmpty)
+
+        let other = try await World()
+        try await other.seedFixedThread()
+        await other.run.github.set(resolveError: .forbidden("Resource not accessible"))
+        guard case .posted(let result) = await other.posting.automatic(try await other.review()) else {
+            Issue.record("held")
+            return
+        }
+        #expect(result.unsentReplies == 0 && result.warnings.contains { $0.contains("couldn't resolve") })
+        #expect(try await other.rows().isEmpty)
     }
 
     // MARK: The Findings tab's choices

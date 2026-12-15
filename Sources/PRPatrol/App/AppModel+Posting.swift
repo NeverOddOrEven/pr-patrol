@@ -36,6 +36,13 @@ extension AppModel {
                 if automatic {
                     await self?.announceAutopilot(PatrolEvent(.autopilotPosted, summary: result.summary), prKey: snapshot.prKey)
                 }
+                // Replies that didn't go wait in Ready to Post.
+                if result.unsentReplies > 0, let waiting = (try? await services.state.waitingReview(runID: snapshot.runID)) ?? nil {
+                    await self?.loadHeldPosts()
+                    if automatic {
+                        await self?.announceAutopilot(PatrolEvent(.autopilotHeld, summary: waiting.label), prKey: snapshot.prKey)
+                    }
+                }
             case .held(let reason):
                 await self?.outcome(reason, runID: snapshot.runID)
                 // Only a post that went to Ready to Post is news; a run in triage mode was never going to post.

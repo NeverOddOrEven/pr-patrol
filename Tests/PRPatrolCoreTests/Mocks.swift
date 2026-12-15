@@ -137,7 +137,11 @@ actor MockGitHub: GitHubClient {
         updatedPullRequests.append((pr.number, title, body))
     }
 
-    func reply(toComment commentID: Int, body: String, on pr: PRRef) -> PostedComment {
+    var replyError: GitHubError?
+    func set(replyError: GitHubError?) { self.replyError = replyError }
+
+    func reply(toComment commentID: Int, body: String, on pr: PRRef) throws -> PostedComment {
+        if let replyError { throw replyError }
         replies.append((commentID, body))
         let id = 9000 + replies.count
         change(pr, where: { $0.comments.first?.databaseId == commentID }) {

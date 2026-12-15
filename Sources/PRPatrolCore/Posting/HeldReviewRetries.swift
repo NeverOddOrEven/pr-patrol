@@ -10,6 +10,8 @@ import Foundation
 public actor HeldReviewRetries {
     public struct Report: Equatable, Sendable {
         public var posted: [HeldPostRecord] = []
+        /// Of `posted`, the rows that had nothing left to send: the user had left everything out.
+        public var sentNothing: Set<Int64> = []
         /// Rows that now wait for a click where they didn't before, each with its new reason.
         public var nowWaiting: [HeldPostRecord] = []
     }
@@ -53,7 +55,7 @@ public actor HeldReviewRetries {
                 continue
             }
             do {
-                try await heldPosts.retry(id: id)
+                if try await !heldPosts.retry(id: id) { report.sentNothing.insert(id) }
                 report.posted.append(row)
             } catch {
                 // The post kept the row's reason up to date. One that no longer posts on its own is now for the user.

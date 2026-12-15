@@ -65,9 +65,13 @@ public struct ReviewPosts: HeldPostKindHandler {
             throw HeldPostError("The review is no longer known.")
         }
         do {
-            _ = try await posting.post(runID: runID, options: PostingOptions(
+            let result = try await posting.post(runID: runID, options: PostingOptions(
                 allowMovedHead: allowMovedHead, sendReplies: run.postMode == .comment
             ))
+            // The item stays, to send what is left.
+            if result.unsentReplies > 0 { throw HeldPostError(result.warnings.joined(separator: " ")) }
+        } catch let error as HeldPostError {
+            throw error
         } catch PostingError.headMoved {
             throw HeldPostError("The pull request changed after this review.", moved: true)
         } catch PostingError.pendingReview {
@@ -78,12 +82,14 @@ public struct ReviewPosts: HeldPostKindHandler {
     }
 
     /// Through the same gate and floor as the automatic post it replaces, which also keeps the row up to date.
-    public func retry(_ item: HeldPostRecord) async throws {
+    public func retry(_ item: HeldPostRecord) async throws -> Bool {
         guard let runID = item.runId, let run = try? await state.run(runID) else {
             throw HeldPostError("The review is no longer known.")
         }
-        if case .held(let why) = await posting.attempt(run) {
-            throw HeldPostError(why, pendingReview: item.reason == .pendingReview)
+        switch await posting.attempt(run) {
+        case .held(let why): throw HeldPostError(why, pendingReview: item.reason == .pendingReview)
+        case .posted(let result) where result.unsentReplies > 0: throw HeldPostError(result.warnings.joined(separator: " "))
+        case .posted(let result): return result.reviewID != nil || result.replied > 0 || result.resolved > 0
         }
     }
 }

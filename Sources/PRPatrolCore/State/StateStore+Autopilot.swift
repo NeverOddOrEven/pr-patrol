@@ -107,6 +107,16 @@ extension StateStore {
         }
     }
 
+    /// Marks a run's waiting `review` row as still owing thread replies, though the run itself counts as posted.
+    public func markHeldReviewOwesReplies(runID: String) throws {
+        try database.write { db in
+            try db.execute(
+                sql: "UPDATE heldPosts SET payload = ? WHERE runId = ? AND kind = ? AND status = ?",
+                arguments: [HeldPostRecord.owesReplies, runID, HeldPostKind.review.rawValue, HeldPostStatus.waiting.rawValue]
+            )
+        }
+    }
+
     /// A later automatic run of the pull request has posted or been held, so the findings an older automatic run held
     /// are stale. Its row becomes `superseded`, and a run still waiting is closed as superseded: not dismissed, and
     /// without marking the pull request reviewed. One the user started is never stale.
@@ -133,7 +143,8 @@ extension StateStore {
     }
 
     /// At start: a kill between a post and the settling of its row leaves a waiting row for a run that did post, or that
-    /// was closed. A `confidenceFloor` row waits for findings its run didn't post, so a posted run doesn't settle it.
+    /// was closed. A `confidenceFloor` row waits for findings its run didn't post, and one that owes replies for
+    /// those, so a posted run doesn't settle either.
     /// - Returns: How many rows were settled.
     @discardableResult
     public func settleStaleHeldReviews(at date: Date) throws -> Int {
@@ -149,7 +160,7 @@ extension StateStore {
                     status = .superseded
                 } else if run.closedAs != nil && run.closedAs != .posted {
                     status = .closed
-                } else if run.status == .posted && row.reason != .confidenceFloor {
+                } else if run.status == .posted && row.reason != .confidenceFloor && row.payload != HeldPostRecord.owesReplies {
                     status = .posted
                 } else {
                     status = nil
