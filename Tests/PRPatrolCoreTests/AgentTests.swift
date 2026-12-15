@@ -211,7 +211,10 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         let grok = try GrokAdapter().arguments(restricted)
         #expect(!grok.contains("--always-approve"))
         #expect(grok.contains(["--permission-mode", "dontAsk"]))
-        #expect(grok.contains(["--allow", "Bash(git log)", "--allow", "Bash(git log *)"]))
+        #expect(grok.contains(["--allow", "Bash(git log *)"]))
+        // No allow rule is a bare prefix, which would also allow `git logx` or, for `ls`, `lsof`.
+        let allowed = grok.indices.filter { grok[$0] == "--allow" }.map { grok[$0 + 1] }
+        #expect(allowed.filter { $0.hasPrefix("Bash(") }.allSatisfy { $0.hasSuffix(" *)") })
         #expect(grok.contains(["--allow", "Edit(.prpatrol/**)"]))
         #expect(try GrokAdapter().arguments(terminal).contains(["--permission-mode", "default"]))
         restricted.permissions.allowedCommands = ["a,b"]

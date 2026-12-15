@@ -28,7 +28,7 @@ the rest is untried in real sessions.
 |---|---|---|---|---|
 | standard | `--dangerously-skip-permissions` | `--allow-all-tools` | `--force` | `--always-approve` |
 | allowAll | the same | `--allow-all` (tools, paths, URLs; deny rules still win per `--help`) | the same | the same |
-| restricted, headless | `--permission-mode dontAsk --allowedTools Bash(cmd:*)… Bash(mv:*) Edit(//<wt>/.prpatrol/**) WebFetch(domain:…)` | `--allow-tool shell(…)… shell(mv:*) write(<wt>/.prpatrol/**)` | no `--force`; `allow` in `.cursor/cli.json`: `Shell(cmd)`, `Shell(mv)`, `Write(.prpatrol/**)` | `--permission-mode dontAsk --allow 'Bash(cmd)' --allow 'Bash(cmd *)'… --allow 'Edit(.prpatrol/**)'` |
+| restricted, headless | `--permission-mode dontAsk --allowedTools Bash(cmd:*)… Bash(mv:*) Edit(//<wt>/.prpatrol/**) WebFetch(domain:…)` | `--allow-tool shell(…)… shell(mv:*) write(<wt>/.prpatrol/**)` | no `--force`; `allow` in `.cursor/cli.json`: `Shell(cmd)`, `Shell(mv)`, `Write(.prpatrol/**)` | `--permission-mode dontAsk --allow 'Bash(cmd *)'… --allow 'Edit(.prpatrol/**)'` |
 | restricted, terminal | the same with `--permission-mode default` | the same | the same | the same with `--permission-mode default` |
 | directories | `--add-dir a b…` | `--add-dir a` each | `--add-dir a` each | `--add-dir a` each |
 | urls | in restricted mode only (otherwise unrestricted) | `--allow-url u` each, except with `--allow-all` | not passed | not passed (web fetch is off by default) |
@@ -389,6 +389,13 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
   `subtype` (`error_max_turns`, `error_during_execution`, …). The shared stream reader handles it. Docs say
   `init` and `result` may not pass strict Messages-schema validation. It does not report permission denials,
   so the denied-command count stays zero.
+- **Allow rules in restricted mode** are `--allow 'Bash(cmd *)'` only (since 2026-12-15). The bare `Bash(cmd)` that
+  went with it is, by the bundled `22-permissions-and-safety.md` ("Rule Matching Reference", 2.0.13), a prefix with
+  no word boundary: "`Bash(git)` matches `gitleaks` as well as `git status`", so `ls` allowed `lsof` and `git diff`
+  allowed `git difftool`. The remaining form needs something after the command, so an allowed command run with no
+  arguments is refused unless it is on Grok Build's own read-only list (`ls`, `cat`, `git status` and the like),
+  which is matched by whole words. **From the documentation only: Grok Build wasn't signed in, so no rule form has
+  been run.** A live check still has to show whether some form matches the command alone and nothing longer.
 - **Deny rules** are flags, not a project file: `--deny 'Bash(gh *)'`. The trailing space and star matter, since a bare
   prefix has no word boundary (`Bash(gh)` also matches `ghost`). As a glob that form needs something after the command,
   so for a command of two or more words PR Patrol also sends the bare form (`--deny 'Bash(git push)'`), which stops

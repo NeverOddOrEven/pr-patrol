@@ -72,7 +72,10 @@ public struct GrokAdapter: AgentAdapter {
             arguments += ["--permission-mode", request.mode == .headless ? "dontAsk" : "default"]
             for command in permissions.allowedCommands + ["mv"] {
                 try Self.checkRule(command, "allowed")
-                arguments += ["--allow", "Bash(\(command))", "--allow", "Bash(\(command) *)"]
+                // Not the bare `Bash(cmd)` as well: that is a prefix with no word boundary, so `ls` would allow `lsof`
+                // and `git diff` would allow `git difftool`, which runs any command. The cost is the command with
+                // nothing after it, where Grok Build's own read-only list doesn't cover it.
+                arguments += ["--allow", "Bash(\(command) *)"]
             }
             arguments += ["--allow", "Edit(\(WorktreeManager.scratch)/**)"]
         } else {
