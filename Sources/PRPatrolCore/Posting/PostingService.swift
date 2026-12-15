@@ -71,7 +71,9 @@ public struct PostingPreview: Sendable {
 }
 
 public struct PostingOptions: Sendable {
-    public var triage: Triage
+    /// The Findings tab's choices. Nil means the ones saved for the run, so that no caller sends what the user left
+    /// out or rewrote by leaving this out.
+    public var triage: Triage?
     public var allowMovedHead: Bool
     public var sendReview: Bool
     public var sendReplies: Bool
@@ -84,7 +86,7 @@ public struct PostingOptions: Sendable {
     public var stopIfAnythingLoads: Bool
 
     public init(
-        triage: Triage = Triage(), allowMovedHead: Bool = false, sendReview: Bool = true,
+        triage: Triage? = nil, allowMovedHead: Bool = false, sendReview: Bool = true,
         sendReplies: Bool = true, expected: PostingPlan? = nil, confidenceFloor: Double? = nil,
         stopIfAnythingLoads: Bool = false
     ) {
@@ -223,7 +225,14 @@ public actor PostingService {
         var isResolved = false
     }
 
-    private func gather(_ runID: String, triage: Triage) async throws -> Gathered {
+    private func gather(_ runID: String, triage chosen: Triage?) async throws -> Gathered {
+        // Choices that can't be read throw, which holds the post: sending everything isn't what was chosen.
+        var triage = chosen
+        if triage == nil { triage = try await state.triage(runID: runID) }
+        return try await gather(runID, choices: triage ?? Triage())
+    }
+
+    private func gather(_ runID: String, choices triage: Triage) async throws -> Gathered {
         let config = await config.current.config
         guard let run = try await state.run(runID), let pr = try await state.pr(run.prKey) else {
             throw PostingError.unavailable("That run is no longer known.")
@@ -451,7 +460,8 @@ public actor PostingService {
         try await state.undoDismissal(id: id, at: now())
     }
 
-    public func preview(runID: String, triage: Triage = Triage()) async throws -> PostingPreview {
+    /// - Parameter triage: Nil means the choices saved for the run.
+    public func preview(runID: String, triage: Triage? = nil) async throws -> PostingPreview {
         let gathered = try await gather(runID, triage: triage)
         let result = preview(gathered)
         // A review that is on GitHub and was never recorded would leave "Findings waiting" and nothing to click.

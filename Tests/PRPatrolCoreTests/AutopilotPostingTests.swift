@@ -191,6 +191,57 @@ import Testing
         #expect(try await world.rows(.posted).count == 1)
     }
 
+    // MARK: The Findings tab's choices
+
+    @Test func aHeldReviewPostedFromReadyToPostLeavesOutWhatTheFindingsTabLeftOut() async throws {
+        let world = try await World(gate: true)
+        let snapshot = try await world.review()
+        _ = await world.posting.automatic(snapshot)
+        let finding = try #require(snapshot.document?.findings.first)
+        var triage = Triage()
+        triage.choose(about: finding) { $0.excludedFindings.insert(finding.id) }
+        try await world.run.state.saveTriage(triage, runID: snapshot.runID, at: Date())
+
+        let item = try #require(try await world.held.waiting().first)
+        #expect(try await !world.held.preview(id: item.id).text.contains(finding.finding))
+        #expect(try await world.posting.preview(runID: snapshot.runID).plan.findings.first?.placement == .skipped(.triagedOut))
+        try await world.held.post(id: item.id)
+        let sent = await world.run.github.reviews
+        #expect(sent.allSatisfy { $0.comments.isEmpty && !$0.body.contains(finding.finding) })
+    }
+
+    @Test func aRetryAfterAPollSendsAFindingAsTheUserRewroteIt() async throws {
+        let world = try await World()
+        await world.run.github.set(pendingReview: 77)
+        let snapshot = try await world.review()
+        _ = await world.posting.automatic(snapshot)
+        let finding = try #require(snapshot.document?.findings.first)
+        var edited = finding
+        edited.finding = "Reworded by hand"
+        var triage = Triage()
+        triage.choose(about: finding) { $0.edits[finding.id] = edited }
+        try await world.run.state.saveTriage(triage, runID: snapshot.runID, at: Date())
+
+        await world.run.github.set(pendingReview: nil)
+        #expect(await world.retries.afterPoll().posted.count == 1)
+        let review = try #require(await world.run.github.reviews.first)
+        let text = review.body + review.comments.map(\.body).joined()
+        #expect(text.contains("Reworded by hand") && !text.contains(finding.finding))
+    }
+
+    @Test func choicesThatCanNoLongerBeReadHoldThePostRatherThanSendEverything() async throws {
+        let world = try await World()
+        let snapshot = try await world.review()
+        try await world.run.state.saveTriage(Triage(), runID: snapshot.runID, at: Date())
+        try await world.run.state.corruptTriage(runID: snapshot.runID)
+        guard case .held = await world.posting.automatic(snapshot) else {
+            Issue.record("posted")
+            return
+        }
+        #expect(await world.run.github.reviews.isEmpty)
+        #expect(try await world.rows().first?.reason == .postFailed)
+    }
+
     @Test func aRunTheUserStartedIsNotHeldByTheGate() async throws {
         let world = try await World(gate: true)
         let snapshot = try await world.review(.manual)

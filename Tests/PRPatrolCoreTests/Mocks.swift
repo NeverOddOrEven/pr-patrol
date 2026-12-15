@@ -188,3 +188,10 @@ final class TestClock: @unchecked Sendable {
         lock.withLock { date += seconds }
     }
 }
+
+extension StateStore {
+    /// Leaves a run's saved choices unreadable, as a damaged row would be.
+    func corruptTriage(runID: String) throws {
+        try database.write { try $0.execute(sql: "UPDATE triage SET document = ? WHERE runId = ?", arguments: [Data("{".utf8), runID]) }
+    }
+}

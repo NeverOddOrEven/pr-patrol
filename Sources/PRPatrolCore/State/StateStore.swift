@@ -418,10 +418,11 @@ public actor StateStore {
         }
     }
 
-    /// Nil when nothing was chosen, or what was saved can no longer be read.
+    /// Nil when nothing was chosen. Throws when what was saved can no longer be read, which isn't the same: a post
+    /// that took it for nothing chosen would send what the user left out.
     public func triage(runID: String) throws -> Triage? {
         let data = try database.read { try Data.fetchOne($0, sql: "SELECT document FROM triage WHERE runId = ?", arguments: [runID]) }
-        return data.flatMap { try? JSONDecoder().decode(Triage.self, from: $0) }
+        return try data.map { try JSONDecoder().decode(Triage.self, from: $0) }
     }
 
     /// Saying the same thing twice is one dismissal.

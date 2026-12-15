@@ -149,6 +149,26 @@ import Testing
         #expect(await world.run.github.resolved == ["T1"])
     }
 
+    @Test func aPostThatNamesNoChoicesSendsAResolveAnswerAsTheUserRewroteIt() async throws {
+        let world = try await World()
+        let run = try await world.review("answer-resolve")
+        var triage = Triage()
+        triage.editReply(thread: "T1", drafted: "Thanks, that is fixed at the new line.", to: "Rewritten by hand.")
+        try await world.run.state.saveTriage(triage, runID: run.id, at: Date())
+        _ = try await world.posting.post(runID: run.id)
+        let body = try #require(await world.run.github.replies.first?.body)
+        #expect(body.contains("Rewritten by hand.") && !body.contains("Thanks, that is fixed"))
+    }
+
+    @Test func aPostThatNamesNoChoicesLeavesAloneAResolutionTheUserLeftOut() async throws {
+        let world = try await World()
+        let run = try await world.review("answer-resolve")
+        try await world.run.state.saveTriage(Triage(excludedResolutions: ["T1"]), runID: run.id, at: Date())
+        _ = try await world.posting.post(runID: run.id)
+        #expect(await world.run.github.replies.isEmpty)
+        #expect(await world.run.github.resolved.isEmpty)
+    }
+
     @Test func aResolveAnswerStillPostsItsReplyWhenResolvingIsOffAndLeavesTheThreadOpen() async throws {
         let world = try await World()
         let run = try await world.review("answer-resolve")

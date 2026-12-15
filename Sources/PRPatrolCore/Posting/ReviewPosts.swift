@@ -31,8 +31,12 @@ public struct ReviewPosts: HeldPostKindHandler {
             let below = document.findings.count { finding in floor.map { floor in finding.confidence.map { $0 < floor } ?? false } ?? false }
             return "Review: \(count(below, "finding", "findings")) below the confidence floor"
         }
-        var parts = [count(document.findings.count, "finding", "findings")]
-        if !document.resolutions.isEmpty { parts.append(count(document.resolutions.count, "thread update", "thread updates")) }
+        // As the post would count them: without what the Findings tab left out.
+        let triage = ((try? await state.triage(runID: item.runId ?? "")) ?? nil)?.current(for: document) ?? Triage()
+        let findings = document.findings.count { !triage.excludedFindings.contains($0.id) }
+        let resolutions = document.resolutions.count { !triage.excludedResolutions.contains($0.threadId) }
+        var parts = [count(findings, "finding", "findings")]
+        if resolutions > 0 { parts.append(count(resolutions, "thread update", "thread updates")) }
         return "Review: " + parts.joined(separator: ", ")
     }
 
