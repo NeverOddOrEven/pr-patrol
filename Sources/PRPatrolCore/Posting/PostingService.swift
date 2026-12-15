@@ -31,6 +31,8 @@ public struct PostingPreview: Sendable {
     public var reviewedHead: String
     public var currentHead: String
     public var hasPendingReview: Bool
+    /// Whether GitHub still has the pull request open.
+    public var isOpen = true
     public var input: PostingInput
     public var plan: PostingPlan
 
@@ -84,12 +86,15 @@ public struct PostingOptions: Sendable {
     /// For an automatic post: nothing is sent if any of it may load from outside `review.imageDomains`. A click leaves
     /// it false.
     public var stopIfAnythingLoads: Bool
+    /// For a post that isn't a click in the Findings tab: nothing is sent to a merged or closed pull request.
+    public var stopIfNotOpen = false
 
     public init(
         triage: Triage? = nil, allowMovedHead: Bool = false, sendReview: Bool = true,
         sendReplies: Bool = true, expected: PostingPlan? = nil, confidenceFloor: Double? = nil,
-        stopIfAnythingLoads: Bool = false
+        stopIfAnythingLoads: Bool = false, stopIfNotOpen: Bool = false
     ) {
+        self.stopIfNotOpen = stopIfNotOpen
         self.stopIfAnythingLoads = stopIfAnythingLoads
         self.confidenceFloor = confidenceFloor
         self.triage = triage
@@ -221,6 +226,7 @@ public actor PostingService {
         var input: PostingInput
         var currentHead: String
         var hasPendingReview: Bool
+        var isOpen: Bool
         /// What of this run's is already on GitHub, found by the markers it carries: whether or not it was recorded.
         var landed: [Landed] = []
         /// The review whose body says it is this run's summary, once it has been submitted.
@@ -364,7 +370,8 @@ public actor PostingService {
         input.postedBrief = BriefPosting.posted(in: detail.reviews.filter { $0.author.caseInsensitiveCompare(viewer) == .orderedSame }.map(\.body))
         return Gathered(
             run: run, pr: pr, client: client, viewer: viewer, artifacts: artifacts, input: input,
-            currentHead: fetched.headSha, hasPendingReview: pending, landed: landed, landedReviewID: landedReviewID
+            currentHead: fetched.headSha, hasPendingReview: pending, isOpen: detail.state == .open, landed: landed,
+            landedReviewID: landedReviewID
         )
     }
 
@@ -424,7 +431,7 @@ public actor PostingService {
         PostingPreview(
             runID: gathered.run.id, prKey: gathered.pr.key, postMode: gathered.run.postMode,
             reviewedHead: gathered.run.headSha, currentHead: gathered.currentHead,
-            hasPendingReview: gathered.hasPendingReview, input: gathered.input,
+            hasPendingReview: gathered.hasPendingReview, isOpen: gathered.isOpen, input: gathered.input,
             plan: PostingPlanner.plan(gathered.input)
         )
     }
@@ -515,6 +522,8 @@ public actor PostingService {
         let review = options.sendReview ? plan.review : nil
         let replies = options.sendReplies ? plan.replies : []
         if !(review == nil && replies.isEmpty) {
+            // Ahead of everything that would make a row: a merged or closed pull request takes no post.
+            if options.stopIfNotOpen, !gathered.isOpen { throw PostingError.unavailable(Self.notOpen) }
             // Looked at first: a wait for a moved head or a pending review would promise a post that this stops.
             if options.stopIfAnythingLoads, !plan.safeguards.wouldLoad.isEmpty {
                 throw PostingError.wouldLoad(plan.safeguards.wouldLoad)
@@ -1035,7 +1044,10 @@ public actor PostingService {
     /// held when any of it may load from outside `review.imageDomains`.
     public func attempt(_ run: RunRecord) async -> AutomaticPosting {
         var settings: EffectiveAutopilot?
-        if run.trigger.isAutomatic, let repoKey = try? await state.pr(run.prKey)?.repoKey {
+        let pr = try? await state.pr(run.prKey)
+        // As the last poll saw it, in case GitHub can't be asked: `post` asks GitHub itself.
+        if let pr, pr.state != .open { return .held(Self.notOpen) }
+        if run.trigger.isAutomatic, let repoKey = pr?.repoKey {
             settings = await config.current.config.autopilot(forRepositoryKey: repoKey)
         }
         do {
@@ -1043,6 +1055,7 @@ public actor PostingService {
                 // Held only if something would have gone out: a review whose findings are all already there has no post.
                 let preview = try await self.preview(runID: run.id)
                 if !preview.plan.isEmpty {
+                    if !preview.isOpen { return .held(Self.notOpen) }
                     await hold(run, .gate)
                     await supersedeOlder(than: run)
                     return .held("Held by the gate: it waits in Ready to Post.")
@@ -1052,7 +1065,7 @@ public actor PostingService {
                 do {
                     let result = try await post(runID: run.id, options: PostingOptions(
                         sendReplies: run.postMode == .comment, confidenceFloor: settings?.confidenceFloor,
-                        stopIfAnythingLoads: true
+                        stopIfAnythingLoads: true, stopIfNotOpen: true
                     ))
                     if result.unsentReplies > 0 {
                         // Ahead of the floor: the next try applies that again.
@@ -1075,6 +1088,8 @@ public actor PostingService {
             return .held(await holdAfterFailure(run, error))
         }
     }
+
+    static let notOpen = "That pull request isn't open, so nothing was posted."
 
     /// Whether a failure is one that passes by itself: GitHub having a bad moment, a limit that resets, no network.
     static func isPassing(_ error: any Error) -> Bool {

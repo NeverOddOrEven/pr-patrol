@@ -115,6 +115,23 @@ import Testing
         #expect(await world.run.github.issueComments.count == 1)
     }
 
+    @Test func noneIsMadeOnAPullRequestThatMergedWhileItsRunWasGoing() async throws {
+        let world = try await World()
+        let id = try await world.review("split")
+        let state = world.run.state
+        try await state.settleHeldPosts(prKey: world.run.key(), kind: .splitProposal, as: .closed, at: Date())
+        var pr = try #require(try await state.pr(world.run.key()))
+        let run = try #require(try await state.run(id))
+        let brief = try BriefParser.parse(Data(contentsOf: world.run.remote.paths.runDirectory(for: pr.ref, runID: id).appending(path: "brief.json")))
+        pr.state = .merged
+        try await SplitProposals.runEnded(run, pr: pr, brief: brief, state: state, paths: world.run.remote.paths, at: Date())
+        #expect(try await world.held() == [.closed])
+        // Open, the same call does make one.
+        pr.state = .open
+        try await SplitProposals.runEnded(run, pr: pr, brief: brief, state: state, paths: world.run.remote.paths, at: Date())
+        #expect(try await world.held() == [.closed, .waiting])
+    }
+
     @Test func noneIsMadeOnTheUsersOwnPullRequest() async throws {
         let world = try await World()
         try await world.run.state.modifyPR(world.run.key()) { $0.isMine = true }

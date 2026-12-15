@@ -66,7 +66,7 @@ public struct ReviewPosts: HeldPostKindHandler {
         }
         do {
             let result = try await posting.post(runID: runID, options: PostingOptions(
-                allowMovedHead: allowMovedHead, sendReplies: run.postMode == .comment
+                allowMovedHead: allowMovedHead, sendReplies: run.postMode == .comment, stopIfNotOpen: true
             ))
             // The item stays, to send what is left.
             if result.unsentReplies > 0 { throw HeldPostError(result.warnings.joined(separator: " ")) }

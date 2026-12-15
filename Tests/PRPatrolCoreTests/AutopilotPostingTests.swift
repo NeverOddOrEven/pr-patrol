@@ -206,6 +206,62 @@ import Testing
         #expect(try await world.rows(.posted).count == 1)
     }
 
+    // MARK: Merged or closed pull requests
+
+    @Test(arguments: [true, false])
+    func nothingPostsOnItsOwnToAMergedPullRequestNorWaitsInReadyToPost(known: Bool) async throws {
+        for gate in [false, true] {
+            let world = try await World(gate: gate)
+            let snapshot = try await world.review()
+            await world.run.github.set(detail: PullRequestDetail(number: 1, state: .merged))
+            if known { try await world.run.state.modifyPR(world.run.key()) { $0.state = .merged } }
+            guard case .held(let why) = await world.posting.automatic(snapshot) else {
+                Issue.record("posted")
+                return
+            }
+            #expect(why.contains("isn't open"))
+            #expect(await world.run.github.reviews.isEmpty)
+            #expect(try await world.rows().isEmpty)
+            #expect(try await world.run.state.run(snapshot.runID)?.status == .findingsReady)
+        }
+    }
+
+    @Test func aPendingReviewOnAMergedPullRequestMakesNoRowEither() async throws {
+        let world = try await World()
+        let snapshot = try await world.review()
+        await world.run.github.set(pendingReview: 77)
+        await world.run.github.set(detail: PullRequestDetail(number: 1, state: .closed))
+        guard case .held = await world.posting.automatic(snapshot) else {
+            Issue.record("posted")
+            return
+        }
+        #expect(try await world.rows().isEmpty)
+    }
+
+    @Test func aHeldReviewOfAPullRequestThatMergedSinceIsNotPostedByAClickInReadyToPost() async throws {
+        let world = try await World(gate: true)
+        _ = await world.posting.automatic(try await world.review())
+        let item = try #require(try await world.held.waiting().first)
+        await world.run.github.set(detail: PullRequestDetail(number: 1, state: .merged))
+        await #expect(throws: HeldPostError.self) { try await world.held.post(id: item.id) }
+        #expect(await world.run.github.reviews.isEmpty)
+
+        // A start closes what still waits there once the merge is known.
+        #expect(try await world.run.state.closeHeldPostsOfClosedPRs(at: world.clock.now) == 0)
+        try await world.run.state.modifyPR(world.run.key()) { $0.state = .merged }
+        #expect(try await world.run.state.closeHeldPostsOfClosedPRs(at: world.clock.now) == 1)
+        #expect(try await world.rows().isEmpty)
+        #expect(try await world.rows(.closed).count == 1)
+    }
+
+    @Test func aClickInTheFindingsTabStillPostsToAMergedPullRequest() async throws {
+        let world = try await World(gate: true)
+        let snapshot = try await world.review()
+        await world.run.github.set(detail: PullRequestDetail(number: 1, state: .merged))
+        _ = try await world.posting.post(runID: snapshot.runID)
+        #expect(await world.run.github.reviews.count == 1)
+    }
+
     // MARK: Replies that didn't go
 
     @Test func aReplyGitHubDidNotTakeIsHeldAndSentAfterALaterPollWithoutASecondReview() async throws {

@@ -210,6 +210,9 @@ final class AppModel {
             if let settled = try? await services.state.settleStaleHeldReviews(at: Date()), settled > 0 {
                 await logger.log(.info, "Settled \(settled) held reviews whose runs had been posted or closed.")
             }
+            if let closed = try? await services.state.closeHeldPostsOfClosedPRs(at: Date()), closed > 0 {
+                await logger.log(.info, "Closed \(closed) items waiting in Ready to Post on pull requests that aren't open any more.")
+            }
             await postAutomatically(services)
         } catch {
             await fail("Couldn't open the PR Patrol home at \(paths.root.path): \(error.localizedDescription)")

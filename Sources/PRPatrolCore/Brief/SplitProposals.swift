@@ -92,7 +92,8 @@ public struct SplitProposals: HeldPostKindHandler {
     /// As a run ends: a valid brief that proposes a split replaces any proposal still waiting on the pull request,
     /// unless the last one posted there proposed the same; a valid brief that proposes none closes the waiting one.
     static func runEnded(_ run: RunRecord, pr: PRRecord, brief: BriefDocument?, state: StateStore, paths: AppPaths, at date: Date) async throws {
-        guard !pr.isMine, let brief else { return }
+        // A merged or closed pull request takes no proposal, and its waiting items were settled when it closed.
+        guard !pr.isMine, pr.state == .open, let brief else { return }
         guard let split = brief.split else {
             try await state.settleHeldPosts(prKey: pr.key, kind: .splitProposal, as: .closed, at: date)
             return

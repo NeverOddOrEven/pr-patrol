@@ -142,6 +142,23 @@ extension StateStore {
         }
     }
 
+    /// At start: closes the items still waiting on a pull request that isn't open. A poll settles them when it sees
+    /// the pull request close, so these are ones queued after that.
+    /// - Returns: How many rows were closed.
+    @discardableResult
+    public func closeHeldPostsOfClosedPRs(at date: Date) throws -> Int {
+        try database.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE heldPosts SET status = ?, settledAt = ?
+                    WHERE status = ? AND prKey IN (SELECT key FROM prs WHERE state != ?)
+                    """,
+                arguments: [HeldPostStatus.closed.rawValue, date, HeldPostStatus.waiting.rawValue, PullRequestState.open.rawValue]
+            )
+            return db.changesCount
+        }
+    }
+
     /// At start: a kill between a post and the settling of its row leaves a waiting row for a run that did post, or that
     /// was closed. A `confidenceFloor` row waits for findings its run didn't post, and one that owes replies for
     /// those, so a posted run doesn't settle either.
