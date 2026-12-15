@@ -35,7 +35,8 @@ public enum StackFixPrompt {
             let on = member.stackedOn.map { "stacked on #\($0)" } ?? "the lowest here"
             let feedback = member.openFeedback == 0 ? "no open feedback"
                 : member.openFeedback == 1 ? "1 open item" : "\(member.openFeedback) open items"
-            return "- #\(p.number), \(on): worktree `\(p.worktree)`, on `\(p.branch)`; \(feedback)."
+            let branch = BranchSessionPrompt.named(p.branch).map { "on \($0)" } ?? "on its own branch"
+            return "- #\(p.number), \(on): worktree `\(p.worktree)`, \(branch); \(feedback)."
         }.joined(separator: "\n")
         let context = others.isEmpty ? ""
             : "\n\nThe stack also holds \(CommentRenderer.list(others)), which you can read about but not change here."
@@ -147,7 +148,7 @@ public enum StackFixPrompt {
             ### #\(p.number)
 
             \(BranchSessionPrompt.place(p))
-            - Its base branch, `\(p.baseRef)`, was at `\(p.baseSha)` when this session started.
+            - Its base branch\(BranchSessionPrompt.named(p.baseRef).map { ", \($0)," } ?? "") was at `\(p.baseSha)` when this session started.
 
             \(BranchSessionPrompt.pushing(p, consent: "Push it only when I say so."))
             """

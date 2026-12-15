@@ -422,6 +422,13 @@ public enum BranchSessionPrompt {
             """
     }
 
+    /// A branch name as it may stand in a session's instructions: quoted where it is safe in a command, and otherwise
+    /// left out. Whoever opens the pull request chooses the name, and git allows a backtick in one, which would end
+    /// the quoting, and spaces of other kinds, which can make it read as more instructions.
+    static func named(_ branch: String) -> String? {
+        PushTarget.isSafeBranch(branch) ? "`\(branch)`" : nil
+    }
+
     /// Which pull request and worktree, and how its branch stands.
     /// - Parameter asking: Whether the session is to ask before acting on what it finds; a blank session isn't.
     static func place(_ p: Parameters, asking: Bool = true) -> String {
@@ -429,14 +436,16 @@ public enum BranchSessionPrompt {
         let worktree: String
         switch p.head {
         case .onBranch:
-            worktree = "on `\(p.branch)` (the pull request's own branch, checked out locally), at `\(p.tip)`."
+            worktree = (named(p.branch).map { "on \($0) (the pull request's own branch, checked out locally)" }
+                ?? "on the pull request's own branch, checked out locally") + ", at `\(p.tip)`."
         case .detached, .other:
             var where_ = "with HEAD detached"
             if case .other(let other) = p.head {
                 where_ = PushTarget.isSafeBranch(other) ? "on `\(other)`" : "on another local branch"
             }
             worktree = "at `\(p.tip)`, \(where_): an earlier session left it off the pull request's own branch, "
-                + "`\(p.branch)`, which is still here and holds that branch's commits (`git log \(p.headSha)..\(p.branch)`)."
+                + (named(p.branch).map { "\($0), which is still here and holds that branch's commits (`git log \(p.headSha)..\(p.branch)`)." }
+                    ?? "which is still here and holds that branch's commits.")
                 + (asking ? " Tell me, and ask before you switch branches or move commits." : "")
         }
         var place = """
@@ -536,7 +545,7 @@ public enum BranchSessionPrompt {
     }
 
     static func base(_ p: Parameters, kind: SessionKind) -> String {
-        var standing = "- `\(p.baseRef)` was at `\(p.baseSha)` when this session started."
+        var standing = "- \(named(p.baseRef) ?? "The base branch") was at `\(p.baseSha)` when this session started."
         if let status = p.status {
             if !status.needsRebase {
                 standing += " The branch has everything on it."
