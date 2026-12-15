@@ -8,6 +8,35 @@ A survey of the code for `REVIEW.md` turned up these bugs. They were then checke
 **Not pushed on purpose.** This repository is public, and several sections say how to exploit a bug that is not fixed
 yet. Fix them before pushing `main`. `REVIEW.md` takes effect for local reviews only once it is pushed.
 
+## Outcome (2026-12-15)
+
+All twelve are fixed on `main`, one commit each (bugs 1 and 2 share one), with tests; `swift test` passes. Still not
+pushed: `/code-review` comes first.
+
+Decisions taken, each the recommendation below unless said:
+
+| # | Taken |
+|---|---|
+| 2 | The plain-text editor; Reveal in Finder if the system has none |
+| 3 | Titles: mentions and the marker only. Descriptions: the full safeguards, so a screenshot the agent carried over from your own description becomes its alt text; the sheet says what changed and what you type there is sent as typed. This was the open one: say if images already in the description should be kept instead |
+| 4 | Not done: an unsafe branch is still checked out under its own name |
+| 6 | Held only when the resolve's failure can pass |
+| 7 | A Findings-tab Post on a closed pull request still works |
+| 8 | Discard leaves `refs/prpatrol/kept/<number>/<commit>`; the branch is checked out again only in a clean worktree whose HEAD holds no commits of its own. Kept refs are never deleted |
+| 9 | Widened, with a note. A two-word deny for a tool Copilot doesn't list is sent as written, with a note that it may not hold |
+| 10 | Stripped in every session, Open Session included. Claude's chosen effort is pinned; with no effort chosen nothing is pinned |
+| 11 | Not done: `--disable-auto-update` isn't passed |
+
+Open:
+
+- **Bug 12 was changed without the live check it asked for.** Grok Build isn't signed in on this Mac, so nothing
+  could be run. The bare `Bash(cmd)` allow rule is gone, which can only narrow what restricted mode allows; the cost
+  is that an allowed command with no arguments is refused unless Grok Build's own read-only list covers it. The same
+  goes for the bare deny form added for bug 9. Once signed in, check which rule form matches a command alone and
+  nothing longer.
+- Bug 9: Copilot's matching wasn't run either; the rule forms are from `copilot help permissions` 1.0.124.
+- Bug 10: whether an empty `CLAUDE_CODE_EFFORT_LEVEL` counts as unset wasn't checked live.
+
 ## Bugs
 
 | # | Bug | Severity | Evidence | Rough size |
