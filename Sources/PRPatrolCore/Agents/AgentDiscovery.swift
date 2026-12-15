@@ -94,8 +94,14 @@ public actor AgentDiscovery {
         cache["\(kind.rawValue) \(config.binary)"]
     }
 
-    /// Finds the agent and checks it is signed in.
+    /// Finds the agent and checks it is signed in. One found earlier is asked again which tool it is: a link can be
+    /// pointed at another program without its path changing, as `cursor-agent update --channel grok` does, and the
+    /// other tool's flags mean something else to it. It also brings the version up to date.
     public func preflight(_ kind: AgentKind, config: AgentConfig) async throws -> AgentLocation {
+        let key = "\(kind.rawValue) \(config.binary)"
+        if let cached = cache[key] {
+            cache[key] = try? await probe(kind, path: cached.path, name: URL(filePath: cached.path).lastPathComponent)
+        }
         let location = try await locate(kind, config: config)
         let adapter = AgentAdapters.adapter(for: kind)
         if let arguments = adapter.authArguments, let result = try? await output(location.path, arguments),

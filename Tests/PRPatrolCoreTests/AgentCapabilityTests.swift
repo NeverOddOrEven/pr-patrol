@@ -319,3 +319,60 @@ private struct CannedRunner: ProcessRunning {
         #expect(await capabilities(.claude, [["--help"]: "usage: claude"]) == AgentCapabilities())
     }
 }
+
+/// A link that is pointed at another program keeps its path, so what was found there is asked again before a session.
+@Suite struct SwitchedBinaryTests {
+    private func script(_ temporary: TemporaryDirectory, _ name: String, version: String) throws -> URL {
+        let file = try temporary.write("#!/bin/sh\ncase \"$1\" in\n--version) echo '\(version)' ;;\nstatus) echo 'Logged in' ;;\nesac\n", to: name)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        return file
+    }
+
+    private func point(_ link: URL, at target: URL) throws {
+        try? FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+    }
+
+    private func discovery() -> AgentDiscovery {
+        AgentDiscovery(shell: LoginShell(shell: "/usr/bin/false", fallback: ["PATH": "/usr/bin:/bin"]))
+    }
+
+    @Test func aCursorAgentSwitchedToGrokBuildIsRefusedBeforeTheNextSessionAndTheReverse() async throws {
+        let temporary = try TemporaryDirectory()
+        let cursor = try script(temporary, "real-cursor", version: "2026.12.04-3564be9")
+        let grok = try script(temporary, "real-grok", version: "grok 2.0.13 (c886b8920efa)")
+        let link = temporary.path("cursor-agent")
+        var config = AgentConfig()
+        config.binary = link.path
+
+        try point(link, at: cursor)
+        let asCursor = discovery()
+        #expect(try await asCursor.preflight(.cursor, config: config).version == "2026.12.04-3564be9")
+        try point(link, at: grok)
+        do {
+            _ = try await asCursor.preflight(.cursor, config: config)
+            Issue.record("Grok Build was taken for cursor-agent")
+        } catch {
+            #expect(error.localizedDescription.contains("is Grok Build") && error.localizedDescription.contains("--channel cursor"))
+        }
+        #expect(await asCursor.known(.cursor, config: config) == nil)
+
+        let asGrok = discovery()
+        #expect(try await asGrok.preflight(.grok, config: config).version.hasPrefix("grok 2.0.13"))
+        try point(link, at: cursor)
+        await #expect(throws: AgentError.self) { try await asGrok.preflight(.grok, config: config) }
+    }
+
+    @Test func anUnchangedBinaryStillPassesAndAnUpdatedOneReportsItsNewVersion() async throws {
+        let temporary = try TemporaryDirectory()
+        let link = temporary.path("cursor-agent")
+        try point(link, at: try script(temporary, "one", version: "2026.12.04-aaa"))
+        var config = AgentConfig()
+        config.binary = link.path
+        let discovery = discovery()
+        for _ in 0..<2 { #expect(try await discovery.preflight(.cursor, config: config).version == "2026.12.04-aaa") }
+        try point(link, at: try script(temporary, "two", version: "2026.12.10-bbb"))
+        #expect(try await discovery.preflight(.cursor, config: config).version == "2026.12.10-bbb")
+        #expect(await discovery.known(.cursor, config: config)?.version == "2026.12.10-bbb")
+    }
+}

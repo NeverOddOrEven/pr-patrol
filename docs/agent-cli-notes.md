@@ -362,6 +362,9 @@ The old CLI's documentation could no longer be read.
 PR Patrol drives **both, as two separate agents** (`cursor` and `grok`, since 2026-12-07: both can be
 installed side by side, and were here). The version a binary reports says which it is: `grok …` or a
 version starting `2.` is Grok Build; anything else (a date such as `2025.10.28`) is `cursor-agent`.
+The check runs before every session, not only when the binary is first found (since 2026-12-15): a link keeps
+its path when it is pointed at the other program, and the 2026.12.10 bundle can also switch channels by itself in a
+non-headless run, behind a server flag that is off by default (read from its code, not seen happening).
 `cursor` looks for `cursor-agent`, then `agent`, and takes neither if it is Grok Build; `agent` must
 also say "cursor" in its version or `about` output. `grok` looks for `grok`, then `agent` and
 `cursor-agent`, and takes only Grok Build: after `cursor-agent update --channel grok` the old names

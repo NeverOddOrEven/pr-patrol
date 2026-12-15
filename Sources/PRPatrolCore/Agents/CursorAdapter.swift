@@ -26,7 +26,8 @@ public struct CursorAdapter: AgentAdapter {
     public func identityProblem(name: String, version: String, about: String) -> String? {
         // Grok Build installs itself as `agent` too.
         if GrokAdapter.isGrokBuild(version: version) {
-            return "`\(name)` is Grok Build (\(version.prefix(40))), which PR Patrol runs as grok, not cursor."
+            return "`\(name)` is Grok Build (\(version.prefix(40))), which PR Patrol runs as grok, not cursor. "
+                + "`cursor-agent update --channel cursor` switches it back."
         }
         // `agent` is a name anything might use.
         if name == "agent", !(version + about).lowercased().contains("cursor") {
