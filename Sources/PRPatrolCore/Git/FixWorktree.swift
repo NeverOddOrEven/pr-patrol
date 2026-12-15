@@ -7,18 +7,28 @@ public struct FixWorktreeState: Equatable, Sendable {
     public var tip: String
     /// Paths with changes not yet committed. PR Patrol's own files and the sanitizer's swaps don't count.
     public var uncommitted: [String]
-    /// Commits on the branch that the pull request's head doesn't have. Nil when that can't be told.
+    /// Commits that the pull request's head doesn't have, whether checked out or on the pull request's own branch
+    /// here. Nil when that can't be told.
     public var unpushed: Int?
 
     /// Nothing would be lost by removing it.
     public var isSettled: Bool { uncommitted.isEmpty && unpushed == 0 }
 }
 
+/// Where a fix worktree's HEAD is.
+public enum FixHead: Equatable, Sendable {
+    case onBranch
+    case detached
+    case other(branch: String)
+}
+
 public struct PreparedFix: Equatable, Sendable {
     public var url: URL
     public var fetched: FetchedPR
     public var branch: String
-    /// Where the branch is now.
+    /// Where the worktree's HEAD is, which an earlier session may have moved off the branch.
+    public var head: FixHead
+    /// The commit checked out.
     public var tip: String
     /// The worktree carries work from an earlier session.
     public var reused: Bool
@@ -67,9 +77,12 @@ extension WorktreeManager {
             var reused = false
             var keep = false
             if isCheckedOut(worktree) {
-                let state = try await inspectFix(pr, headSha: fetched.headSha)
-                keep = state.map { !$0.isSettled || $0.tip == fetched.headSha } ?? false
+                let state = try await inspectFix(pr, headSha: fetched.headSha, branch: branch)
+                keep = state.map { !$0.isSettled || ($0.tip == fetched.headSha && $0.branch == branch) } ?? false
                 reused = state.map { !$0.isSettled } ?? false
+                if keep, let state, state.branch != branch, state.uncommitted.isEmpty {
+                    try await returnToBranch(branch, from: state.tip, head: fetched.headSha, worktree: worktree, mirror: mirror)
+                }
             }
             if !keep {
                 try await removeWorktree(at: worktree, mirror: mirror)
@@ -79,6 +92,8 @@ extension WorktreeManager {
                         message: "The branch \(branch) is checked out for another pull request's fix, in \(other). Discard that fix first."
                     )
                 }
+                // `-B` moves the branch, and the mirror keeps no reflog.
+                try await keepAside([branchTip(branch, mirror: mirror)], of: pr, unlessIn: fetched.headSha, mirror: mirror)
                 try FileManager.default.createDirectory(at: worktree.deletingLastPathComponent(), withIntermediateDirectories: true)
                 // Checked out by the sanitizer, so that the PR's configuration is never written here.
                 _ = try await git.run([
@@ -99,8 +114,10 @@ extension WorktreeManager {
             if let stack {
                 _ = try await writeStack(stack, headSha: fetched.headSha, host: host, into: worktree, mirror: mirror)
             }
+            let current = try await currentBranch(worktree)
             return PreparedFix(
-                url: worktree, fetched: fetched, branch: try await currentBranch(worktree) ?? branch, tip: tip, reused: reused,
+                url: worktree, fetched: fetched, branch: branch,
+                head: current == branch ? .onBranch : current.map { .other(branch: $0) } ?? .detached, tip: tip, reused: reused,
                 containsHead: await isAncestor(fetched.headSha, of: tip, mirror: mirror),
                 status: try? await BranchStatus.compute(git: git, mirror: mirror, base: fetched.baseSha, head: tip)
             )
@@ -116,6 +133,36 @@ extension WorktreeManager {
               let components = AppPaths.resolvedComponents(file), let root = AppPaths.resolvedComponents(mirror)
         else { throw GitFailure(message: "\(worktree.path) isn't one of the mirror's worktrees any more.") }
         return components.dropFirst(root.count).joined(separator: "/")
+    }
+
+    /// Where the local branch is, if there is one.
+    private func branchTip(_ branch: String, mirror: URL) async -> String? {
+        let sha = try? await git.text(["--git-dir", mirror.path, "rev-parse", "--verify", "--quiet", "refs/heads/\(branch)^{commit}"])
+        return sha.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Gives each commit that `head` doesn't have a ref of its own, so that it outlasts the branch or worktree that
+    /// held it. The name ends in the commit, which `referencedPRs` doesn't read as a pull request's number.
+    private func keepAside(_ commits: [String?], of pr: PRRef, unlessIn head: String?, mirror: URL) async throws {
+        for commit in Set(commits.compactMap { $0 }) {
+            // The agent can rewrite the worktree's `.git`, so its HEAD needn't be a commit of this repository.
+            guard commit.wholeMatch(of: /[0-9a-f]{40,64}/) != nil,
+                  (try? await git.run(["--git-dir", mirror.path, "cat-file", "-e", "\(commit)^{commit}"])) != nil
+            else { continue }
+            if let head, await isAncestor(commit, of: head, mirror: mirror) { continue }
+            _ = try await git.run(["--git-dir", mirror.path, "update-ref", Self.keptRef(pr.number, commit), commit])
+        }
+    }
+
+    static func keptRef(_ number: Int, _ commit: String) -> String { "refs/prpatrol/kept/\(number)/\(commit)" }
+
+    /// Checks the pull request's branch out again in a clean worktree whose HEAD an earlier session left elsewhere,
+    /// unless HEAD holds commits of its own. The sparse checkout keeps the pull request's configuration out.
+    private func returnToBranch(_ branch: String, from tip: String, head: String, worktree: URL, mirror: URL) async throws {
+        guard let branchTip = await branchTip(branch, mirror: mirror) else { return }
+        let own = try? await git.text(["--git-dir", mirror.path, "rev-list", "--count", tip, "^\(branchTip)", "^\(head)"])
+        guard own == "0" else { return }
+        _ = try? await git.run(["checkout", "--quiet", branch, "--"], in: worktree)
     }
 
     /// The other worktree that has `branch` checked out, if one does. The caller holds the repository's lock.
@@ -164,15 +211,16 @@ extension WorktreeManager {
     }
 
     /// The fix worktree's state, if it has one. Nothing would be lost by removing it once it is settled.
-    public func fixState(_ pr: PRRef, headSha: String?) async throws -> FixWorktreeState? {
+    /// - Parameter branch: The pull request's own branch, whose commits count as unpushed wherever HEAD is.
+    public func fixState(_ pr: PRRef, headSha: String?, branch: String?) async throws -> FixWorktreeState? {
         guard isCheckedOut(paths.fixWorktree(for: pr)) else { return nil }
         return try await mirrors.exclusively(pr.repo) { [self] in
-            try await inspectFix(pr, headSha: headSha)
+            try await inspectFix(pr, headSha: headSha, branch: branch)
         }
     }
 
     /// The caller holds the repository's lock.
-    func inspectFix(_ pr: PRRef, headSha: String?) async throws -> FixWorktreeState? {
+    func inspectFix(_ pr: PRRef, headSha: String?, branch: String?) async throws -> FixWorktreeState? {
         let worktree = paths.fixWorktree(for: pr)
         let mirror = paths.mirror(for: pr.repo)
         guard isCheckedOut(worktree), FileManager.default.fileExists(atPath: mirror.path) else { return nil }
@@ -186,7 +234,10 @@ extension WorktreeManager {
         )
         var unpushed: Int?
         if let headSha, headSha.wholeMatch(of: /[0-9a-f]{40,64}/) != nil {
-            unpushed = Int((try? await git.text(["--git-dir", mirror.path, "rev-list", "--count", "\(headSha)..\(tip)"])) ?? "")
+            // An earlier session may have left HEAD elsewhere, with its commits still on the branch.
+            var tips = [tip]
+            if let branch, let branchTip = await branchTip(branch, mirror: mirror) { tips.append(branchTip) }
+            unpushed = Int((try? await git.text(["--git-dir", mirror.path, "rev-list", "--count"] + tips + ["^\(headSha)"])) ?? "")
         }
         return FixWorktreeState(
             url: worktree, branch: try await currentBranch(worktree) ?? "(detached)", tip: tip,
@@ -218,19 +269,25 @@ extension WorktreeManager {
     /// - Returns: Whether it was removed.
     @discardableResult
     public func removeFix(
-        _ pr: PRRef, headSha: String?, onlyIfSettled: Bool, unless busy: @escaping @Sendable () async -> Bool = { false }
+        _ pr: PRRef, headSha: String?, branch: String?, onlyIfSettled: Bool, unless busy: @escaping @Sendable () async -> Bool = { false }
     ) async throws -> Bool {
         let worktree = paths.fixWorktree(for: pr)
         guard FileManager.default.fileExists(atPath: worktree.path) || isCheckedOut(worktree) else { return false }
         return try await mirrors.exclusively(pr.repo) { [self] in
             if await busy() { return false }
             if onlyIfSettled {
-                guard let state = try? await inspectFix(pr, headSha: headSha), state.isSettled else { return false }
+                guard let state = try? await inspectFix(pr, headSha: headSha, branch: branch), state.isSettled else { return false }
             }
             let mirror = paths.mirror(for: pr.repo)
-            if FileManager.default.fileExists(atPath: mirror.path) { try await mirrors.restoreConfiguration(of: pr.repo) }
-            // The branch stays: it may be the mirror's own HEAD, and the next fix resets it, so until then any
-            // commits discarded with the worktree can still be found on it.
+            if FileManager.default.fileExists(atPath: mirror.path) {
+                try await mirrors.restoreConfiguration(of: pr.repo)
+                // The branch stays, as it may be the mirror's own HEAD, but the next fix resets it, and a detached
+                // HEAD's commits go with the worktree.
+                var tips: [String?] = []
+                if isCheckedOut(worktree) { tips.append(try? await git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: worktree)) }
+                if let branch { tips.append(await branchTip(branch, mirror: mirror)) }
+                try await keepAside(tips, of: pr, unlessIn: headSha, mirror: mirror)
+            }
             try await removeWorktree(at: worktree, mirror: mirror)
             return true
         }

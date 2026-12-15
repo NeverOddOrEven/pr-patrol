@@ -374,7 +374,7 @@ extension AppModel {
 
     /// The PR's fix worktree, as it stands now.
     func fixWorktree(_ pr: PRRecord) async -> FixWorktreeState? {
-        try? await services?.worktrees.fixState(pr.ref, headSha: pr.headSha)
+        try? await services?.worktrees.fixState(pr.ref, headSha: pr.headSha, branch: pr.headRef)
     }
 
     /// Asks first, showing what would be lost.
@@ -395,7 +395,7 @@ extension AppModel {
             do {
                 // Asked again once the mirror is held, in case a session starts meanwhile.
                 try await worktrees.removeFix(
-                    pr.ref, headSha: pr.headSha, onlyIfSettled: false, unless: { await runs.busyPRs().contains(pr.key) }
+                    pr.ref, headSha: pr.headSha, branch: pr.headRef, onlyIfSettled: false, unless: { await runs.busyPRs().contains(pr.key) }
                 )
             } catch {
                 await fail("Couldn't discard the branch worktree: \(error.localizedDescription)")
@@ -648,7 +648,7 @@ enum FixDiscardText {
         case let commits?: held.append((commits == 1 ? "1 commit" : "\(commits) commits") + " not pushed")
         }
         guard !held.isEmpty else { return "Everything in it is committed and pushed, so nothing is lost." }
-        return "It holds \(held.joined(separator: " and ")). Changes not committed are lost. Commits stay on \(state.branch) "
-            + "in PR Patrol's copy of the repository until the next session on the branch resets it."
+        return "It holds \(held.joined(separator: " and ")). Changes not committed are lost. Commits not pushed are kept in "
+            + "PR Patrol's copy of the repository, under refs/prpatrol/kept."
     }
 }

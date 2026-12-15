@@ -307,7 +307,7 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         #expect(try await remote.worktrees.remove(pr))
         #expect(read(fix.url, "a.txt") == "work in progress\n")
 
-        let state = try #require(try await remote.worktrees.fixState(pr, headSha: head))
+        let state = try #require(try await remote.worktrees.fixState(pr, headSha: head, branch: "feature"))
         #expect(state.uncommitted == ["a.txt"])
         #expect(state.unpushed == 0)
         #expect(!state.isSettled)
@@ -339,15 +339,15 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         let fix = try await prepareFix(remote)
         try remote.temporary.write("three\n", to: "home/worktrees/org/repo/fix-1/a.txt")
         let fixed = try await commit(remote, in: fix.url, "Fix a")
-        #expect(try await remote.worktrees.fixState(pr, headSha: head)?.unpushed == 1)
-        #expect(try await !remote.worktrees.removeFix(pr, headSha: head, onlyIfSettled: true))
+        #expect(try await remote.worktrees.fixState(pr, headSha: head, branch: "feature")?.unpushed == 1)
+        #expect(try await !remote.worktrees.removeFix(pr, headSha: head, branch: "feature", onlyIfSettled: true))
         #expect(remote.worktrees.hasFixWorktree(pr))
         // Unknown heads can't show the work was pushed.
-        #expect(try await !remote.worktrees.removeFix(pr, headSha: nil, onlyIfSettled: true))
+        #expect(try await !remote.worktrees.removeFix(pr, headSha: nil, branch: "feature", onlyIfSettled: true))
         // Pushed, it is settled.
-        #expect(try await remote.worktrees.fixState(pr, headSha: fixed)?.isSettled == true)
+        #expect(try await remote.worktrees.fixState(pr, headSha: fixed, branch: "feature")?.isSettled == true)
 
-        #expect(try await remote.worktrees.removeFix(pr, headSha: head, onlyIfSettled: false))
+        #expect(try await remote.worktrees.removeFix(pr, headSha: head, branch: "feature", onlyIfSettled: false))
         #expect(!remote.worktrees.hasFixWorktree(pr))
         let mirror = remote.paths.mirror(for: remote.repo).path
         #expect(try await remote.git.text(["--git-dir", mirror, "rev-parse", "refs/heads/feature"]) == fixed)
@@ -355,6 +355,66 @@ private func thread(_ id: String, by author: String, body: String, resolved: Boo
         let fresh = try await prepareFix(remote)
         #expect(fresh.tip == head)
         #expect(!fresh.reused)
+    }
+
+    /// A worktree with one unpushed commit on the branch, and HEAD moved off it as `leave` says.
+    private func leftOffBranch(_ leave: [String]) async throws -> (remote: FakeRemote, head: String, fixed: String, url: URL) {
+        let (remote, head) = try await remoteWithPR()
+        let fix = try await prepareFix(remote)
+        try remote.temporary.write("three\n", to: "home/worktrees/org/repo/fix-1/a.txt")
+        let fixed = try await commit(remote, in: fix.url, "Fix a")
+        _ = try await remote.git.text(["checkout", "--quiet"] + leave.map { $0 == "HEAD" ? head : $0 }, in: fix.url)
+        return (remote, head, fixed, fix.url)
+    }
+
+    @Test(arguments: [["main"], ["--detach", "main"], ["-b", "elsewhere", "main"], ["--detach", "HEAD"]])
+    func commitsOnThePullRequestsBranchCountAsUnpushedWhereverHeadWasLeft(leave: [String]) async throws {
+        let (remote, head, fixed, url) = try await leftOffBranch(leave)
+        let pr = PRRef(repo: remote.repo, number: 1)
+        let state = try #require(try await remote.worktrees.fixState(pr, headSha: head, branch: "feature"))
+        #expect(state.unpushed == 1)
+        #expect(!state.isSettled)
+        #expect(try await !remote.worktrees.removeFix(pr, headSha: head, branch: "feature", onlyIfSettled: true))
+
+        // Clean, and HEAD holds nothing of its own, so the next session is put back on the branch.
+        let again = try await prepareFix(remote)
+        #expect(again.reused)
+        #expect(again.head == .onBranch)
+        #expect(again.tip == fixed)
+        #expect(try await remote.git.text(["symbolic-ref", "--short", "HEAD"], in: url) == "feature")
+        #expect(read(url, "a.txt") == "three\n")
+        #expect(read(url, "CLAUDE.md") == "base rules\n")
+    }
+
+    @Test func aHeadLeftOffTheBranchWithWorkOfItsOwnStaysWhereItIsAndIsReportedThere() async throws {
+        let (remote, head, fixed, url) = try await leftOffBranch(["--detach", "main"])
+        try remote.temporary.write("detached work\n", to: "home/worktrees/org/repo/fix-1/c.txt")
+        let detached = try await commit(remote, in: url, "Detached")
+        let again = try await prepareFix(remote)
+        #expect(again.head == .detached)
+        #expect(again.branch == "feature")
+        #expect(again.tip == detached)
+        let pr = PRRef(repo: remote.repo, number: 1)
+        #expect(try await remote.worktrees.fixState(pr, headSha: head, branch: "feature")?.unpushed == 2)
+
+        // Discarded, both the branch's commit and the detached one keep a ref, also past the next session's reset.
+        #expect(try await remote.worktrees.removeFix(pr, headSha: head, branch: "feature", onlyIfSettled: false))
+        let fresh = try await prepareFix(remote)
+        #expect(fresh.tip == head)
+        let mirror = remote.paths.mirror(for: remote.repo).path
+        for commit in [fixed, detached] {
+            #expect(try await remote.git.text(["--git-dir", mirror, "for-each-ref", "--contains", commit, "refs/prpatrol/kept"]) != "")
+        }
+        #expect(try await remote.mirrors.referencedPRs(in: remote.repo) == [1])
+    }
+
+    @Test func aBranchLeftBehindWithoutItsWorktreeIsKeptAsideBeforeItIsReset() async throws {
+        let (remote, _, fixed, url) = try await leftOffBranch(["main"])
+        // The folder deleted by hand: nothing inspected it first.
+        try FileManager.default.removeItem(at: url)
+        _ = try await prepareFix(remote)
+        let mirror = remote.paths.mirror(for: remote.repo).path
+        #expect(try await remote.git.text(["--git-dir", mirror, "rev-parse", WorktreeManager.keptRef(1, fixed)]) == fixed)
     }
 
     @Test func theJanitorClearsAClosedPullRequestsFixWorktreeOnlyWhenNothingWouldBeLost() async throws {

@@ -90,11 +90,11 @@ func stackWorld(keepingReplaced: Bool = false) async throws -> (world: RunWorld,
         let pushed = try await remote.commit("pushed just now")
         try await remote.run("checkout", "--quiet", "main")
         await #expect(throws: GitFailure.self) {
-            try await remote.worktrees.checkRebase(ref, host: remote.host, baseRef: "main", head: pushed, patience: [])
+            try await remote.worktrees.checkRebase(ref, host: remote.host, baseRef: "main", branch: "pr-1", head: pushed, patience: [])
         }
         try await remote.run("update-ref", "refs/pull/1/head", pushed)
         guard case .ready(let fetched) = try await remote.worktrees.checkRebase(
-            ref, host: remote.host, baseRef: "main", head: pushed, patience: []
+            ref, host: remote.host, baseRef: "main", branch: "pr-1", head: pushed, patience: []
         ) else {
             Issue.record("A pull request ref that caught up wasn't ready.")
             return

@@ -45,7 +45,9 @@ public enum BranchSessionPrompt {
         public var worktree: String
         /// The local branch, named as the pull request's is.
         public var branch: String
-        /// Where the branch was when the session started.
+        /// Where the worktree's HEAD is, which an earlier session may have moved off the branch.
+        public var head: FixHead = .onBranch
+        /// The commit checked out when the session started.
         public var tip: String
         /// The pull request's head on GitHub when the session started.
         public var headSha: String
@@ -424,9 +426,22 @@ public enum BranchSessionPrompt {
     /// - Parameter asking: Whether the session is to ask before acting on what it finds; a blank session isn't.
     static func place(_ p: Parameters, asking: Bool = true) -> String {
         let whose = p.isMine ? "mine" : "@\(p.author)'s, not mine"
+        let worktree: String
+        switch p.head {
+        case .onBranch:
+            worktree = "on `\(p.branch)` (the pull request's own branch, checked out locally), at `\(p.tip)`."
+        case .detached, .other:
+            var where_ = "with HEAD detached"
+            if case .other(let other) = p.head {
+                where_ = PushTarget.isSafeBranch(other) ? "on `\(other)`" : "on another local branch"
+            }
+            worktree = "at `\(p.tip)`, \(where_): an earlier session left it off the pull request's own branch, "
+                + "`\(p.branch)`, which is still here and holds that branch's commits (`git log \(p.headSha)..\(p.branch)`)."
+                + (asking ? " Tell me, and ask before you switch branches or move commits." : "")
+        }
         var place = """
         - Repository `\(p.repository)`, pull request #\(p.number), which is \(whose).
-        - Worktree: `\(p.worktree)`, on `\(p.branch)` (the pull request's own branch, checked out locally), at `\(p.tip)`.
+        - Worktree: `\(p.worktree)`, \(worktree)
         - The pull request's head on GitHub was `\(p.headSha)` when this session started. Its merge base with the base
           branch is `\(p.mergeBase)`.
         """

@@ -286,7 +286,7 @@ private struct FixSection: View {
                 Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
                     .help("Look at the branch worktree again.")
                 Button("Discard…", systemImage: "trash") { model.askToDiscardFix(pr) }
-                    .help("Remove the branch worktree. The branch stays in PR Patrol's copy of the repository until the next session on it resets it.")
+                    .help("Remove the branch worktree. Commits that aren't pushed are kept in PR Patrol's copy of the repository, under refs/prpatrol/kept.")
                     .disabled(model.hasSession(pr.key))
             }
         }

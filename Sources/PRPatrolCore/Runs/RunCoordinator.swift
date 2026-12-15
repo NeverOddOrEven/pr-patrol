@@ -833,7 +833,7 @@ public actor RunCoordinator {
         let client = await dependencies.clients.client(for: host)
         let before: FetchedPR
         switch try await dependencies.worktrees.checkRebase(
-            pr.ref, host: host, baseRef: pr.baseRef, onto: onto, head: try? await client.headSha(of: pr.ref)
+            pr.ref, host: host, baseRef: pr.baseRef, branch: pr.headRef, onto: onto, head: try? await client.headSha(of: pr.ref)
         ) {
         case .upToDate: return .upToDate
         case .needsSession(let why): return .needsSession(why)
@@ -851,7 +851,7 @@ public actor RunCoordinator {
         }
         let moved = head == before.headSha ? nil : head
         let changed = await dependencies.worktrees.settleRebase(
-            pr.ref, host: host, baseRef: pr.baseRef, before: before, head: moved, onto: onto
+            pr.ref, host: host, baseRef: pr.baseRef, branch: pr.headRef, before: before, head: moved, onto: onto
         )
         return .rebased(from: before.headSha, to: moved, changed: changed)
     }
@@ -1094,7 +1094,9 @@ public actor RunCoordinator {
         if kind == .rebase, prepared.status?.needsRebase == false {
             // Made only to find this out, so it isn't left behind. One that was already there stays.
             if !hadWorktree {
-                _ = try? await dependencies.worktrees.removeFix(pr.ref, headSha: prepared.fetched.headSha, onlyIfSettled: true)
+                _ = try? await dependencies.worktrees.removeFix(
+                    pr.ref, headSha: prepared.fetched.headSha, branch: pr.headRef, onlyIfSettled: true
+                )
             }
             throw RunError("There's nothing to rebase: the branch already has everything on \(pr.baseRef).")
         }
@@ -1137,13 +1139,15 @@ public actor RunCoordinator {
     private static func parameters(
         _ pr: PRRecord, prepared: PreparedFix, viewer: String, push: (target: PushTarget?, problem: String?)
     ) -> BranchSessionPrompt.Parameters {
-        BranchSessionPrompt.Parameters(
+        var parameters = BranchSessionPrompt.Parameters(
             repository: pr.repo, number: pr.number, author: pr.author, isMine: pr.isMine, viewer: viewer,
             worktree: prepared.url.path, branch: prepared.branch, tip: prepared.tip, headSha: prepared.fetched.headSha,
             mergeBase: prepared.fetched.mergeBase, containsHead: prepared.containsHead, reused: prepared.reused,
             push: push.target, pushProblem: push.problem,
             baseRef: pr.baseRef, baseSha: prepared.fetched.baseSha, status: prepared.status
         )
+        parameters.head = prepared.head
+        return parameters
     }
 
     /// Gives every worktree the agent's configuration and starts the agent in the first, which may work in the others.
@@ -1844,7 +1848,7 @@ public actor RunCoordinator {
     private func cleanUpIfClosed(_ prKey: String) async {
         guard let pr = try? await state.pr(prKey), pr.state != .open else { return }
         _ = try? await dependencies.worktrees.remove(pr.ref)
-        _ = try? await dependencies.worktrees.removeFix(pr.ref, headSha: pr.headSha, onlyIfSettled: true)
+        _ = try? await dependencies.worktrees.removeFix(pr.ref, headSha: pr.headSha, branch: pr.headRef, onlyIfSettled: true)
     }
 
     /// Stops a headless run. Terminal sessions are ended by their host, which then reports in.

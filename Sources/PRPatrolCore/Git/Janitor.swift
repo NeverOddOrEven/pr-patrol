@@ -81,8 +81,10 @@ public struct Janitor: Sendable {
         var removed: [PRRef] = []
         for number in worktrees.fixNumbers(in: repo).subtracting(keep).sorted() {
             let pr = PRRef(repo: repo, number: number)
-            let head = (try? await store.pr(pr.key))??.headSha
-            let gone = try? await worktrees.removeFix(pr, headSha: head, onlyIfSettled: true, unless: { await inUse().contains(pr.key) })
+            let record = (try? await store.pr(pr.key)) ?? nil
+            let gone = try? await worktrees.removeFix(
+                pr, headSha: record?.headSha, branch: record?.headRef, onlyIfSettled: true, unless: { await inUse().contains(pr.key) }
+            )
             if gone == true { removed.append(pr) }
         }
         return removed
@@ -121,8 +123,10 @@ extension Janitor: ClosedPRHandling {
         let inUse = inUse
         do {
             try await worktrees.remove(pr, unless: { await inUse().contains(pr.key) })
-            let head = try await store.pr(pr.key)?.headSha
-            try await worktrees.removeFix(pr, headSha: head, onlyIfSettled: true, unless: { await inUse().contains(pr.key) })
+            let record = try await store.pr(pr.key)
+            try await worktrees.removeFix(
+                pr, headSha: record?.headSha, branch: record?.headRef, onlyIfSettled: true, unless: { await inUse().contains(pr.key) }
+            )
         } catch {
             await report("Couldn't clean up \(pr.label): \(error.localizedDescription)")
         }

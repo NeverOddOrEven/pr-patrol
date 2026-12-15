@@ -63,7 +63,7 @@ extension WorktreeManager {
     ///   - head: The head GitHub reports for the branch. GitHub moves the pull request's own ref, which the fetch
     ///     reads, a moment after the branch, so a branch pushed just now is fetched again until the two agree.
     public func checkRebase(
-        _ pr: PRRef, host: GitHubHost, baseRef: String, onto: RebaseOnto? = nil, head: String? = nil,
+        _ pr: PRRef, host: GitHubHost, baseRef: String, branch: String?, onto: RebaseOnto? = nil, head: String? = nil,
         patience: [Duration] = [.seconds(1), .seconds(2), .seconds(3)]
     ) async throws -> RebaseCheck {
         for sha in [onto?.new, onto?.old].compactMap({ $0 }) where sha.wholeMatch(of: /[0-9a-f]{40,64}/) == nil {
@@ -71,7 +71,7 @@ extension WorktreeManager {
         }
         for pause in [Duration.zero] + patience {
             if pause > .zero { try? await Task.sleep(for: pause) }
-            if let check = try await checkFetchedRebase(pr, host: host, baseRef: baseRef, onto: onto, head: head) {
+            if let check = try await checkFetchedRebase(pr, host: host, baseRef: baseRef, branch: branch, onto: onto, head: head) {
                 return check
             }
         }
@@ -80,7 +80,7 @@ extension WorktreeManager {
 
     /// Nil when the fetched head isn't `head`.
     private func checkFetchedRebase(
-        _ pr: PRRef, host: GitHubHost, baseRef: String, onto: RebaseOnto?, head: String?
+        _ pr: PRRef, host: GitHubHost, baseRef: String, branch: String?, onto: RebaseOnto?, head: String?
     ) async throws -> RebaseCheck? {
         try await mirrors.exclusively(pr.repo) { [self] () async throws -> RebaseCheck? in
             let fetched = try await mirrors.fetch(pr, host: host, baseRef: baseRef)
@@ -95,7 +95,7 @@ extension WorktreeManager {
                 }
             }
             // The branch on GitHub would move out from under that work.
-            if isCheckedOut(paths.fixWorktree(for: pr)), try await inspectFix(pr, headSha: fetched.headSha)?.isSettled != true {
+            if isCheckedOut(paths.fixWorktree(for: pr)), try await inspectFix(pr, headSha: fetched.headSha, branch: branch)?.isSettled != true {
                 return .needsSession("its branch worktree holds changes or commits that aren't on GitHub")
             }
             return .ready(fetched)
@@ -107,9 +107,9 @@ extension WorktreeManager {
     /// - Returns: How its change or commit count differs from before, as the end of a sentence. Nil when neither
     ///   does, or they can't be compared.
     public func settleRebase(
-        _ pr: PRRef, host: GitHubHost, baseRef: String, before: FetchedPR, head: String?, onto: RebaseOnto? = nil
+        _ pr: PRRef, host: GitHubHost, baseRef: String, branch: String?, before: FetchedPR, head: String?, onto: RebaseOnto? = nil
     ) async -> String? {
-        _ = try? await removeFix(pr, headSha: before.headSha, onlyIfSettled: true)
+        _ = try? await removeFix(pr, headSha: before.headSha, branch: branch, onlyIfSettled: true)
         guard let head else { return nil }
         // GitHub moves the pull request's own ref a moment after the branch.
         for attempt in 0..<3 {
