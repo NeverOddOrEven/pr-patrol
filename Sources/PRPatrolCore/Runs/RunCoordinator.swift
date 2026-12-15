@@ -1028,8 +1028,9 @@ public actor RunCoordinator {
         }
     }
 
-    /// The deny rule a fix session drops, and the only one: a narrower rule, such as one for a force-push, still holds.
-    static func isPushRule(_ command: String) -> Bool {
+    /// The deny rule a fix session drops, and the only one: a narrower rule, such as one for a force-push, still holds
+    /// wherever the tool can name it (`LaunchRequest.pushes`).
+    public static func isPushRule(_ command: String) -> Bool {
         command.split(whereSeparator: \.isWhitespace).joined(separator: " ") == "git push"
     }
 
@@ -1212,6 +1213,7 @@ public actor RunCoordinator {
             extraArgs: agent.config.extraArgs, sessionID: sessionID, grok: access.grok
         )
         launch.unrestricted = access.unrestricted
+        launch.pushes = true
         let arguments = try agent.adapter.arguments(launch)
         let environment = AgentEnvironment.make(base: await dependencies.shell.environment(), secrets: secrets, terminal: true)
 
@@ -1286,6 +1288,7 @@ public actor RunCoordinator {
                 deniedCommands: access.denied, permissions: access.permissions, extraArgs: agentConfig.extraArgs, grok: access.grok
             )
             launch.unrestricted = access.unrestricted
+            launch.pushes = true
             let arguments = try adapter.resumeArguments(sessionID: sessionID, launch)
             let secrets = await secrets(target.config)
             var redactor = Redactor()

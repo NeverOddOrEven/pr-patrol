@@ -54,11 +54,11 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         #expect(grok.preassignsSessionID)
         #expect(try grok.arguments(request(.interactive)) == [
             "go", "--session-id", "S", "--always-approve", "--model", "m", "--effort", "high",
-            "--deny", "Bash(gh *)", "--deny", "Bash(git push *)", "--extra",
+            "--deny", "Bash(gh *)", "--deny", "Bash(git push *)", "--deny", "Bash(git push)", "--extra",
         ])
         #expect(try grok.arguments(request(.headless, model: nil, effort: "default")) == [
             "-p", "go", "--output-format", "streaming-messages-json", "--cwd", "/w", "--session-id", "S",
-            "--always-approve", "--deny", "Bash(gh *)", "--deny", "Bash(git push *)", "--extra",
+            "--always-approve", "--deny", "Bash(gh *)", "--deny", "Bash(git push *)", "--deny", "Bash(git push)", "--extra",
         ])
         // `--resume` could otherwise read what follows it as the session to resume.
         let resume = try grok.resumeArguments(sessionID: "OLD", request(.interactive))
@@ -428,6 +428,45 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
             for name in kept { #expect(environment[name] == "1", "\(name)") }
             #expect(environment["COPILOT_DISABLE_LOGIN_SHELL_ENV"] == "1")
         }
+    }
+
+    @Test func copilotDeniesTheBroaderCommandWhereItCannotNameTheRule() throws {
+        func denied(_ commands: [String], pushes: Bool = false) throws -> [String] {
+            var launch = request(.headless)
+            launch.deniedCommands = commands
+            launch.pushes = pushes
+            let arguments = try CopilotAdapter().arguments(launch)
+            return arguments.indices.filter { arguments[$0] == "--deny-tool" }.map { arguments[$0 + 1] }
+        }
+        #expect(try denied(["gh", "git push", "gh pr create", "git push --force", "rm -rf", "python -c", "cargo  publish --dry-run"]) == [
+            "shell(gh:*)", "shell(git push)", "shell(gh pr)", "shell(git push)", "shell(rm:*)", "shell(python:*)", "shell(cargo publish)",
+        ])
+        // A session on the branch keeps pushing: the rule it can't have is left out, not widened.
+        #expect(try denied(["gh pr create", "git push --force", "git -c x push"], pushes: true) == ["shell(gh pr)"])
+
+        let notes = AgentPermissionSupport.resolve(
+            .copilot, mode: .standard, sandbox: false, denied: ["gh", "git push", "gh pr create", "docker run"]
+        ).notes
+        #expect(notes.count == 2)
+        #expect(notes[0] == "Copilot can't deny `gh pr create` alone, so it denies every `gh pr` command.")
+        #expect(notes[1].contains("may not hold the deny rule `docker run`"))
+        let onBranch = AgentPermissionSupport.resolve(.copilot, mode: .standard, sandbox: false, denied: ["git push --force"], pushes: true).notes
+        #expect(onBranch.count == 1 && onBranch[0].contains("doesn't hold there"))
+        for kind in AgentKind.allCases where kind != .copilot {
+            #expect(AgentPermissionSupport.resolve(kind, mode: .standard, sandbox: false, denied: ["gh pr create"], allowed: ["a b c"]).notes.isEmpty)
+        }
+    }
+
+    @Test func copilotNeverWidensAnAllowRule() throws {
+        var launch = request(.headless)
+        launch.permissions = LaunchPermissions(mode: .restricted, allowedCommands: ["rg", "git log", "gh pr view", "ls -la"])
+        let arguments = try CopilotAdapter().arguments(launch)
+        let allowed = arguments.indices.filter { arguments[$0] == "--allow-tool" }.map { arguments[$0 + 1] }
+        #expect(allowed.filter { $0.hasPrefix("shell") } == ["shell(rg:*)", "shell(git log)", "shell(mv:*)"])
+        let notes = AgentPermissionSupport.resolve(.copilot, mode: .restricted, sandbox: false, allowed: ["rg", "gh pr view", "ls -la"]).notes
+        #expect(notes.count == 2 && notes.allSatisfy { $0.contains("left out") })
+        // Outside restricted mode the allow rules aren't used, so there is nothing to say.
+        #expect(AgentPermissionSupport.resolve(.copilot, mode: .standard, sandbox: false, allowed: ["gh pr view"]).notes.isEmpty)
     }
 
     @Test func theSpecDefaultsDenyPushing() {

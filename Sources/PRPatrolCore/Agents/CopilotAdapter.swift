@@ -82,7 +82,7 @@ public struct CopilotAdapter: AgentAdapter {
             // Copilot asks as it does by default.
             arguments = request.mode == .headless ? ["--allow-all-tools", "--assisted-approval"] : []
         case .restricted:
-            let rules = (permissions.allowedCommands + ["mv"]).map(Self.shellRule)
+            let rules = (permissions.allowedCommands + ["mv"]).compactMap { Self.allowRule($0).rule }
                 + ([request.worktree] + permissions.otherWorktrees).map { "write(\(permissions.scratch(in: $0))/**)" }
             arguments = rules.flatMap { ["--allow-tool", $0] }
         }
@@ -94,7 +94,9 @@ public struct CopilotAdapter: AgentAdapter {
             for url in permissions.urls { arguments += ["--allow-url", url] }
         }
         // A deny rule beats every allow, `--allow-all` included.
-        for command in request.deniedCommands { arguments += ["--deny-tool", Self.shellRule(command)] }
+        for command in request.deniedCommands {
+            if let rule = Self.denyRule(command, pushes: request.pushes).rule { arguments += ["--deny-tool", rule] }
+        }
         if let model = request.model { arguments += ["--model", model] }
         // With no model Copilot picks "auto", which refuses any effort and ends the session before it starts.
         if !picksItsOwnModel(request.model), !["", "default"].contains(request.effort) {
@@ -107,9 +109,53 @@ public struct CopilotAdapter: AgentAdapter {
         return arguments
     }
 
-    /// `:*` covers every subcommand of a single command; a two-word rule is written as is.
-    static func shellRule(_ command: String) -> String {
-        command.contains(" ") ? "shell(\(command))" : "shell(\(command):*)"
+    /// A command rule as Copilot can take it, and what to tell the user where that isn't what they wrote.
+    struct ShellRule: Equatable {
+        var rule: String?
+        var note: String?
+    }
+
+    /// The tools `copilot help permissions` (1.0.124) names as matched with their subcommand. It adds "and similar
+    /// tools" without saying which.
+    static let subcommandTools: Set<String> = ["git", "gh", "npm", "pnpm", "yarn", "cargo", "go", "pip", "mvn", "gradle", "dotnet"]
+
+    /// What `shell(...)` can name: one command with `:*`, or a command and its first subcommand. A longer rule, or one
+    /// whose second word is an option, matches nothing as written.
+    private static func nameable(_ command: String) -> (words: [String], kept: [String]) {
+        let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+        let kept = words.count > 1 && !words[1].hasPrefix("-") ? Array(words.prefix(2)) : Array(words.prefix(1))
+        return (words, kept)
+    }
+
+    private static func shell(_ words: [String]) -> String {
+        words.count == 1 ? "shell(\(words[0]):*)" : "shell(\(words.joined(separator: " ")))"
+    }
+
+    /// A deny rule Copilot can't express denies the broader command it can, which is the safe side.
+    /// - Parameter pushes: For a session that has to push: a rule is left out rather than widened to stop every push.
+    static func denyRule(_ command: String, pushes: Bool = false) -> ShellRule {
+        let (words, kept) = nameable(command)
+        guard !kept.isEmpty else { return ShellRule() }
+        let written = words.joined(separator: " ")
+        guard kept != words else {
+            let unsure = kept.count == 2 && !subcommandTools.contains(kept[0])
+            return ShellRule(rule: shell(kept), note: unsure
+                ? "Copilot may not hold the deny rule `\(written)`: it reads a second word only for git, gh, npm and similar tools. Deny `\(kept[0])` to be sure."
+                : nil)
+        }
+        let broader = kept.joined(separator: " ")
+        if pushes, broader == "git push" || broader == "git" {
+            return ShellRule(note: "Copilot can't deny `\(written)` without denying every push, which a session on the branch needs, so that rule doesn't hold there.")
+        }
+        return ShellRule(rule: shell(kept), note: "Copilot can't deny `\(written)` alone, so it denies every `\(broader)` command.")
+    }
+
+    /// An allow rule is never widened: one Copilot can't express is left out.
+    static func allowRule(_ command: String) -> ShellRule {
+        let (words, kept) = nameable(command)
+        guard !kept.isEmpty else { return ShellRule() }
+        guard kept != words else { return ShellRule(rule: shell(kept)) }
+        return ShellRule(note: "Copilot can't allow `\(words.joined(separator: " "))` alone, so that rule is left out and it isn't allowed.")
     }
 
     /// Copilot's `defaultMode` setting can otherwise start a terminal session in plan mode, which writes no

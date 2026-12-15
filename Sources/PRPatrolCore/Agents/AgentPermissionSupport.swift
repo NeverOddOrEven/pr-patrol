@@ -28,7 +28,13 @@ public enum AgentPermissionSupport {
     }
 
     /// Pure.
-    public static func resolve(_ agent: AgentKind, mode: PermissionMode, sandbox: Bool) -> AgentPermissions {
+    /// - Parameters:
+    ///   - denied: The deny rules, for the notes on those the tool can only take in another form.
+    ///   - allowed: The allow rules of restricted mode, for the same.
+    ///   - pushes: Whether it is for a session on the branch, which has to push.
+    public static func resolve(
+        _ agent: AgentKind, mode: PermissionMode, sandbox: Bool, denied: [String] = [], allowed: [String] = [], pushes: Bool = false
+    ) -> AgentPermissions {
         var result = AgentPermissions(mode: mode, sandbox: false, networkBlocked: false, ownTemp: false, notes: [])
         let tool = name(agent)
         switch agent {
@@ -42,6 +48,8 @@ public enum AgentPermissionSupport {
             result.sandbox = sandbox
             result.ownTemp = sandbox
             if sandbox { result.notes.append("Network not blocked: \(tool)'s sandbox protects the filesystem only.") }
+            result.notes += denied.compactMap { CopilotAdapter.denyRule($0, pushes: pushes).note }
+            if mode == .restricted { result.notes += allowed.compactMap { CopilotAdapter.allowRule($0).note } }
         case .cursor:
             // Its classifier alone ran a denied command and left the network open; with the sandbox on, both held.
             if mode == .auto, !sandbox {

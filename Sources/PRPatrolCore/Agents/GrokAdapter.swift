@@ -85,6 +85,9 @@ public struct GrokAdapter: AgentAdapter {
             try Self.checkRule(command, "denied")
             // A trailing space and star, so that `gh` doesn't also stop `ghost`.
             arguments += ["--deny", "Bash(\(command) *)"]
+            // That glob needs something after the command, so `git push` alone would pass. The bare form is a prefix
+            // with no word boundary, which for a command and its subcommand stops little else.
+            if command.contains(where: \.isWhitespace) { arguments += ["--deny", "Bash(\(command))"] }
         }
         let grok = request.grok
         if grok.trust { arguments.append("--trust") }

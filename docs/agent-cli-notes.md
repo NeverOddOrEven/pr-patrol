@@ -181,7 +181,9 @@ under `-p`, and says the `read-only` and `strict` profiles are a "no-op on macOS
   `.prpatrol/fix.md` (Fix Feedback) or `.prpatrol/session.md` (Open Session) in place of `.prpatrol/prompt.md`.
   Open Session's prompt only orients the agent and has it wait; every CLI's help shows its opening prompt as optional,
   so a launch with none at all is possible too (not done, and untried). The deny list is the configured one minus
-  the plain `git push` entry, so a narrower rule such as `git push --force` still applies. Untried with a real agent.
+  the plain `git push` entry, so a narrower rule such as `git push --force` still applies, except in Copilot, which
+  can't name it and would have to deny every push (below): there it is left out, and Run Options says so. Untried
+  with a real agent.
 - Which commits are the user's: GitHub REST `GET /repos/{owner}/{repo}/pulls/{pull_number}/commits`, `per_page` at
   most 100, at most 250 commits in all; `sha`, and the author's login at top-level `author.login`. `author` is an
   empty object when GitHub can't match the commit's email to an account, so the login is missing then (read from
@@ -385,7 +387,10 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
   `init` and `result` may not pass strict Messages-schema validation. It does not report permission denials,
   so the denied-command count stays zero.
 - **Deny rules** are flags, not a project file: `--deny 'Bash(gh *)'`. The trailing space and star matter, since a bare
-  prefix has no word boundary (`Bash(gh)` also matches `ghost`). Deny beats `--always-approve`. `--deny` splits on commas, so a
+  prefix has no word boundary (`Bash(gh)` also matches `ghost`). As a glob that form needs something after the command,
+  so for a command of two or more words PR Patrol also sends the bare form (`--deny 'Bash(git push)'`), which stops
+  `git push` alone and little else (bundled `22-permissions-and-safety.md`, "Rule Matching Reference", 2.0.13, read
+  2026-12-15; not run). Deny beats `--always-approve`. `--deny` splits on commas, so a
   denied command containing one is refused. Commands that can't be parsed into simple segments (subshells,
   `$(…)`) are not documented to be caught by deny rules in headless mode; don't treat deny as isolation.
 - **Folder trust.** The folder-trust gate covers repository MCP servers, hooks, project instruction files
@@ -461,6 +466,15 @@ and `copilot --help` (1.0.121):
   terminal sessions and resumes pass `--mode interactive` (added 2026-12-07, untried with `--resume`).
 - Deny rules: `shell(gh:*)` for a single command, `shell(git push)` for a two-word one. Deny
   beats allow.
+- **What a `shell(...)` rule can name** (`copilot help permissions`, 1.0.124, read 2026-12-15; matching not run): "git,
+  gh, npm, pnpm, yarn, cargo, go, pip, mvn, gradle, dotnet and similar tools are matched with their subcommand ... Only
+  the first subcommand is part of the name, so "shell(gh pr)" covers "gh pr create --fill" and "shell(gh pr create)"
+  does not." So a rule of three or more words, or one whose second word is an option (`rm -rf`), matches nothing as
+  written. PR Patrol sends what Copilot can name: a deny of `gh pr create` becomes `shell(gh pr)` and of `rm -rf`
+  becomes `shell(rm:*)`, each with a note in Settings and Run Options; an allow rule of that kind is left out, never
+  widened; and in a session on the branch a `git push …` rule is left out rather than widened to every push. Which
+  tools count as "similar" isn't documented, so a two-word deny for any other tool (`docker run`) is sent as written
+  with a note that it may not hold.
 - **Effort.** `--help` names `--reasoning-effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`;
   "supported levels depend on the model"); `--effort` was accepted too but isn't listed, so PR Patrol uses the listed
   name. With no `--model`, Copilot picks `auto`, which **refuses any effort and exits 1 before the session starts**

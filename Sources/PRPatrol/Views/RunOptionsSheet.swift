@@ -102,7 +102,12 @@ struct RunOptionsSheet: View {
                     label("Tool", source(settings.agent.source))
                 }
                 let permissions = model.config.permissions(for: repository)
-                ForEach(AgentPermissionSupport.resolve(kind, mode: permissions.mode, sandbox: permissions.sandbox).notes, id: \.self) { note in
+                let support = AgentPermissionSupport.resolve(
+                    kind, mode: permissions.mode, sandbox: permissions.sandbox,
+                    denied: permissions.deniedCommands.filter { !onBranch || !RunCoordinator.isPushRule($0) },
+                    allowed: permissions.allowedCommands, pushes: onBranch
+                )
+                ForEach(support.notes, id: \.self) { note in
                     SettingNoticeLabel(notice: SettingNotice(text: note, isProblem: false))
                 }
                 if !onBranch {

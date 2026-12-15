@@ -202,7 +202,10 @@ private struct PermissionSettings: View {
             Toggle("Sandbox commands", isOn: model.binding(\.agents.permissions.sandbox))
                 .help("Run the agent's shell commands in the tool's own sandbox: writes only in the worktree and a scratch folder, and no network where the tool can block it.")
             ForEach(AgentKind.allCases, id: \.self) { kind in
-                let support = AgentPermissionSupport.resolve(kind, mode: permissions.mode, sandbox: permissions.sandbox)
+                let support = AgentPermissionSupport.resolve(
+                    kind, mode: permissions.mode, sandbox: permissions.sandbox, denied: permissions.deniedCommands,
+                    allowed: permissions.allowedCommands
+                )
                 ForEach(support.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
             }
             CommitField("Extra folders", value: permissions.directories.joined(separator: ", ")) { text in

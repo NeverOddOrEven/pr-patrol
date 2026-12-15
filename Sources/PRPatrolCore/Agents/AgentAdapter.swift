@@ -57,6 +57,8 @@ public struct LaunchRequest: Equatable, Sendable {
     /// Open Session, the user's escape hatch: nothing a tool would otherwise have PR Patrol turn off is turned off.
     /// Permissions and deny rules are the caller's to leave open.
     public var unrestricted = false
+    /// A session on the branch, which has to push: no deny rule is widened into one that stops `git push`.
+    public var pushes = false
 
     public init(
         mode: SessionMode, worktree: String, prompt: String = PromptRenderer.initialPrompt, model: String? = nil,
