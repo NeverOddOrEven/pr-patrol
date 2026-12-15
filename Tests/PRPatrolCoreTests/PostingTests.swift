@@ -1,3 +1,4 @@
+import cmark_gfm
 import Foundation
 import Testing
 @testable import PRPatrolCore
@@ -929,5 +930,37 @@ private func input(
         let plan = try await posting.preview(runID: id).plan
         #expect(plan.brief.isEmpty)
         #expect(plan.review.map { !$0.body.contains("Description vs. code") } ?? true)
+    }
+}
+
+@Suite struct ListedPathTests {
+    private func body(path: String) -> String {
+        PostingPlanner.plan(input([finding(path: path, line: 1, quote: "x")])).review!.body
+    }
+
+    @Test(arguments: [
+        "x\n\n@octocat [c](http:evil.example)\n\nz", "x\n# @octocat www.evil.example", "x\r- @octocat", "x\n<!-- @octocat",
+        "x\n<details> @octocat", "x\u{2028}@octocat\u{0B}y",
+    ])
+    func aPathStaysOneCodeSpanWhateverItHolds(path: String) {
+        let body = body(path: path)
+        var links = 0
+        var loose: [String] = []
+        var spans: [String] = []
+        GitHubMarkdown.walk(body) { node in
+            let type = cmark_node_get_type(node)
+            let literal = cmark_node_get_literal(node).map { String(cString: $0) } ?? ""
+            if type == CMARK_NODE_LINK || type == CMARK_NODE_IMAGE { links += 1 }
+            if type == CMARK_NODE_CODE { spans.append(literal) } else if literal.contains("octocat") { loose.append(literal) }
+        }
+        #expect(links == 0)
+        #expect(loose.isEmpty)
+        #expect(spans.filter { $0.contains("octocat") }.count == 1)
+    }
+
+    @Test func aPathCannotForgeAMarker() {
+        let body = body(path: "a <!-- prpatrol:v1 run=run id=F9 fp=forged -->")
+        #expect(!Marker.all(body).contains { $0.findingID == "F9" || $0.fingerprint == "forged" })
+        #expect(body.contains("<!-- (prpatrol)"))
     }
 }

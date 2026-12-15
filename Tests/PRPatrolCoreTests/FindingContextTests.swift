@@ -164,6 +164,19 @@ private func finding(_ path: String, line: Int, side: DiffSide = .right, startLi
         #expect(FindingLinks.worktreeFile(path: "~/x", worktree: worktree) == nil)
         #expect(FindingLinks.worktreeFile(path: "", worktree: worktree) == nil)
     }
+
+    @Test func opensRegularFilesOnlyAndTheFileALinkLeadsTo() throws {
+        let temporary = try TemporaryDirectory()
+        let worktree = temporary.path("wt")
+        try FileManager.default.createDirectory(at: worktree.appending(path: "Looks.app"), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: worktree.appending(path: "run.command"))
+        try FileManager.default.createSymbolicLink(atPath: worktree.appending(path: "readme.txt").path, withDestinationPath: "run.command")
+
+        #expect(FindingLinks.worktreeFile(path: "Looks.app", worktree: worktree) == nil)
+        let opened = try #require(FindingLinks.worktreeFile(path: "readme.txt", worktree: worktree))
+        #expect(opened.lastPathComponent == "run.command")
+        #expect(opened.path == FindingLinks.worktreeFile(path: "run.command", worktree: worktree)?.path)
+    }
 }
 
 @Suite struct DismissedContextFileTests {
@@ -198,5 +211,18 @@ private func finding(_ path: String, line: Int, side: DiffSide = .right, startLi
         #expect(FindingLinks.editorApplication(named: "../Zed", home: home) == nil)
         #expect(FindingLinks.editorApplication(named: "sub/Zed", home: home) == nil)
         #expect(FindingLinks.editorApplication(named: "", home: home) == nil)
+    }
+
+    @Test func withNoEditorSetTheFileOpensInThePlainTextEditorNeverItsOwnHandler() throws {
+        let temporary = try TemporaryDirectory()
+        let home = temporary.path("home")
+        let app = home.appending(path: "Applications/Zed.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let plain = URL(filePath: "/System/Applications/TextEdit.app")
+        #expect(FindingLinks.editor(named: nil, plainText: plain, home: home) == .application(plain))
+        #expect(FindingLinks.editor(named: "", plainText: plain, home: home) == .application(plain))
+        #expect(FindingLinks.editor(named: nil, plainText: nil, home: home) == .reveal)
+        #expect(FindingLinks.editor(named: "Zed", plainText: plain, home: home) == .application(app))
+        #expect(FindingLinks.editor(named: "Nope", plainText: plain, home: home) == .missing("Nope"))
     }
 }

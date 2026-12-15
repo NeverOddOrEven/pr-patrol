@@ -246,7 +246,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `review.maxConcurrent` | `2` | Limit on headless runs and on a batch's terminals; a single review you start only warns |
 | `review.postMode` | `comment` | `comment`, `pending`, or `triage` |
 | `review.defaultHarness` | `deep-review` | The harness Review uses where a repository doesn't choose its own; starred under **Review Harnesses** |
-| `review.editorApp` | unset | An application (a name such as `Zed`, or a path to a `.app`) that Open in Editor uses; the system's choice when unset |
+| `review.editorApp` | unset | An application (a name such as `Zed`, or a path to a `.app`) that Open in Editor uses; the system's plain-text editor when unset, never the file's own handler |
 | `review.interactivePost` | `confirm` | Or `auto` |
 | `review.minSeverity` | `low` | Findings below it go in the review body |
 | `review.maxInlineComments` | `30` | The rest go in the review body |

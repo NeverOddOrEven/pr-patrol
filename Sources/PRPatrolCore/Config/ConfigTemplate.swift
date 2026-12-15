@@ -88,7 +88,7 @@ enum ConfigTemplate {
       allowMentions: true                 # false makes an @mention in the agent's text notify nobody
       imageDomains: []                    # where an image in the agent's text may load from, such as example.com
       talkToAuthorAfter: 2                # rounds on one thread before PR Patrol stops drafting answers to it
-      # editorApp: Zed                  # opens a finding's file; the system's choice when not set
+      # editorApp: Zed                  # opens a finding's file; the plain-text editor when not set
 
     autopilot:                            # reviews PR Patrol starts on its own, in repositories that turn it on
       settleHours: 4                      # how long a pull request's content must stay unchanged first

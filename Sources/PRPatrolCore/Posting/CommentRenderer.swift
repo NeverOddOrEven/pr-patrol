@@ -104,12 +104,23 @@ public enum CommentRenderer {
         return checked(capped(parts.joined(separator: "\n\n"), tail: tail), policy, tally)
     }
 
+    /// A path as the inside of a code span. Nothing checks a path's characters, and git allows line breaks in a file
+    /// name: one would end the span and leave the rest as live Markdown.
+    static func code(_ path: String) -> String {
+        let scalars = path.unicodeScalars.map { scalar -> Character in
+            if scalar == "`" { return "'" }
+            let breaks = scalar.properties.generalCategory == .control || scalar == "\u{2028}" || scalar == "\u{2029}"
+            return breaks ? " " : Character(scalar)
+        }
+        return String(scalars).replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)")
+    }
+
     /// A finding listed in the review body.
     public static func listed(
         _ finding: ReviewFinding, line: Int, marker: Marker, later: StackNote? = nil,
         policy: SafeguardPolicy = SafeguardPolicy(), tally: SafeguardTally? = nil
     ) -> String {
-        var parts = [headline(finding, policy, tally), "`\(finding.path.replacingOccurrences(of: "`", with: "'")):\(line)`"]
+        var parts = [headline(finding, policy, tally), "`\(code(finding.path)):\(line)`"]
         if let later { parts.append(note(later, policy: policy, tally: tally)) }
         parts += sections(finding, policy, tally)
         if let suggestion = finding.suggestion {

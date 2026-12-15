@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import PRPatrolCore
 
 /// Where posting a run's findings stands.
@@ -267,7 +268,7 @@ extension AppModel {
         }
     }
 
-    /// The finding's file in the worktree, if the worktree is still there and the path stays inside it.
+    /// The finding's file in the worktree, if the worktree is still there and the path leads to a file inside it.
     func editorFile(path: String, pr: PRRecord) -> URL? {
         FindingLinks.worktreeFile(path: path, worktree: paths.worktree(for: pr.ref))
     }
@@ -277,14 +278,14 @@ extension AppModel {
             note("That file isn't in the worktree any more.", runID: runID)
             return
         }
-        if let name = config.review.editorApp, !name.isEmpty {
-            guard let app = FindingLinks.editorApplication(named: name) else {
-                note("Couldn't find the editor \"\(name)\" set in review.editorApp.", runID: runID)
-                return
-            }
+        let plainText = NSWorkspace.shared.urlForApplication(toOpen: .plainText)
+        switch FindingLinks.editor(named: config.review.editorApp, plainText: plainText) {
+        case .application(let app):
             NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-        } else {
-            NSWorkspace.shared.open(file)
+        case .reveal:
+            reveal(file)
+        case .missing(let name):
+            note("Couldn't find the editor \"\(name)\" set in review.editorApp.", runID: runID)
         }
     }
 

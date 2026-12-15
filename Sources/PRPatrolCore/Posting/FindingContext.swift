@@ -126,11 +126,32 @@ public enum FindingLinks {
         }
     }
 
-    /// The file in the worktree, if it exists and really is inside it once links are followed.
+    /// What Open in Editor opens a file with. Never the file's own handler: for a file from a pull request that can
+    /// be Terminal, or the file itself.
+    public enum Editor: Equatable, Sendable {
+        case application(URL)
+        case reveal
+        case missing(String)
+    }
+
+    /// `plainText` is the system's application for plain text, which the caller asks the workspace for.
+    public static func editor(
+        named name: String?, plainText: URL?, home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Editor {
+        if let name, !name.isEmpty {
+            return editorApplication(named: name, home: home).map(Editor.application) ?? .missing(name)
+        }
+        return plainText.map(Editor.application) ?? .reveal
+    }
+
+    /// The regular file in the worktree that the path leads to once links are followed, if it really is inside it.
     public static func worktreeFile(path: String, worktree: URL) -> URL? {
         guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~") else { return nil }
         let url = worktree.appending(path: path)
-        guard AppPaths.isContained(url, in: worktree), FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
+        guard AppPaths.isContained(url, in: worktree), let real = realpath(url.path, nil) else { return nil }
+        defer { free(real) }
+        var info = stat()
+        guard lstat(real, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return URL(filePath: String(cString: real))
     }
 }

@@ -519,7 +519,7 @@ public struct ReviewConfig: Codable, Equatable, Sendable {
     /// else, and the user's answer to it.
     public var talkToAuthorAfter = ThreadRounds.defaultLimit
     /// An application to open a finding's file in, such as `Zed` or `/Applications/Xcode.app`. Absent means the
-    /// system's choice for that kind of file.
+    /// system's plain-text editor, never the file's own handler.
     public var editorApp: String?
 
     public init() {}

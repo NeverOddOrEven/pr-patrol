@@ -26,6 +26,8 @@ let package = Package(
         ),
         .executableTarget(name: "VerifyAgents", dependencies: ["PRPatrolCore"]),
         .executableTarget(name: "CrashProbe", dependencies: ["PRPatrolCore"]),
-        .testTarget(name: "PRPatrolCoreTests", dependencies: ["PRPatrolCore"]),
+        .testTarget(name: "PRPatrolCoreTests", dependencies: [
+            "PRPatrolCore", .product(name: "cmark-gfm", package: "swift-cmark"),
+        ]),
     ]
 )
