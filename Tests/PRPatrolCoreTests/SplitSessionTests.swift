@@ -111,13 +111,38 @@ private let sha2 = String(repeating: "2", count: 40)
         let check = SplitGitCheck(
             heads: ["feature": sha1, "feature-part-2": other], notOnBelow: ["feature-part-2"], treeDifference: " a.txt | 2 +-"
         )
-        let result = SplitResult.make(file: file, check: check, pr: pr(), startHead: sha1)
+        let result = SplitResult.make(file: file, check: check, pr: pr(), startHead: sha1, policy: SafeguardPolicy())
         #expect(result.parts.map(\.head) == [sha1, other, sha2])
         #expect(result.blocked == "`feature-part-3` isn't on GitHub. Push, then check again.")
         #expect(result.warnings.count == 3)
         #expect(result.warnings[0].hasPrefix("`feature-part-2` is at 3333333 on GitHub, not 2222222"))
         #expect(result.warnings[1] == "Part 2, `feature-part-2`, isn't built on part 1: it doesn't contain that part's head.")
         #expect(result.warnings[2].contains("a.txt | 2 +-"))
+    }
+
+    @Test func theAgentsTitlesAndDescriptionsAreMadeSafeBeforeTheSheetShowsThem() throws {
+        let marker = "<!-- prpatrol:v1 run=r id=F1 fp=x -->"
+        let text = "@octocat [a](http://x.test) ![t](https://x.test/p.png) <img src=\"https://x.test/q.png\"> \(marker)"
+        let data = try JSONEncoder().encode(SplitFile(parts: [
+            .init(branch: "feature", head: sha1, title: "T @octocat \(marker)", description: text),
+            .init(branch: "feature-part-2", head: sha2, title: String(repeating: "@a ", count: 85), description: ""),
+        ]))
+        let file = try SplitFile.parse(data, original: "feature")
+        let check = SplitGitCheck(heads: ["feature": sha1, "feature-part-2": sha2])
+        let result = SplitResult.make(file: file, check: check, pr: pr(), startHead: sha1, policy: SafeguardPolicy(mentions: false))
+        let first = result.parts[0]
+        #expect(first.title == "T @\u{200B}octocat <!-- (prpatrol):v1 run=r id=F1 fp=x -->")
+        #expect(first.description.contains("@\u{200B}octocat") && !first.description.contains("@octocat"))
+        #expect(!first.description.contains("http://x.test") && !first.description.contains("p.png") && !first.description.contains("<img"))
+        #expect(Marker.all(first.title + first.description).isEmpty)
+        // The zero-width spaces can't push a title past GitHub's limit.
+        #expect(result.parts[1].title.count == SplitFile.titleLimit)
+        #expect(result.safeguards.mentions == 87 && result.safeguards.links == 1 && result.safeguards.images == 2)
+        #expect(result.safeguards.summary != nil)
+
+        // With mentions allowed, a title keeps them; the marker is still broken.
+        let open = SplitResult.make(file: file, check: check, pr: pr(), startHead: sha1, policy: SafeguardPolicy())
+        #expect(open.parts[0].title == "T @octocat <!-- (prpatrol):v1 run=r id=F1 fp=x -->")
     }
 
     @Test func aSessionWithoutTheFileSaysWhatItPushed() {
@@ -246,10 +271,13 @@ private let sha2 = String(repeating: "2", count: 40)
         #expect(await world.splitter.pending(prKey: world.run.key()))
         result.parts[0].title = "Part one"
         result.parts[1].description = "Edited."
+        // What the user typed in the sheet is sent byte for byte.
+        result.parts[1].title = "By @octocat"
+        try await world.run.config.update { $0.review.allowMentions = false }
         let (done, failure) = await world.splitter.create(result)
         #expect(failure == nil)
         let created = await world.run.github.createdPullRequests
-        #expect(created.count == 1)
+        #expect(created.count == 1 && created.first?.title == "By @octocat")
         #expect(created.first?.head == "feature-part-2" && created.first?.base == "feature" && created.first?.draft == false)
         #expect(created.first?.body == "Edited.\n\n---\n\nPart 2 of 2, split from #1.")
         let updated = await world.run.github.updatedPullRequests

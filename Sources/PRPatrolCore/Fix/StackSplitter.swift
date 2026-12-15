@@ -58,7 +58,8 @@ public actor StackSplitter {
         let start: String
         if let startHead { start = startHead } else { start = try await mirrors.splitStart(pr.ref) }
         let check = try await mirrors.checkSplit(pr.ref, host: host, branches: file.parts.map(\.branch), start: start)
-        var result = SplitResult.make(file: file, check: check, pr: pr, startHead: start)
+        let policy = await config.current.config.review.safeguards
+        var result = SplitResult.make(file: file, check: check, pr: pr, startHead: start, policy: policy)
         let progress = self.progress(pr)
         result.created = progress.created.filter { created in result.parts.contains { $0.branch == created.key } }
         result.originalUpdated = progress.originalUpdated

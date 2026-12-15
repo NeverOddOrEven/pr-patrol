@@ -24,6 +24,10 @@ struct CreateStackSheet: View {
                         Label { Text(warning).textSelection(.enabled) } icon: { Image(systemName: "exclamationmark.triangle") }
                             .foregroundStyle(.orange)
                     }
+                    if let changed = result.safeguards.summary {
+                        Text("In the agent's titles and descriptions: \(changed). What you type here is sent as typed.")
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                     ForEach($result.parts) { $part in
                         PartEditor(part: $part, result: result)
                     }

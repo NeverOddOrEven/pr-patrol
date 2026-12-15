@@ -212,6 +212,8 @@ public struct SplitResult: Equatable, Sendable {
     public var created: [String: Int] = [:]
     /// Whether the original's title and description were updated.
     public var originalUpdated = false
+    /// What making the agent's titles and descriptions safe changed, and what a description may still load.
+    public var safeguards = SafeguardReport()
 
     public var isDone: Bool { originalUpdated && parts.dropFirst().allSatisfy { created[$0.branch] != nil } }
 
@@ -280,9 +282,24 @@ struct SplitGitCheck: Equatable, Sendable {
 }
 
 extension SplitResult {
-    static func make(file: SplitFile, check: SplitGitCheck, pr: PRRecord, startHead: String) -> SplitResult {
+    /// The agent's titles and descriptions are made safe here, where they come in, so that the sheet shows exactly
+    /// what will be sent and what the user then types is sent as typed.
+    static func make(file: SplitFile, check: SplitGitCheck, pr: PRRecord, startHead: String, policy: SafeguardPolicy) -> SplitResult {
         var warnings: [String] = []
         var missing: [String] = []
+        var report = SafeguardReport()
+        // A title is plain text: nothing in it renders, so only a mention and PR Patrol's marker matter there.
+        func title(_ text: String) -> String {
+            let safe = (policy.mentions ? text : Safeguards.mentions(text, &report))
+                .replacingOccurrences(of: "<!-- prpatrol", with: "<!-- (prpatrol)")
+            return String(safe.prefix(SplitFile.titleLimit))
+        }
+        func description(_ text: String) -> String {
+            let safe = CommentRenderer.safe(text, policy: policy)
+            report += safe.report
+            report += SafeguardReport(wouldLoad: RenderCheck.wouldLoad(in: safe.text, policy: policy))
+            return safe.text
+        }
         let parts = file.parts.enumerated().map { index, part in
             let onGitHub = check.heads[part.branch]
             if onGitHub == nil {
@@ -291,7 +308,10 @@ extension SplitResult {
                 warnings.append("`\(part.branch)` is at \(shortSHA(onGitHub!)) on GitHub, not \(shortSHA(part.head)) as split.json says. "
                     + "The pull request will hold what is on GitHub.")
             }
-            return Part(index: index + 1, branch: part.branch, head: onGitHub ?? part.head, title: part.title, description: part.description)
+            return Part(
+                index: index + 1, branch: part.branch, head: onGitHub ?? part.head, title: title(part.title),
+                description: description(part.description)
+            )
         }
         for branch in check.notOnBelow {
             let index = parts.first { $0.branch == branch }?.index ?? 0
@@ -303,9 +323,11 @@ extension SplitResult {
         if let uncompared = check.uncompared { warnings.append("Couldn't compare the top part's code with the original's: \(uncompared)") }
         let blocked = missing.isEmpty ? nil
             : "\(missing.map { "`\($0)`" }.joined(separator: ", ")) \(missing.count == 1 ? "isn't" : "aren't") on GitHub. Push, then check again."
-        return SplitResult(
+        var result = SplitResult(
             prKey: pr.key, number: pr.number, baseRef: pr.baseRef, isDraft: pr.isDraft, startHead: startHead, parts: parts,
             warnings: warnings, blocked: blocked
         )
+        result.safeguards = report
+        return result
     }
 }
