@@ -73,6 +73,13 @@ branch. Changed: Run Options on ⌥-click, and the behind/conflicts check for ev
 ones on poll, others when viewed).
 
 ## Not in this round
-- An editable fix prompt (it is app-owned, like the contract).
 - Continuing an ended fix session (`--resume`); a new one reads the feedback and the branch afresh.
 - Replying to or resolving threads after a fix; "Re-check Earlier Findings" resolves PR Patrol's own.
+
+Items from this section not built: see .plans/DEFERRED.md. The two left above were built later (see the status below).
+
+## Status of "Not in this round", checked against main (2026-12-17)
+
+- An editable fix prompt: still not built. SPEC §15 lists it as not built and not planned, so it is left out by decision and is not open work.
+- Continuing an ended fix session (`--resume`): built later, by Phase 4 of `.plans/completed/ATTENDED-SESSIONS-PLAN.md` (the newest session on a branch can be continued in a terminal).
+- Replying to or resolving threads after a fix session: built later, by Phase 6 of `.plans/completed/CLOSED-LOOP-PLAN.md` (answers drafted from the session's `answers.json` and held in Ready to Post).

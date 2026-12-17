@@ -1252,7 +1252,6 @@ Compare with the Phase 1 baseline after two weeks:
 - threads that reached "Talk to the author"
 
 ## Not in this round
-- A hand-off that wakes a CI agent (Claude Code Action or another); a local fix by PR Patrol on someone else's branch.
-- Answering replies on threads PR Patrol didn't start, or on the user's own pull requests.
-- Answering review-body feedback after a fix session.
 - House standards (3) and team mode (5).
+
+Items from this section not built: see .plans/DEFERRED.md. The one left above is tracked elsewhere (house standards in `.plans/HOUSE-STANDARDS-PLAN.md`, team mode in `.plans/PRODUCT-PROPOSALS.md`).

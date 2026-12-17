@@ -132,3 +132,7 @@ Each phase is committed on `attended-sessions`; at the end `main` is fast-forwar
 - Blank session arguments for each tool: no deny rules, unrestricted flags; its prompt has no Rules section.
 - `branchSessions`: saved on launch, ended on exit, interrupted at launch, imported from a leftover folder, resumed with
   the stored session id.
+
+## Superseded
+
+- **Review N Selected's queue "isn't kept across a quit: it is a list of clicks not yet acted on" (Design, 2).** Replaced by `.plans/completed/PERSIST-STATE-PLAN.md`: the queue is kept as it changes and comes back paused after a quit, for Resume or Discard (SPEC §11 and §14).

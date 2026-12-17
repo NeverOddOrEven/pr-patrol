@@ -90,6 +90,8 @@ head and a digest of its diff in that path when recorded, status (active, lost, 
   judgement, or with a session open, is left unchanged with everything above it; no session opens for it.
 
 ## Not in this round
-- A whole-stack run that posts to several pull requests.
-- Replying on a lower pull request's threads from a review of a higher one.
-- Re-reviewing automatically when a fix is lost (automatic review isn't built at all).
+Items from this section not built: see .plans/DEFERRED.md.
+
+## Superseded
+
+- **"Rebasing a stack" (Added mid-build, 2026-12-07): PR Patrol rebases each pull request stacked above with `git rebase --onto <new head below> <old head below>` and pushes it with a lease, parent first.** Replaced the same day by `.plans/completed/GITHUB-REBASE-FIX-STACK-PLAN.md`: PR Patrol never rebases or pushes with git itself. Each pull request above is rebased through GitHub's "Update with rebase", parent first, and only one that GitHub refuses opens a session that uses `--onto`. The goal is kept: the pull requests stacked on a rebased one follow it.

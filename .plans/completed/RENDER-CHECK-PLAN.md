@@ -84,5 +84,5 @@ domains only. These were raw inputs, not the safeguards' output.
 ## Not in this plan
 
 - Replacing the safeguards' own code detection with the parser.
-- Redirects from an allowed domain.
-- Mentions, which GitHub links in a later step the parser doesn't have.
+
+Items from this section not built: see .plans/DEFERRED.md. The one left above was built by the 2026-12-13 follow-up (see the status at the top).

@@ -1,0 +1,266 @@
+Completion notes for the plan sort (2026-12-17)
+
+Every plan was judged by the code on main at 32dea40, not by the plan's own status lines: each work item was matched
+to the migration, type, configuration key, interface string, document edit or test that implements it. Entries below
+are the executive decisions made. Moves with nothing to decide are only in the table at the end.
+
+1. HOW "DONE" WAS JUDGED (applies to every plan)
+   Plan: all.
+   Decision: an item counts as implemented when its code and tests are on main. A plan's caveat that a feature was
+   "compiled and tested but not driven by hand in the app", "not run against a real agent" or "not called against a
+   real host" was not treated as open work. Those caveats are in the README Status table and stay true.
+   Why: the owner's test is "implemented in main", and a manual check is not something the source can show.
+   One exception, SURVEY-BUGFIX-PLAN (entry 5), because that plan itself lists the checks as open and the code's
+   correctness for bug 12 depends on one.
+   Worth a look: the GitHub rebase mutation (`updatePullRequestBranch`) has never been called against a real host
+   (README Status table), and no real agent has run a Review Stack session.
+
+2. "NOT IN THIS ROUND" / "NOT IN THIS PLAN" / "OUT OF SCOPE" SECTIONS
+   Plans: FIX-SESSIONS, STACKED-REVIEWS, QUEUE-AUTOPILOT, CHANGE-BRIEF, CLOSED-LOOP, RENDER-CHECK, INITIAL-IMPROVEMENTS.
+   Decision: these sections are scope boundaries, not work waiting to be done. They stay with the completed half and
+   are not kept in .plans/ as to-do. SPEC section 15 ("Not built ... nor planned") lists most of them as not planned.
+   Why: keeping them would leave a stub in .plans/ for every plan, and "done" would stop meaning anything.
+   Status of the ones that matter:
+   - FIX-SESSIONS: an editable fix prompt is still not built and not planned (SPEC 15). Continuing an ended fix session
+     was built later (ATTENDED-SESSIONS Phase 4). Replying to or resolving threads after a fix was built later
+     (CLOSED-LOOP Phase 6). Added as a short status section at the end of the completed file.
+   - STACKED-REVIEWS: a whole-stack run that posts to several pull requests, replying on a lower pull request's
+     threads from a higher one's review, and re-reviewing automatically when a fix is lost are still not built.
+   - CHANGE-BRIEF: Split into Stack for a pull request with others stacked on it or a fork's, posting the change map,
+     a full diff viewer and a brief-only run are still not built.
+   - CLOSED-LOOP, QUEUE-AUTOPILOT, RENDER-CHECK: same kind; RENDER-CHECK's first "Not in this plan" item (the
+     safeguards asking the parser what is code) was built by its own 2026-12-13 follow-up.
+   Owner may want to confirm: if any of these deferred items is something you still want, it needs a new plan item.
+
+3. POST-SHIP MEASUREMENTS AND BASELINES
+   Plans: QUEUE-AUTOPILOT, CHANGE-BRIEF, CLOSED-LOOP (their "Verification: how we'd know it worked" and the Phase 1
+   baseline queries), also HOUSE-STANDARDS and PRODUCT-PROPOSALS.
+   Decision: the queries are written in the plans and the features are built, so the plans are complete. Taking the
+   baseline on the work machine and comparing after two weeks is the owner's operational follow-up, which source code
+   cannot show. These sections stay in the completed halves.
+   Exception: PRODUCT-PROPOSALS' Verification section stays in .plans/ because one of its four measures (finding
+   acceptance rate per category or rule) belongs to proposal 3, which is not built.
+   Worth a look: each of those plans says no baseline exists on the development machine.
+
+4. SURVEY-BUGFIX-PLAN: BUGS 1 TO 11 DONE, EACH CHECKED
+   Plan: SURVEY-BUGFIX-PLAN, bugs 1-11.
+   Decision: each bug's fix and its tests were read in the diff of its own commit (d27bdb3 bugs 1 and 2, ddf9530 bug 8,
+   c41d6a0 bug 5, c17755e bug 6, 7dd42ef bug 7, 7eaa608 bug 10, a6d01b2 bug 9, 73d434b bug 3, 2b9b335 bug 4,
+   953783f bug 11, 2d0d20d bug 12) and found as the plan specifies, including the SPEC and agent-notes edits. No
+   bug's fix is missing or only partly there.
+   Two optional items the plan's own outcome table marks "Not done" were taken as declined decisions, not open work:
+   bug 4's optional check-out of an unsafe branch under a `pr-<number>` name, and bug 11's hidden
+   `--disable-auto-update` flag. They stay in the completed half. Bug 5's optional parts (the count of what the plan
+   would send, and the reworded notice when everything is left out) were built too.
+
+5. SURVEY-BUGFIX-PLAN SPLIT: WHAT STAYED IN .plans/
+   Plan: SURVEY-BUGFIX-PLAN.
+   Decision: split, not moved whole. Kept in .plans/SURVEY-BUGFIX-PLAN.md: the Context paragraph, the plan's own
+   "Open:" list (three live checks) and the whole section for bug 12, with one line saying what is already on main
+   for it. Everything else, including bugs 9 and 10 (their code is done, only a live check is open) and the table
+   row for bug 12, is in .plans/completed/SURVEY-BUGFIX-PLAN.md, with a line at its top naming the other half.
+   Why: bug 12's own Fix text says "a live check has to show which rule forms do that", and the code was changed
+   without it. The plan also says the same for Grok Build's rule forms, Copilot's matching (bug 9) and an empty
+   `CLAUDE_CODE_EFFORT_LEVEL` (bug 10). These are the only checks I treated as open work (entry 1).
+   Note: the completed half keeps the original Outcome paragraph "All twelve are fixed"; that is the plan's wording
+   and is not true of bug 12's live check. The note at its top says so.
+   Also still true: the plan says nothing is to be pushed until /code-review has run (public repository). That
+   sentence is in the Context kept in .plans/.
+
+6. PRODUCT-PROPOSALS: HOW IT WAS TREATED
+   Plan: PRODUCT-PROPOSALS.
+   Decision: it is an umbrella of five proposals plus one owner request, so it was split by proposal, with each
+   half's text unchanged.
+   - Completed: proposals 1 (Queue Autopilot), 2 (Change Brief), 4 (Closed-loop), the owner's request (a harness's
+     opening and closing supplied by PR Patrol), Sequencing, Considered not chosen, On approval.
+   - Remaining: proposal 3 (House Standards: nothing built, see entry 8), proposal 5 (Team mode: deferred to its own
+     planning session), and Verification (entry 3).
+   - Context, the lifecycle table and the evidence list are in both halves, since both build on them.
+   Parts of the built proposals that the dedicated plans changed on purpose stay in the completed half in their
+   original words and are not open: the 24-hour "stale" condition (dropped by Queue Autopilot's interview), the
+   "restricted by default" guardrail (replaced by the `auto` mode, never looser than a manual review), "Hand to
+   @claude" (dropped by Closed-loop, SPEC 14: the "For your agent" block is the hand-off), and the Replies queue
+   (built as Ready to Post kinds). The "On approval" steps are taken as done: the file is in .plans/, the memory
+   about acting by default exists, and the proposals were planned one by one. Its step 1 says never on main, and the
+   plans are on main now, at the owner's request according to the Closed-loop plan.
+
+7. PERSIST-STATE-PLAN: "NOT DONE HERE" ITEM
+   Plan: PERSIST-STATE-PLAN.
+   Decision: the plan left "putting queued headless runs back at start" to Queue Autopilot Phase 3, which built it
+   (`AutopilotDriver.putBack`), so PERSIST-STATE is complete and moved whole. A line saying so is appended to the
+   completed file.
+
+8. HOUSE-STANDARDS-PLAN: NOTHING IMPLEMENTED
+   Plan: HOUSE-STANDARDS-PLAN.
+   Decision: left untouched in .plans/. There is no Standards code, playbook, store, migration v17, contract v9,
+   `FamiliarityCounter`, `OutcomeTracker` or `Suggest rules` anywhere in Sources, Tests, README, SPEC or the agent
+   notes. SPEC section 16 still lists it as planned, not started, and the plan's Phase 1 (its SPEC edits and notes
+   entries) has not been done either.
+
+9. QUEUE-AUTOPILOT-PLAN: ONE OWNER QUESTION STILL OPEN
+    Plan: QUEUE-AUTOPILOT-PLAN, Phase 3.
+    Decision: moved whole as complete. The plan says the owner has not answered whether to stop retrying a
+    fingerprint after two interrupted automatic runs. It is built with the limit of two as a named constant
+    (`Autopilot.interruptedAttemptLimit`), as proposed. The code is there; the question is a decision, not work.
+    Worth a look: if you want a different limit or none, it is one constant.
+
+10. INITIAL-IMPROVEMENTS-PLAN: ITEMS BUILT ANOTHER WAY
+    Plan: INITIAL-IMPROVEMENTS-PLAN.
+    Decision: moved whole as complete, with a "Superseded or left out by decision" section appended. The Phase 2 run
+    inspector was built as a "Show Setup" disclosure on the Runs row, without a separate prompt pane or per-file View
+    buttons, which the plan's own phase report records and the owner's weigh-in did not ask to change. Its "done
+    when" says the inspector shows the prompt a finished run used: the Setup disclosure shows the launch line,
+    inherited files and log tails, and the prompt is only in the run's folder after a run. If you read that "done
+    when" strictly, a prompt pane for a finished run is the one gap. The D5 badge, right-side-only Open on GitHub,
+    scroll-only thread jump and the default sidebar entry were confirmed at the weigh-in.
+
+11. ATTENDED-SESSIONS AND STACKED-REVIEWS: SUPERSEDED PARTS
+    Plans: ATTENDED-SESSIONS-PLAN, STACKED-REVIEWS-PLAN.
+    Decision: both moved whole as complete, each with a "Superseded" section appended.
+    - ATTENDED-SESSIONS said the queue for Review N Selected is not kept across a quit. PERSIST-STATE built the
+      opposite (kept, restored paused), so the original sentence no longer holds.
+    - STACKED-REVIEWS' mid-build "Rebasing a stack" said PR Patrol rebases with `git rebase --onto` and pushes. The
+      same day, GITHUB-REBASE-FIX-STACK moved this to GitHub's "Update with rebase", with `--onto` only in a session
+      GitHub's refusal opens. The goal is kept; the mechanism was replaced.
+
+12. DEPTH OF CHECKING FOR THE LARGE BUILT PLANS
+    Plans: CHANGE-BRIEF-PLAN, CLOSED-LOOP-PLAN, QUEUE-AUTOPILOT-PLAN, INITIAL-IMPROVEMENTS-PLAN (and, less so,
+    ATTENDED-SESSIONS, FIX-SESSIONS, GITHUB-REBASE-FIX-STACK, PERSIST-STATE).
+    Decision: moved whole. For these I matched each phase and each named piece (migrations v5-v9, v11, v13-v16,
+    v18-v22; types, config keys, interface strings and test suites named in the plans; contract and prompt sections)
+    to the code, but did not read every implementation line or run the tests. A phase whose build log matched code
+    for every item I looked for was counted done. If the owner wants a second, deeper pass, the likeliest places for
+    a small gap are the interface items of Queue Autopilot Phase 6 and Closed-loop Phase 7, which the plans say were
+    compiled but not driven by hand.
+
+13. CHANGE-BRIEF-PLAN, PHASE 8 BULLET
+    Plan: CHANGE-BRIEF-PLAN.
+    Decision: the Phase 8 line "a split proposal posted from Ready to Post" is counted done even though the plan's own
+    results say it was not exercised in the running app (every sandbox pull request is the owner's own). The posting
+    path is covered by BriefPostingServiceTests, SplitProposalTests and HeldPostsTests. See entry 1.
+
+Summary table
+
+Plan                              Result       Location(s)                                   Why
+ATTENDED-SESSIONS-PLAN            done         completed/                                    All six phases found in code; one superseded line appended
+CHANGE-BRIEF-PLAN                 done         completed/                                    Brief, contract v6 onward, split proposals, Split into Stack, Create Stack all present
+CLOSED-LOOP-PLAN                  done         completed/                                    Contract v8, answers, follow-ups, fix brief, post-fix answers, migration v15 present
+FIX-SESSIONS-PLAN                 done         completed/                                    Fix worktree, startFix, startBlank, branch status, UI present; "not in this round" status appended
+GITHUB-REBASE-FIX-STACK-PLAN      done         completed/                                    GitHub rebase, Review Stack toggles, Fix Stack present
+HOUSE-STANDARDS-PLAN              not started  .plans/ (untouched)                          No House Standards code or spec text anywhere
+INITIAL-IMPROVEMENTS-PLAN         done         completed/                                    Phases 1-8, work item C and the weigh-in all present; built-differently items listed
+PERSIST-STATE-PLAN                done         completed/                                    Migrations v19-v22, journals, atomic writes, recovery present; put-back left item built elsewhere
+PRODUCT-PROPOSALS                 split        .plans/ and completed/                        Proposals 1, 2, 4 and the harness request built; 3 not built, 5 deferred
+QUEUE-AUTOPILOT-PLAN              split        .plans/ and completed/                        Phases 1-7 built; three Phase 6 interface gaps back in .plans/ (R8)
+RENDER-CHECK-PLAN                 done         completed/                                    swift-cmark pinned, RenderCheck, held reason, SPEC and README present
+STACKED-REVIEWS-PLAN              done         completed/                                    Context, contract, deferrals, interface present; mid-build rebase superseded
+SURVEY-BUGFIX-PLAN                split        .plans/ and completed/                        Bugs 1-11 fixed; bug 12 and three live checks still open
+DEFERRED.md                       new          .plans/                                       18 unbuilt items scoped out on purpose, from seven completed plans (entry R1)
+MANUAL-CHECKS.md                  new          .plans/                                       27 built and tested features that need a check by hand (entry R4)
+
+Owner's review, 2026-12-17
+
+The owner reviewed the sort and decided the points below. Where they replace an entry above, that entry is left as it
+was written and this section governs. Files changed in applying them: .plans/DEFERRED.md and .plans/MANUAL-CHECKS.md
+(new); .plans/SURVEY-BUGFIX-PLAN.md; .plans/completed/ FIX-SESSIONS, STACKED-REVIEWS, QUEUE-AUTOPILOT, CHANGE-BRIEF,
+CLOSED-LOOP, RENDER-CHECK, INITIAL-IMPROVEMENTS and SURVEY-BUGFIX plans.
+
+R1. DEFERRED ITEMS COLLECTED (replaces entry 2 for the unbuilt items)
+    Decision: the items in the "Not in this round", "Not in this plan" and "Out of scope" sections that are still not
+    built are now in .plans/DEFERRED.md, as ideas scoped out on purpose and not committed work. Eighteen items from the
+    seven plans: FIX-SESSIONS 1, STACKED-REVIEWS 3, QUEUE-AUTOPILOT 4, CHANGE-BRIEF 4, CLOSED-LOOP 3, RENDER-CHECK 2,
+    INITIAL-IMPROVEMENTS 1. Each is cut from its completed plan word for word, with the source and whether SPEC 15
+    lists it (14 do, two of them for half their wording; 4 do not). Each section in the completed plan now has a line
+    pointing to DEFERRED.md. The 9 items that were built later or are tracked elsewhere stay in the completed plans.
+    Count check: 27 items in the seven sections, 18 moved, 9 left.
+    Calls I made applying it, for you to look over:
+    - "House standards (3)" and "team mode (5)" (named in QUEUE-AUTOPILOT, CHANGE-BRIEF and CLOSED-LOOP) are not
+      collected: they are tracked in HOUSE-STANDARDS-PLAN.md and PRODUCT-PROPOSALS.md, so listing them as scoped out
+      would say the opposite.
+    - QUEUE-AUTOPILOT's first item has two halves. The inter-diff half was built later (Closed-loop Phase 7). The
+      whole item is in DEFERRED.md for the half that is not built, and the completed plan says the other half was built.
+    - INITIAL-IMPROVEMENTS' "Out of scope" is one sentence of four clauses. Only "Cost/token/turn tracking and duration
+      analytics" was moved; automatic review starts, drafted replies, the inter-diff and fix cycles were built later,
+      and "new dependencies" was a limit of that round.
+    - STACKED-REVIEWS' "whole-stack run that posts to several pull requests" is listed as not built. Review Stack
+      (one session, a run for each member, each posted to its own pull request) exists and is not the same thing; SPEC 15
+      words the unbuilt one as "a review of a whole stack as one change".
+    - CLOSED-LOOP's "a local fix by PR Patrol on someone else's branch" is not in SPEC 15, and the user-opened Fix Feedback
+      sessions are a different feature. I read it as a fix PR Patrol makes on its own, and kept it with the CI hand-off
+      it shares a line with.
+
+R2. INITIAL-IMPROVEMENTS ACCEPTED AS DONE (closes the strict-reading question in entry 10)
+    Decision: accepted as done with the "Show Setup" inspector. There is no separate prompt pane for a finished run;
+    the prompt is in the run's folder after a run. No change to the plan beyond the line pointing to DEFERRED.md.
+
+R3. RETRY LIMIT KEPT AT TWO (closes entry 9)
+    Decision: stop retrying a fingerprint after two interrupted automatic runs, as built
+    (Autopilot.interruptedAttemptLimit). Recorded in .plans/completed/QUEUE-AUTOPILOT-PLAN.md in the status paragraph
+    and under Phase 3's "Needs the owner's answer first". Other mentions in that plan (for example "for the owner to
+    confirm") were left as written.
+
+R4. BY-HAND CHECKS COLLECTED (replaces the exception in entry 1 and the "Open:" list in entry 5)
+    Decision: every feature that is built and tested but needs a check by hand is in .plans/MANUAL-CHECKS.md: 27
+    items. Items 1 to 11 are the ones you named (the survey's three live checks, the Queue Autopilot Phase 6 and
+    Closed-loop Phase 7 interfaces, posting a split proposal, updatePullRequestBranch against a real host, a Review Stack
+    session by a real agent, and the three two-week comparisons; entries 3, 12 and 13). Items 12 to 27 come from the
+    README Status table and the completed plans' own caveats. The "Open:" list of three checks in
+    .plans/SURVEY-BUGFIX-PLAN.md is replaced by one line pointing to items 1 to 3; the survey's bug 12 section stays.
+    Calls I made: where a plan gives no number, "passing" says so and gives only the direction the plan implies (items
+    9 to 11); the passing conditions for items 24 to 27 and some of the interface items are my reading of what the
+    plans and README describe, not text from them. Please check them. PRODUCT-PROPOSALS' own Verification section stays
+    in .plans/PRODUCT-PROPOSALS.md (entry 3).
+
+R5. THE SURVEY'S TWO OPTIONAL ITEMS CONFIRMED AS DECLINED (confirms entry 4)
+    Decision: bug 4's check-out of an unsafe branch under a pr-<number> name and bug 11's --disable-auto-update flag
+    are declined, not open. They stay in the completed half.
+
+R6. SURVEY OUTCOME SENTENCE CORRECTED (replaces the note in entry 5)
+    Decision: .plans/completed/SURVEY-BUGFIX-PLAN.md now says that eleven are fixed and that bug 12 was narrowed from
+    Grok Build's bundled docs without the live check and is open in .plans/SURVEY-BUGFIX-PLAN.md. I found no separate
+    note saying the sentence was wrong, only the line at the top naming the other half. I kept that line and changed it
+    to name the other half, say it holds bug 12, and say the three live checks are in .plans/MANUAL-CHECKS.md (it had
+    said they were in the other half's file).
+
+R7. TARGETED REVIEW REQUESTED (answers the question in entry 12)
+    Decision: a targeted second pass on Queue Autopilot Phase 6 and Closed-loop Phase 7 (the interface items) was asked
+    for from a separate agent. Its result is not recorded here. The depth of checking for the other large plans stands
+    as entry 12 says.
+
+R8. TARGETED REVIEW RESULT; QUEUE AUTOPILOT SPLIT (answers R7; replaces the Queue Autopilot row of the Summary table, and
+    "moved whole" for that plan in entries 9 and 12, which stay as written)
+    Result of the review: Queue Autopilot Phase 6, 30 items checked, 29 present and 1 partial. Closed-loop Phase 7, 17
+    of 17 present. The review was read-only and its file and line claims were treated as leads: I read the cited code
+    for each of the five gaps below and confirmed all five. I did not re-count its 30 and 17 items, and I could not tell
+    which one it counted as partial; the gaps below are what it reported.
+    Decision (split): Queue Autopilot is now half in .plans/ and half in .plans/completed/, as SURVEY-BUGFIX and
+    PRODUCT-PROPOSALS are. .plans/QUEUE-AUTOPILOT-PLAN.md (new) holds the three gaps in Phase 6's interface, each with
+    the plan's own sentences quoted unchanged and a "Found 2026-12-17" note with the file and line:
+    - (a) Settings and Run Options say where the permissions came from and when the cap applied. `Permissions.Automatic.note`
+      is built and only a test reads it; Settings shows fixed footer text; Run Options reads only the manual layer.
+    - (b) The "Sandbox not available" notes show for the manual layer only, not for autopilot's own mode and sandbox in
+      Settings (General and Repositories). I added that the notes saying `auto` falls back to standard (Cursor, Grok
+      Build) are missing there too; the plan's "Settings say so" specifies them, and they matter most because autopilot
+      defaults to `auto`.
+    - (c) The "why it hasn't started" reason counts only automatic running reviews, while places are taken by every
+      headless run, so a manual headless run holding a place isn't counted. Minor.
+    The Context copied into it is the ask, the owner's permission decisions, the Phase 1 review's items 1, 2 and 7, the
+    agent permission flags table, and the three build bullets that still bind (branch and worktree, the app's own home,
+    never push). The branch `queue-autopilot` no longer exists, which the new file says. The completed half keeps every
+    line it had (checked by diff against its earlier state); two lines were added, one at its top naming the other half
+    and one under Phase 6 saying three items are not built. The retry limit of two (R3) stays there. The Design text for
+    (a) to (c) stays in the completed half, so it is in both files.
+    Why: the owner asked for the unbuilt part to go back to .plans/. The permission rules themselves are applied and
+    tested; only what Settings and the Autopilot entry say about them is missing.
+    Corrections to the review: its example for (d) was backwards. "Updated since your review" is appended after "N
+    answers ready to post" and "Talk to the author" (`Attention.swift:135-167`), so it is the one they hide, not the one
+    that hides them; the reasons that hide them are autopilot posted, ready to post or findings waiting, failed and
+    interrupted. For (a), Run Options has no trigger or autopilot reference, so the cap cannot arise there; the gap is
+    in Settings. Neither changes whether the gap exists.
+    Gaps outside any plan: (d) a row shows only its first reason (`PRListView.swift:325`) and (e) the Your Move help
+    popover lists none of the new reasons (`MainView.swift:93-102`) went to the end of .plans/DEFERRED.md, in a section
+    "Found in review, 2026-12-17, not in any plan", with one sentence added to the file's header saying that it lists
+    gaps no plan ever listed. They are not numbered, so "eighteen items" in the header still counts the scoped-out ones.
+    Worth a look: (d) and (e) sit in DEFERRED.md although nobody scoped them out, because the owner asked for it; if you
+    want them fixed they need a plan or an item in .plans/QUEUE-AUTOPILOT-PLAN.md. MANUAL-CHECKS.md, the README and SPEC
+    were not changed, and I did not look in MANUAL-CHECKS.md for checks of these screens.

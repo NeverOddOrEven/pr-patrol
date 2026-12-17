@@ -40,7 +40,9 @@ This file replaces `IMPROVEMENTS.md` (the brief), which was deleted once this pl
 4. Say what was done on my behalf. When PR Patrol removes, skips, holds or substitutes something, show it where I would look, in plain words.
 
 ### Out of scope
-Cost/token/turn tracking and duration analytics; SPEC §16 stretch features other than the parts described here (no automatic review starts, no agent-drafted replies, no inter-diff to harnesses); fix cycles and any commit or push to a PR branch; new dependencies.
+SPEC §16 stretch features other than the parts described here (no automatic review starts, no agent-drafted replies, no inter-diff to harnesses); fix cycles and any commit or push to a PR branch; new dependencies.
+
+Items from this section not built: see .plans/DEFERRED.md. The other items were built later (automatic reviews by Queue Autopilot, drafted answers and the inter-diff by Closed-loop, fix sessions by Fix sessions; House Standards, the one stretch feature left, is in `.plans/HOUSE-STANDARDS-PLAN.md`) or were limits of this round (new dependencies).
 
 ### Rules for every item
 **Security**
@@ -389,3 +391,12 @@ Owner decisions on the Phase 8 open items, and what was done:
 - **D5 badge:** stays out. **Open on GitHub** stays right-side only. **Thread jump** stays scroll-only. **Default sidebar** stays Needs Attention.
 - **`make run`:** retried as asked and it was allowed this time. The app launched on a fresh home: it created `~/PRPatrol`, applied all nine migrations (v1–v9), seeded the two shipped harnesses (`deep-review` and `recheck`), logged "config.yaml loaded with 0 repositories", and stayed up until I stopped it. **No UI was driven:** a window screenshot was refused by the system (no screen-recording permission) and I did not work around it. So the new screens are still unseen in a running app.
 - **Tests:** 335 in 68 suites pass (three added: Grok opt-ins applied only when asked, other agents ignoring them, config decode and validation).
+
+## Superseded or left out by decision
+
+What the phase reports above record as built another way or left out, each confirmed by the owner at the weigh-in or not asked for again:
+
+- **Phase 2's run inspector** as a sheet with Prompt, Instructions, Launch and Files panes, and the prompt and per-file "View" buttons: built as a "Show Setup" disclosure on the Runs row (launch line, inherited files, log tails). The prompt is shown in the briefing before a run and is in the run's folder after it.
+- **Phase 3's `triage` table** as a row per finding: one JSON document per run instead. A dismissal's lapse is the fingerprint itself, so no second probe was written. "Open on GitHub" is offered for right-side findings only.
+- **Phase 4's "Review requested from me" badge (D5)**: left out. An Activity entry scrolls to and highlights its thread rather than opening it expanded. The default sidebar entry stays Needs Attention.
+- **SPEC.md** was condensed as a whole to outcomes at the weigh-in, so the per-phase SPEC edits above survive only as outcomes.

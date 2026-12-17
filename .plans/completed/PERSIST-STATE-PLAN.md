@@ -84,3 +84,7 @@ checked, so `ProcessJournal` covers headless agents only.
 - Finish Posting is shown for the run found at this start. After another restart the kept note still explains, and the
   button reads Post.
 - Only agents are journaled, not the short `git` commands, so a first clone cut short by a crash is not ended.
+
+## Status of "Not done here", checked against main (2026-12-17)
+
+- Putting queued headless runs back at start: built by Phase 3 of `.plans/completed/QUEUE-AUTOPILOT-PLAN.md` (`AutopilotDriver` puts back the runs that were waiting for a place, in their original order, manual first).

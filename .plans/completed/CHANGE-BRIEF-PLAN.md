@@ -684,8 +684,6 @@ Compare with the Phase 1 baseline after two weeks:
 - split proposals posted, and how many of those pull requests were then split or replaced
 
 ## Not in this round
-- Split into Stack for a pull request with others stacked on it, or whose head is in a fork.
-- Creating split pull requests on someone else's behalf. Their agent does it from the comment.
-- A brief-only run without a review, and a full diff viewer in the app.
-- Posting the change map, the unclaimed changes or verify-yourself to GitHub.
 - Closed-loop rounds (proposal 4), house standards (3) and team mode (5).
+
+Items from this section not built: see .plans/DEFERRED.md. The one left above was built later (Closed-loop) or is tracked elsewhere (house standards in `.plans/HOUSE-STANDARDS-PLAN.md`, team mode in `.plans/PRODUCT-PROPOSALS.md`).
