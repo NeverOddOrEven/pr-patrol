@@ -12,9 +12,7 @@ yet. Fix them before pushing `main`. `REVIEW.md` takes effect for local reviews 
 
 ## Outcome (2026-12-15), open items only
 
-The three live checks (Grok Build's rule forms for bug 12, Copilot's matching for bug 9, an empty `CLAUDE_CODE_EFFORT_LEVEL` for bug 10) are items 1 to 3 of `.plans/MANUAL-CHECKS.md`.
-
-Bugs 9 and 10, named above, are fixed in code and in the completed half; what is open for them is the live check.
+The live checks for bug 9 (Copilot's matching) and bug 10 (an empty `CLAUDE_CODE_EFFORT_LEVEL`) were run on 2026-12-17 and pass; the results are in `docs/agent-cli-notes.md` and items 2 and 3 of `.plans/MANUAL-CHECKS.md`. What is open is Grok Build's rule forms for bug 12, item 1 of that file, which needs Grok Build signed in.
 
 ## Agent CLIs
 

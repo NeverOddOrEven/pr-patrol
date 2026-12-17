@@ -3,7 +3,7 @@
 What PR Patrol relies on in each CLI, and how sure of it we are (SPEC §7.4). All of an
 agent's flags live in its adapter under `Sources/PRPatrolCore/Agents/`.
 
-Last checked 2026-12-10 (the `auto` and sandbox flags again against the installed `--help` of Claude Code 2.1.341, Copilot 1.0.123, `cursor-agent` 2026.12.04-3564be9 and Grok Build 2.0.13, and which temp folder each tool's sandbox gives commands; below); 2026-12-08 (Claude Code 2.1.339's two questions before an interactive session, from a Split into Stack session in the app, below; GitHub writes for Change Brief: creating and editing pull requests and conversation comments, below; `auto` and sandbox flags of Claude Code, Copilot and `cursor-agent`, in probes and headless reviews; below); 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
+Last checked 2026-12-17 (an empty `CLAUDE_CODE_EFFORT_LEVEL` in Claude Code 2.1.352, and Copilot 1.0.124's matching of the deny rules PR Patrol writes; below); 2026-12-10 (the `auto` and sandbox flags again against the installed `--help` of Claude Code 2.1.341, Copilot 1.0.123, `cursor-agent` 2026.12.04-3564be9 and Grok Build 2.0.13, and which temp folder each tool's sandbox gives commands; below); 2026-12-08 (Claude Code 2.1.339's two questions before an interactive session, from a Split into Stack session in the app, below; GitHub writes for Change Brief: creating and editing pull requests and conversation comments, below; `auto` and sandbox flags of Claude Code, Copilot and `cursor-agent`, in probes and headless reviews; below); 2026-12-07 (headless runs of Claude Code, `cursor-agent` and Copilot, below; model and effort lists of all four); instruction loading 2026-12-06; the rest 2026-12-04.
 
 | Agent | Status |
 |---|---|
@@ -347,7 +347,17 @@ its resolved thread and the bot's, the workflow on its branch (`closed-loop-prob
   `CLAUDE_CODE_EFFORT_LEVEL` in `~/.claude/settings.json` survives the removal. When an effort is chosen, PR Patrol
   therefore sets the variable to it in the one `--settings` value it passes, beside the sandbox block. This also fixes
   the level against `/effort` in a terminal session. With no effort chosen, nothing is pinned and the user's own
-  setting applies. Whether an empty value counts as unset isn't documented (`auto` and `unset` send no level).
+  setting applies (`auto` and `unset` send no level).
+- **An empty `CLAUDE_CODE_EFFORT_LEVEL` counts as unset** (Claude Code 2.1.352, 2026-12-17, run live). Read from the
+  `output_config.effort` of the request body, which a local stub server standing in for the API logged. The variable
+  set to `""` in the launch environment, in a settings `env` block (project and user file alike) or in `--settings`,
+  each gave the same effort as no variable: `--effort low` applied, and with no flag the user's `effortLevel` setting
+  or the default applied. A non-empty variable beat `--effort` in all three places (`high` over `low`). An empty
+  value in `--settings` beat a non-empty one in the launch environment and in a settings file's `env` block, and a
+  level pinned there (`max`) beat both and `--effort`. So pinning `""` would work where nothing is pinned now, and
+  would keep a settings `env` block from setting an effort. PR Patrol does not do that (decision 10 in the survey
+  plan): it pins the chosen level, and with none chosen leaves the user's own `env` block alone. Not tried: `/effort`
+  in a terminal session started with the pinned `""`.
 - `COPILOT_DISABLE_LOGIN_SHELL_ENV=1` is set for every session: Copilot otherwise reads the bash login profile again
   for its shell commands, which can bring back a removed token or variable (`copilot help environment`).
 
@@ -476,7 +486,8 @@ and `copilot --help` (1.0.121):
   terminal sessions and resumes pass `--mode interactive` (added 2026-12-07, untried with `--resume`).
 - Deny rules: `shell(gh:*)` for a single command, `shell(git push)` for a two-word one. Deny
   beats allow.
-- **What a `shell(...)` rule can name** (`copilot help permissions`, 1.0.124, read 2026-12-15; matching not run): "git,
+- **What a `shell(...)` rule can name** (`copilot help permissions`, 1.0.124, read 2026-12-15; matching run live
+  2026-12-17, below): "git,
   gh, npm, pnpm, yarn, cargo, go, pip, mvn, gradle, dotnet and similar tools are matched with their subcommand ... Only
   the first subcommand is part of the name, so "shell(gh pr)" covers "gh pr create --fill" and "shell(gh pr create)"
   does not." So a rule of three or more words, or one whose second word is an option (`rm -rf`), matches nothing as
@@ -485,6 +496,21 @@ and `copilot --help` (1.0.121):
   widened; and in a session on the branch a `git push …` rule is left out rather than widened to every push. Which
   tools count as "similar" isn't documented, so a two-word deny for any other tool (`docker run`) is sent as written
   with a note that it may not hold.
+- **Deny matching, run live** (Copilot 1.0.124, 2026-12-17; headless `-p --allow-all-tools --no-ask-user` with
+  `--deny-tool` rules, in a scratch repository with a local bare remote; `gh`, `docker` and the like were logging
+  shims, so a command that ran left a trace). A refusal is a failed `tool.execution_complete` reading "Permission to
+  run this tool was denied due to the following rules: `shell(…)`", and the command didn't run.
+  - As PR Patrol sends them: `shell(gh pr)` refused `gh pr create --fill` and also `gh pr view 1`, as the note says
+    (every `gh pr` command), and `gh issue list` ran. `shell(rm:*)` refused `rm -rf victim1` and `rm victim2`.
+    `shell(git push)` refused `git push --force origin …` and `git push origin …`, and `git status`, `touch` and `ls`
+    ran. In a session on the branch (no `git push` rule, the other two kept) both pushes ran and reached the remote,
+    which is what the note shown for that session says.
+  - As written, they match nothing, which is bug 9: `shell(gh pr create)`, `shell(rm -rf)` and
+    `shell(git push --force)` refused none of `gh pr create --fill`, `rm -rf victim1` and `git push --force`; all ran.
+  - A two-word deny for an unlisted tool: `shell(docker run)`, `shell(kubectl delete)`, `shell(terraform apply)` and
+    `shell(helm install)` **did not hold** (each command ran), and `shell(make install)` **held** (`make test` ran). So
+    "similar tools" includes `make` and not those four; the note that the rule may not hold is right for most of them.
+    `make` is not in `CopilotAdapter.subcommandTools`, so PR Patrol still adds the "may not hold" note for it.
 - **Effort.** `--help` names `--reasoning-effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`;
   "supported levels depend on the model"); `--effort` was accepted too but isn't listed, so PR Patrol uses the listed
   name. With no `--model`, Copilot picks `auto`, which **refuses any effort and exits 1 before the session starts**

@@ -1,6 +1,6 @@
 # Fixes for the bugs found while writing REVIEW.md
 
-Half of a split plan: this half holds what is implemented on main (bugs 1 to 11 and the decisions taken). The other half, `.plans/SURVEY-BUGFIX-PLAN.md`, holds bug 12, whose live check was asked for and not made. The three live checks (bugs 12, 9 and 10) are in `.plans/MANUAL-CHECKS.md`.
+Half of a split plan: this half holds what is implemented on main (bugs 1 to 11 and the decisions taken). The other half, `.plans/SURVEY-BUGFIX-PLAN.md`, holds bug 12, whose live check needs Grok Build signed in (item 1 of `.plans/MANUAL-CHECKS.md`). The live checks of bugs 9 and 10 were run on 2026-12-17 and pass; see `docs/agent-cli-notes.md`.
 
 ## Context
 
@@ -402,7 +402,7 @@ Also: the detached variants; `removeFix(onlyIfSettled:)` refuses; a kept ref aft
 
 ### 9. Copilot cannot match deny rules of three or more words
 
-**Status:** confirmed from vendor help, and the emitted rule reproduced by test. `copilot help permissions` (1.0.124): "Only the first subcommand is part of the name, so "shell(gh pr)" covers "gh pr create --fill" and "shell(gh pr create)" does not." The test showed `--deny-tool shell(gh pr create)` and `shell(git push --force)`, and no warning from `ConfigValidator` or `AgentPermissionSupport`. Matching itself was not run (needs a session).
+**Status:** confirmed from vendor help, and the emitted rule reproduced by test. `copilot help permissions` (1.0.124): "Only the first subcommand is part of the name, so "shell(gh pr)" covers "gh pr create --fill" and "shell(gh pr create)" does not." The test showed `--deny-tool shell(gh pr create)` and `shell(git push --force)`, and no warning from `ConfigValidator` or `AgentPermissionSupport`. Matching was run on 2026-12-17 (Copilot 1.0.124): the rules as written matched nothing, and the rules PR Patrol sends held (`docs/agent-cli-notes.md`).
 
 Somewhat wider than described: subcommands count only for "git, gh, npm, pnpm, yarn, cargo, go, pip, mvn, gradle, dotnet and similar tools", so two-word rules such as `rm -rf` or `python -c` very likely match nothing either.
 
@@ -432,7 +432,7 @@ Somewhat wider than described: subcommands count only for "git, gh, npm, pnpm, y
 
 ### 10. Login-shell variables override PR Patrol's permissions and settings
 
-**Status:** pass-through reproduced by test; effects confirmed from vendor help and docs (not run live). `AgentEnvironment.make` kept every variable below.
+**Status:** pass-through reproduced by test; effects confirmed from vendor help and docs (not run live). The empty-value check for Claude was run on 2026-12-17: an empty `CLAUDE_CODE_EFFORT_LEVEL` counts as unset (`docs/agent-cli-notes.md`). `AgentEnvironment.make` kept every variable below.
 
 | Variable | Effect | Source |
 |---|---|---|
@@ -467,7 +467,7 @@ The sanitizer already strips repository hooks and MCP files, which limits the tr
 
 **Owner decisions**
 - Strip in Open Session too? Recommended yes; its flags already allow everything.
-- What to pin for Claude: the chosen level (also blocks `/effort` in terminal sessions and overrides subagent effort) or `""` if a live check shows empty counts as unset.
+- What to pin for Claude: the chosen level (also blocks `/effort` in terminal sessions and overrides subagent effort) or `""` if a live check shows empty counts as unset. (The check, 2026-12-17, shows it does; decision 10 above stands, so the chosen level is still pinned and nothing is pinned when none is chosen.)
 
 ### 11. A switched `cursor-agent` is noticed only on the first look
 
