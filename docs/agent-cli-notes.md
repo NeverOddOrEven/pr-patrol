@@ -9,7 +9,7 @@ Last checked 2026-12-17 (an empty `CLAUDE_CODE_EFFORT_LEVEL` in Claude Code 2.1.
 |---|---|
 | Claude Code | **Verified** against 2.1.337 on macOS: `make verify-agents` (trial and denial) and a full headless review through the run pipeline, 2026-12-07 |
 | Cursor (`cursor-agent`) | **Headless verified** against 2026.12.04-3564be9 (free plan, model `auto`), 2026-12-07: trial, denial through `.cursor/cli.json`, and a full headless review. Interactive and resume untried |
-| Grok Build (`grok`) | **Unverified.** Documentation only. 2.0.13 was installed on 2026-12-07 but not signed in: found, identified and asked for its models and help, never run |
+| Grok Build (`grok`) | **Unverified.** Documentation, and three headless runs on 2026-12-17 (2.0.13, Free plan) that stopped at the plan's usage limit: deny rules were seen to hold, but `--permission-mode dontAsk` did not refuse commands no rule covered (below) |
 | Copilot | **Headless verified** against 1.0.121 and 1.0.122, 2026-12-07: trial, denial, and a full headless review. Interactive and resume untried |
 
 The full headless review is the gated `LiveAgentTests` suite: it polls a sandbox repository, runs the agent on a pull
@@ -169,7 +169,8 @@ the agent there, not something the sandbox enforces. Grok Build has no switch PR
 
 ### Grok Build
 
-Not signed in (`grok models`: "You are not authenticated."), so nothing was run. `grok --help` (2.0.13) lists
+Not signed in until 2026-12-17 (`grok models`: "You are not authenticated."), so nothing was run before then; the three
+runs since are under "Allow rules in restricted mode" below. `grok --help` (2.0.13) lists
 `--permission-mode` with `default, acceptEdits, auto, dontAsk, bypassPermissions, plan` and `--sandbox <PROFILE>`
 "Sandbox profile for filesystem and network access, or `enabled` / `disabled`". docs.grok.com (2026-12-08) documents
 the auto mode only as a terminal UI mode set by `[ui] permission_mode` in `~/.grok/config.toml`, says nothing about it
@@ -404,8 +405,26 @@ Sources: the user guide in [xai-org/grok-build](https://github.com/xai-org/grok-
   no word boundary: "`Bash(git)` matches `gitleaks` as well as `git status`", so `ls` allowed `lsof` and `git diff`
   allowed `git difftool`. The remaining form needs something after the command, so an allowed command run with no
   arguments is refused unless it is on Grok Build's own read-only list (`ls`, `cat`, `git status` and the like),
-  which is matched by whole words. **From the documentation only: Grok Build wasn't signed in, so no rule form has
-  been run.** A live check still has to show whether some form matches the command alone and nothing longer.
+  which is matched by whole words. **From the documentation: no rule form has been compared live yet** (below). A live check
+  still has to show whether some form matches the command alone and nothing longer.
+- **Run live, in part** (Grok Build 2.0.13, signed in on the Free plan, 2026-12-17). Headless `-p --output-format
+  streaming-messages-json --cwd <scratch repository>`, with logging shims named `zzt`, `zztool` and `zzg` in `PATH` (none
+  is on Grok's read-only list, so only a rule can approve one, and a shim's log shows what ran). Stopped after three runs
+  by "You've hit your usage limit" (`grok usage`: Free, 52%, next reset January 7).
+  - **`--permission-mode dontAsk` did not refuse commands that no rule covers.** With the allow rules PR Patrol sends
+    (`--allow 'Bash(zzt *)' --allow 'Bash(zzg diff *)'`) all six commands ran, `zztool x` and `zzg difftool -x foo`
+    among them, which neither rule matches. With `dontAsk` and no allow rule at all, `zzt`, `zztool x` and
+    `zzg difftool -x foo` ran too. The init message reported `permissionMode: dontAsk`; the documentation says
+    `dontAsk` runs only pre-approved tools and the read-only list. So on this Mac the restricted mode PR Patrol sends
+    did not restrict shell commands, and no allow-rule form could be compared, since nothing was refused to tell them
+    apart. **The cause is not found.** Not ruled out: the `defaultMode: auto` in this user's `~/.claude/settings.json`
+    (Grok reads that file; `grok inspect` lists no permission source), a project-level `defaultMode`, and 2.0.13
+    itself. Not run for want of quota: `--permission-mode default`, a project `.claude/settings.json` with
+    `defaultMode: dontAsk`, and the same runs with the Claude settings out of the way.
+  - **Deny rules are read and held.** With `--always-approve --deny 'Bash(zzg difftool *)'` Grok refused
+    `zzg difftool -x foo` ("Denied by permission policy: deny rule on bash matching \"zzg difftool *\""). With
+    `--deny 'Bash(zzt *)'` the bare `zzt` still ran, as the documentation says of the glob form, which is why PR Patrol
+    sends the bare form for a command of two or more words. That bare form (`--deny 'Bash(zzg push)'`) was not run.
 - **Deny rules** are flags, not a project file: `--deny 'Bash(gh *)'`. The trailing space and star matter, since a bare
   prefix has no word boundary (`Bash(gh)` also matches `ghost`). As a glob that form needs something after the command,
   so for a command of two or more words PR Patrol also sends the bare form (`--deny 'Bash(git push)'`), which stops

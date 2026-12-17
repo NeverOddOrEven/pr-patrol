@@ -12,7 +12,7 @@ yet. Fix them before pushing `main`. `REVIEW.md` takes effect for local reviews 
 
 ## Outcome (2026-12-15), open items only
 
-The live checks for bug 9 (Copilot's matching) and bug 10 (an empty `CLAUDE_CODE_EFFORT_LEVEL`) were run on 2026-12-17 and pass; the results are in `docs/agent-cli-notes.md` and items 2 and 3 of `.plans/MANUAL-CHECKS.md`. What is open is Grok Build's rule forms for bug 12, item 1 of that file, which needs Grok Build signed in.
+The live checks for bug 9 (Copilot's matching) and bug 10 (an empty `CLAUDE_CODE_EFFORT_LEVEL`) were run on 2026-12-17 and pass; the results are in `docs/agent-cli-notes.md` and items 2 and 3 of `.plans/MANUAL-CHECKS.md`. What is open is Grok Build's rule forms for bug 12, item 1 of that file. Grok Build was signed in on 2026-12-17 and three runs were made before its usage limit stopped them (resets January 7). They found something that comes first: `--permission-mode dontAsk`, which restricted mode sends, did not refuse commands that no allow rule covered, so the allow forms could not be compared. See the notes and item 1 for what is left.
 
 ## Agent CLIs
 
