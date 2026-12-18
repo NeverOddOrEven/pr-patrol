@@ -106,7 +106,8 @@ public enum GitHubMarkdown {
         }
         walk(begun + numbered.joined(separator: "\n")) { node in
             guard cmark_node_get_type(node) == CMARK_NODE_CODE, let literal = cmark_node_get_literal(node),
-                  let match = String(cString: literal).firstMatch(of: /\x{E002}([0-9]+)\x{E003}/),
+                  // By unicode scalar: a span that begins with a combining mark has it right after the number's end.
+                  let match = String(cString: literal).firstMatch(of: /\x{E002}([0-9]+)\x{E003}/.matchingSemantics(.unicodeScalar)),
                   let number = Int(match.output.1), number < runs.count
             else { return }
             let opener = runs[number]
@@ -215,7 +216,8 @@ public enum GitHubMarkdown {
         walk((continuing ? "x " : "") + text) { node in
             let type = cmark_node_get_type(node)
             guard type == CMARK_NODE_HTML_BLOCK || type == CMARK_NODE_HTML_INLINE, let literal = cmark_node_get_literal(node) else { return }
-            if String(cString: literal).contains("<!--") { opens = true }
+            // As bytes: a search of the text passes over a `<!--` that a combining mark follows.
+            if strstr(literal, "<!--") != nil { opens = true }
         }
         return opens
     }

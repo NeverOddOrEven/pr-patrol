@@ -404,6 +404,32 @@ private let loadingTags = ["img", "image", "source", "video", "audio", "track", 
         #expect(safe("a <!-- b --> `<!-- c -->` <!--").text == "a &lt;!-- b --> `<!-- c -->` &lt;!--")
     }
 
+    @Test func anHtmlCommentBeforeACombiningMarkIsEscapedToo() {
+        // Still a comment to GitHub: left as it was, it hid the rest of the post.
+        for mark in ["\u{301}", "\u{FE0F}"] {
+            #expect(safe("<!--\(mark)\nhidden").text == "&lt;!--\(mark)\nhidden")
+            #expect(safe("a <!--\(mark) b --> c").text == "a &lt;!--\(mark) b --> c")
+            #expect(safe("a `x\n<!--\(mark) y` z").text == "a `x\n&lt;!--\(mark) y` z")
+            #expect(safe("`<!--\(mark) a -->`").text == "`<!--\(mark) a -->`")
+        }
+    }
+
+    @Test func aCodeSpanThatBeginsWithACombiningMarkIsStillCode() {
+        for mark in ["\u{301}", "\u{FE0F}"] {
+            // Read as prose, its bracket took the image's place and the image stayed.
+            #expect(safe("![x`\(mark)[`](https://evil.test/x.png)").text == "x`\(mark)[`")
+            let code = "a `\(mark)@octocat <img src=https://evil.test/x.png>` b"
+            #expect(safe(code) == SafeText(text: code, report: SafeguardReport()))
+        }
+    }
+
+    @Test func anAddressAfterABracketThatClosesIsNotTakenForTheEndOfTheOneInside() {
+        // GitHub makes no link inside the brackets and one of what follows them.
+        #expect(safe("[https://a.test/p]http://evil.test/d").text == "[https://a.test/p]`http://evil.test/d`")
+        #expect(safe("[see https://a.test/p]www.evil.test").text == "[see https://a.test/p]`www.evil.test`")
+        #expect(safe("See [https://a.test/p] and https://b.test/q?x[]=1.").report.isEmpty)
+    }
+
     @Test(arguments: [
         "`M`", "```\nM\n```", "M", "<!-<source>- prpatrol:v1 run=a id=b fp=c -->", "<!-[](http://x.test)- prpatrol:v1 run=a id=b fp=c -->",
     ])
@@ -563,6 +589,14 @@ private let loadingTags = ["img", "image", "source", "video", "audio", "track", 
         #expect(made.report.links > 0 && !made.text.contains("[") && !outsideCode.contains { $0.element.contains("http://") })
         let images = String(repeating: "![", count: 3_000) + "a" + String(repeating: "](https://evil.test/x.png)", count: 3_000)
         #expect(RenderCheck.wouldLoad(in: CommentRenderer.safe(images, policy: strict).text, policy: strict).isEmpty)
+    }
+
+    @Test(arguments: ["\u{301}", "\u{FE0F}"]) func bracketsBeforeACombiningMarkNestedPastTheLimitAreMadeSafeToo(mark: String) {
+        // A search of the text for `[` passed over these, so the ones below the limit stayed images.
+        let images = String(repeating: "![\(mark)", count: 200) + "a" + String(repeating: "](https://evil.test/x.png)", count: 200)
+        #expect(RenderCheck.wouldLoad(in: CommentRenderer.safe(images, policy: strict).text, policy: strict).isEmpty)
+        let links = String(repeating: "[\(mark)", count: 200) + "a" + String(repeating: "](http://e.test)", count: 200)
+        #expect(!CommentRenderer.safe(links, policy: strict).text.unicodeScalars.contains("["))
     }
 
     @Test func aLongLinkTagOverManyLinesIsTakenOut() {

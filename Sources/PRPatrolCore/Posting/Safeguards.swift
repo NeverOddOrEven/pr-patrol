@@ -220,9 +220,10 @@ enum Safeguards {
         _ text: String, continuing: Bool, commentsInSpans: Bool, _ policy: SafeguardPolicy, _ report: inout SafeguardReport
     ) -> String {
         // The parser ends a line at a lone carriage return too. Each `<!--` is stood in for until it is known whether it
-        // is in code.
+        // is in code. Literally: the default search passes over one that a combining mark follows, which still opens a
+        // comment on GitHub.
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-            .replacingOccurrences(of: "<!--", with: commentStart).components(separatedBy: "\n")
+            .replacingOccurrences(of: "<!--", with: commentStart, options: .literal).components(separatedBy: "\n")
         let code = GitHubMarkdown.code(in: lines, continuing: continuing)
         var masks = Masks()
         var result: [String] = []
@@ -244,13 +245,16 @@ enum Safeguards {
             }
         }
         if !paragraph.isEmpty { result.append(Self.paragraph(paragraph, policy, &masks, &report)) }
-        let made = masks.restore(result.joined(separator: "\n")).replacingOccurrences(of: commentStart, with: "&lt;!--")
+        let made = masks.restore(result.joined(separator: "\n"))
+            .replacingOccurrences(of: commentStart, with: "&lt;!--", options: .literal)
         return GitHubMarkdown.openFence(in: made, continuing: continuing).map { "\(made)\n\($0)" } ?? made
     }
 
     private static let commentStart = "\u{E004}"
 
-    private static func asWritten(_ code: String) -> String { code.replacingOccurrences(of: commentStart, with: "<!--") }
+    private static func asWritten(_ code: String) -> String {
+        code.replacingOccurrences(of: commentStart, with: "<!--", options: .literal)
+    }
 
     /// Every mention outside what a caller has masked: an `@` that isn't the end of an address, followed by a login.
     static func mentions(_ text: String, _ report: inout SafeguardReport) -> String {
@@ -323,8 +327,11 @@ enum Safeguards {
         _ characters: [Character], depth: Int = 0, _ policy: SafeguardPolicy, _ masks: inout Masks, _ report: inout SafeguardReport
     ) -> String {
         // Nothing that reads well nests this far, and each level is a call: thousands deep, they overrun the stack.
-        // What is inside is left as text that can open no link, image or tag.
-        guard depth < nesting else { return String(characters).replacingOccurrences(of: "[", with: "&#91;").replacingOccurrences(of: "<", with: "&lt;") }
+        // What is inside is left as text that can open no link, image or tag. Each character is looked at by itself: a
+        // search of the text passes over a `[` that a combining mark follows, which is still a bracket to GitHub.
+        guard depth < nesting else {
+            return characters.map { $0 == "[" ? "&#91;" : $0 == "<" ? "&lt;" : String($0) }.joined()
+        }
         var result = ""
         let stray = runLengths(characters)
         // A `!` that what was taken out has left right before a `[` would make an image of the link that follows.
@@ -560,7 +567,9 @@ enum Safeguards {
     /// Links GitHub makes of plain text: a scheme and `//`, `www.`, and `mailto:`. Those that aren't https are quoted as
     /// code, which reads the same and isn't a link; https ones are left alone, and kept from the passes after this.
     private static func bareLinks(_ text: String, _ masks: inout Masks, _ report: inout SafeguardReport) -> String {
-        let pattern = "(?<![A-Za-z0-9])((?:[A-Za-z][A-Za-z0-9+.\\-]*://|www\\.|mailto:|xmpp:)[^\\s<>\\x{E000}\\x{E001}]+)"
+        // A link ends at a `]` here: after `[`, GitHub makes no link of an address until the bracket closes, and then makes
+        // one of what follows it, so `[https://a.test]http://b.test` taken as one https address would leave the second live.
+        let pattern = "(?<![A-Za-z0-9])((?:[A-Za-z][A-Za-z0-9+.\\-]*://|www\\.|mailto:|xmpp:)[^\\s<>\\]\\x{E000}\\x{E001}]+)"
         guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
         var result = text
         let stray = runLengths(Array(text))
