@@ -120,6 +120,9 @@ public actor RunCoordinator {
             .sorted { $0.runID < $1.runID }
     }
 
+    /// How many places the headless runs hold now, of whoever's: the user's own take one as an automatic review does.
+    public func placesInUse() -> Int { slotsInUse }
+
     /// The headless runs waiting for a place, next first.
     public func queue() -> [QueuedRun] {
         waiting.enumerated().compactMap { index, waiter in

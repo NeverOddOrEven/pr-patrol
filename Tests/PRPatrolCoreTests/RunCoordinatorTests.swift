@@ -358,6 +358,29 @@ private func contents(_ url: URL) -> String {
         try await world.idle()
     }
 
+    // The Autopilot entry says a review can't start for want of a place, so it has to count the user's own runs too.
+    @Test func aRunTheUserStartsHoldsAPlaceAndAWaitingOneDoesNot() async throws {
+        let world = try await RunWorld(prs: [1, 2])
+        try await world.fake("slow")
+        try await world.config.update { $0.review.maxConcurrent = 1 }
+        #expect(await world.coordinator.placesInUse() == 0)
+        let first = try await world.headless(1)
+        _ = try await world.wait(first) { $0.status == .running }
+        #expect(await world.coordinator.placesInUse() == 1)
+
+        let second = try await world.headless(2)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await world.state.run(second)?.status == .queued)
+        #expect(await world.coordinator.placesInUse() == 1)
+        #expect(await world.coordinator.queue().map(\.runID) == [second])
+
+        await world.coordinator.cancelAll()
+        _ = try await world.wait(first)
+        _ = try await world.wait(second)
+        try await world.idle()
+        #expect(await world.coordinator.placesInUse() == 0)
+    }
+
     @Test func aFinishedRunGivesUpItsSlotBeforeItsFindingsAreDealtWith() async throws {
         let world = try await RunWorld(prs: [1, 2])
         try await world.config.update { $0.review.maxConcurrent = 1 }

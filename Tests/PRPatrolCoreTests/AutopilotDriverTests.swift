@@ -636,3 +636,44 @@ extension Rig {
         #expect(await restarted.standing().upNext == first)
     }
 }
+
+@Suite struct WhyAReviewHasntStartedTests {
+    private func why(
+        _ standing: AutopilotDriver.Standing = .init(), paused: Bool = false, inUse: Int = 0, places: Int = 2, ahead: Int = 0
+    ) -> String {
+        standing.whyNotStarted("org/repo#1", pollingPaused: paused, placesInUse: inUse, places: places, ahead: ahead)
+    }
+
+    @Test func aFullDayIsSaidWithTheCount() {
+        var standing = AutopilotDriver.Standing(dailyLimit: 5)
+        standing.startedToday = 5
+        standing.dueByLimit = ["org/repo#1"]
+        #expect(why(standing, inUse: 2) == "The daily limit is reached: 5 of 5 started today.")
+    }
+
+    @Test func aPendingReviewIsSaid() {
+        var standing = AutopilotDriver.Standing()
+        standing.dueByPendingReview = ["org/repo#1"]
+        #expect(why(standing) == "Waiting for your pending review on it.")
+    }
+
+    @Test func pausedPollingComesBeforeThePlaces() {
+        #expect(why(paused: true, inUse: 2) == "Polling is paused while the Mac is locked, inactive or asleep.")
+    }
+
+    @Test func everyPlaceInUseIsSaidAndHowManyAreAhead() {
+        #expect(why(inUse: 2, places: 2) == "No free place: all 2 are in use.")
+        #expect(why(inUse: 2, places: 2, ahead: 1) == "No free place: 1 review is ahead.")
+        #expect(why(inUse: 1, places: 1, ahead: 3) == "No free place: 3 reviews are ahead.")
+    }
+
+    // The count is of every run holding a place, the user's own too, which `automaticRuns` never saw.
+    @Test func aPlaceTheUsersOwnRunHoldsStillCounts() {
+        #expect(why(inUse: 1, places: 1) == "No free place: all 1 are in use.")
+        #expect(why(inUse: 0, places: 1) == "Starts after the next poll.")
+    }
+
+    @Test func aFreePlaceAndNothingElseMeansTheNextPoll() {
+        #expect(why(inUse: 1, places: 2) == "Starts after the next poll.")
+    }
+}

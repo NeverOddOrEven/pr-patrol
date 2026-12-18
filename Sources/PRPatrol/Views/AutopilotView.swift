@@ -169,17 +169,9 @@ extension AppModel {
 
     /// Why a pull request that has settled isn't being reviewed yet.
     func whyNotStarted(_ prKey: String) -> String {
-        let standing = autopilotStanding
-        if standing.dueByLimit.contains(prKey) {
-            return "The daily limit is reached: \(standing.startedToday) of \(standing.dailyLimit ?? 0) started today."
-        }
-        if standing.dueByPendingReview.contains(prKey) { return "Waiting for your pending review on it." }
-        if !pollStatus.inhibitors.isEmpty { return "Polling is paused while the Mac is locked, inactive or asleep." }
-        let running = automaticRuns.count
-        if running >= config.review.maxConcurrent {
-            let ahead = queuedRuns.count
-            return "No free place: \(ahead == 0 ? "all \(config.review.maxConcurrent) are in use" : "\(ahead) \(ahead == 1 ? "review is" : "reviews are") ahead")."
-        }
-        return "Starts after the next poll."
+        autopilotStanding.whyNotStarted(
+            prKey, pollingPaused: !pollStatus.inhibitors.isEmpty, placesInUse: placesInUse,
+            places: config.review.maxConcurrent, ahead: queuedRuns.count
+        )
     }
 }

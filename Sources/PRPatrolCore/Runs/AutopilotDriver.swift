@@ -222,6 +222,24 @@ public actor AutopilotDriver {
         public var dailyLimit: Int?
 
         public init(dailyLimit: Int? = nil) { self.dailyLimit = dailyLimit }
+
+        /// Why a pull request that has settled isn't being reviewed yet, for the Autopilot entry.
+        /// - Parameters:
+        ///   - pollingPaused: The Mac is locked, inactive or asleep.
+        ///   - placesInUse: Headless runs holding a place, whoever started them: the user's own take places too.
+        ///   - places: How many a run can hold at once (`review.maxConcurrent`).
+        ///   - ahead: Runs waiting for a place.
+        public func whyNotStarted(_ prKey: String, pollingPaused: Bool, placesInUse: Int, places: Int, ahead: Int) -> String {
+            if dueByLimit.contains(prKey) {
+                return "The daily limit is reached: \(startedToday) of \(dailyLimit ?? 0) started today."
+            }
+            if dueByPendingReview.contains(prKey) { return "Waiting for your pending review on it." }
+            if pollingPaused { return "Polling is paused while the Mac is locked, inactive or asleep." }
+            if placesInUse >= places {
+                return "No free place: \(ahead == 0 ? "all \(places) are in use" : "\(ahead) \(ahead == 1 ? "review is" : "reviews are") ahead")."
+            }
+            return "Starts after the next poll."
+        }
     }
 
     public func standing() async -> Standing {

@@ -60,6 +60,7 @@ extension AppModel {
                     for session in ended where session.kind.carriesTheStack { followUpTheStack(after: session) }
                     for session in ended where session.kind == .split { splitEnded(session) }
                     queuedRuns = await runs.queue()
+                    placesInUse = await runs.placesInUse()
                     startQueuedReviews()
                     await loadInterruptedSessions()
                     applySleepPolicy()

@@ -115,6 +115,8 @@ final class AppModel {
     /// Pull requests whose split has pull requests still to create, by key.
     var splitPending: [String: Bool] = [:]
     var queuedRuns: [QueuedRun] = []
+    /// How many places headless runs hold, whoever started them, as of the last change to the queue.
+    var placesInUse = 0
     /// What autopilot waits on, and what is due but hasn't started, as of the last reload.
     var autopilotStanding = AutopilotDriver.Standing()
     /// The pull requests a sweep would review now.
