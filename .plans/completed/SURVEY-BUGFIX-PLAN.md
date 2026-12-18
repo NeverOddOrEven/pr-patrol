@@ -1,6 +1,6 @@
 # Fixes for the bugs found while writing REVIEW.md
 
-Half of a split plan: this half holds what is implemented on main (bugs 1 to 11 and the decisions taken). The other half, `.plans/SURVEY-BUGFIX-PLAN.md`, holds bug 12, whose live check needs Grok Build signed in (item 1 of `.plans/MANUAL-CHECKS.md`). The live checks of bugs 9 and 10 were run on 2026-12-17 and pass; see `docs/agent-cli-notes.md`.
+Half of a split plan: this half holds what is implemented on main (bugs 1 to 11 and the decisions taken). The other half, bug 12, is in `.plans/DEFERRED.md` ("Blocked until January 7, 2027"), where it waits for Grok Build's usage limit to reset; its live check is item 1 of `.plans/MANUAL-CHECKS.md`. The live checks of bugs 9 and 10 were run on 2026-12-17 and pass; see `docs/agent-cli-notes.md`.
 
 ## Context
 
@@ -13,7 +13,7 @@ yet. Fix them before pushing `main`. `REVIEW.md` takes effect for local reviews 
 ## Outcome (2026-12-15)
 
 Eleven are fixed on `main`, one commit each (bugs 1 and 2 share one), with tests; `swift test` passes. Bug 12 was
-narrowed from Grok Build's bundled docs without the live check, and is open in `.plans/SURVEY-BUGFIX-PLAN.md`. Still not
+narrowed from Grok Build's bundled docs without the live check, and is deferred in `.plans/DEFERRED.md`. Still not
 pushed: `/code-review` comes first.
 
 Decisions taken, each the recommendation below unless said:
