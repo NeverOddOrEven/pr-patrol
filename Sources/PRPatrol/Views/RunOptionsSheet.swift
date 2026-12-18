@@ -104,20 +104,33 @@ struct RunOptionsSheet: View {
                     label("Tool", source(settings.agent.source))
                 }
                 let permissions = model.config.permissions(for: repository)
+                // As the coordinator starts a session on the branch: never in the sandbox, and Open Session with
+                // nothing turned off.
+                let unrestricted = request.kind == .blank
+                let mode = unrestricted ? PermissionMode.allowAll : permissions.mode
+                let sandbox = !onBranch && permissions.sandbox
                 let support = AgentPermissionSupport.resolve(
-                    kind, mode: permissions.mode, sandbox: permissions.sandbox,
-                    denied: permissions.deniedCommands.filter { !onBranch || !RunCoordinator.isPushRule($0) },
+                    kind, mode: mode, sandbox: sandbox,
+                    denied: unrestricted ? [] : permissions.deniedCommands.filter { !onBranch || !RunCoordinator.isPushRule($0) },
                     allowed: permissions.allowedCommands, pushes: onBranch
                 )
                 LabeledContent {
-                    Text(permissions.mode.title)
+                    Text(mode.title)
                 } label: {
-                    label("Permissions", repository?.permissions.mode != nil ? "repository override" : "global default")
+                    label(
+                        "Permissions",
+                        unrestricted ? "Open Session turns nothing off"
+                            : repository?.permissions.mode != nil ? "repository override" : "global default"
+                    )
                 }
                 LabeledContent {
-                    Text(permissions.sandbox ? "On" : "Off")
+                    Text(sandbox ? "On" : "Off")
                 } label: {
-                    label("Sandbox commands", repository?.permissions.sandbox != nil ? "repository override" : "global default")
+                    label(
+                        "Sandbox commands",
+                        onBranch ? "a session on the branch runs without it"
+                            : repository?.permissions.sandbox != nil ? "repository override" : "global default"
+                    )
                 }
                 ForEach(support.notes, id: \.self) { note in
                     SettingNoticeLabel(notice: SettingNotice(text: note, isProblem: false))
@@ -126,7 +139,7 @@ struct RunOptionsSheet: View {
                     SettingNoticeLabel(notice: SettingNotice(
                         text: "The run you're retrying was automatic. "
                             + model.config.automaticPermissions(for: repository).lines.joined(separator: " ")
-                            + " A retry is a review you start, so it runs in \(permissions.mode.phrase) mode, as above.",
+                            + " A retry is a review you start, so it runs in \(mode.phrase) mode, as above.",
                         isProblem: false
                     ))
                 }
