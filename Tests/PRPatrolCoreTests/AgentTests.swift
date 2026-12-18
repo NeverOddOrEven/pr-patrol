@@ -106,6 +106,25 @@ private func request(_ mode: SessionMode, model: String? = "m", effort: String =
         #expect(throws: AgentError.self) { try GrokAdapter().arguments(asked) }
     }
 
+    @Test func grokBuildLeavesOutTheBareDenyRuleThatWouldStopASessionsOwnPush() throws {
+        func denied(_ commands: [String], pushes: Bool) throws -> [String] {
+            var launch = request(.interactive)
+            launch.deniedCommands = commands
+            launch.pushes = pushes
+            let arguments = try GrokAdapter().arguments(launch)
+            return arguments.indices.filter { arguments[$0] == "--deny" }.map { arguments[$0 + 1] }
+        }
+        #expect(try denied(["git push --force", "gh pr create"], pushes: false) == [
+            "Bash(git push --force *)", "Bash(git push --force)", "Bash(gh pr create *)", "Bash(gh pr create)",
+        ])
+        #expect(try denied(["git push --force", "gh pr create"], pushes: true) == [
+            "Bash(git push --force *)", "Bash(gh pr create *)", "Bash(gh pr create)",
+        ])
+        let target = PushTarget(url: "https://github.com/o/r.git", branch: "b")
+        #expect(target.forceCommand(expecting: "abc").hasPrefix(GrokAdapter.leasePush))
+        #expect(target.leaseCommand(for: "b", expecting: "abc").hasPrefix(GrokAdapter.leasePush))
+    }
+
     @Test func grokBuildRefusesValuesThatLookLikeFlags() {
         #expect(throws: AgentError.self) { try GrokAdapter().arguments(request(.headless, model: "--yolo")) }
         #expect(throws: AgentError.self) { try GrokAdapter().arguments(request(.headless, effort: "--yolo")) }

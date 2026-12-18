@@ -89,8 +89,11 @@ public struct GrokAdapter: AgentAdapter {
             // A trailing space and star, so that `gh` doesn't also stop `ghost`.
             arguments += ["--deny", "Bash(\(command) *)"]
             // That glob needs something after the command, so `git push` alone would pass. The bare form is a prefix
-            // with no word boundary, which for a command and its subcommand stops little else.
-            if command.contains(where: \.isWhitespace) { arguments += ["--deny", "Bash(\(command))"] }
+            // with no word boundary, which for a command and its subcommand stops little else. It does stop the push a
+            // session on the branch is told to make where the rule is the start of it, as `git push --force` is, so
+            // there the bare form is left out.
+            let stopsThePush = request.pushes && Self.leasePush.hasPrefix(command)
+            if command.contains(where: \.isWhitespace), !stopsThePush { arguments += ["--deny", "Bash(\(command))"] }
         }
         let grok = request.grok
         if grok.trust { arguments.append("--trust") }
@@ -103,6 +106,9 @@ public struct GrokAdapter: AgentAdapter {
         }
         return arguments
     }
+
+    /// How the push begins that `PushTarget` gives a session for a branch it rewrote.
+    static let leasePush = "git push --force-with-lease="
 
     /// `--allow` and `--deny` split their value on commas, which would turn one rule into several.
     static func checkRule(_ command: String, _ use: String) throws {
