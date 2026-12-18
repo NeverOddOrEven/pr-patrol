@@ -247,12 +247,21 @@ struct RepositoryEditor: View {
                     Text("On").tag(Bool?.some(true))
                     Text("Off").tag(Bool?.some(false))
                 }
+                AutomaticPermissionsNotes(automatic: model.config.automaticPermissions(for: draft.repository), agents: [automaticTool])
             }
         } header: {
             Text("Autopilot")
         } footer: {
             Text("An automatic review never has looser permissions than a review you start here: of this and the permissions below, the tighter applies.")
         }
+    }
+
+    /// The tool its automatic reviews run, which the harness they review with can decide.
+    private var automaticTool: AgentKind {
+        let harness = draft.repository.autopilot.harness ?? model.config.defaultHarness(for: draft.repository)
+        return model.config.automaticAgent(
+            for: draft.repository, harness: model.library.entries.compactMap(\.harness).first { $0.id == harness }?.defaults.override
+        )
     }
 
     private var permissionsSection: some View {

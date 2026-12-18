@@ -116,12 +116,14 @@ private struct AutopilotSettings: View {
                 ForEach(PermissionMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             Toggle("Sandbox commands", isOn: model.binding(\.autopilot.permissions.sandbox))
+            AutomaticPermissionsNotes(automatic: model.config.automaticPermissions(for: nil), agents: AgentKind.allCases)
         } header: {
             Text("Autopilot")
         } footer: {
             Text("A repository turns autopilot on, in Settings → Repositories. Its reviews run in the background and post as you, "
                 + "unless the gate holds them. They never run with looser permissions than a review you start in the same "
-                + "repository: of the two, the tighter applies. A sweep, from Your Move, makes the same reviews at once.")
+                + "repository: of the two, the tighter applies. The lines above are for the permissions in Settings → Tools; "
+                + "a repository that sets its own says what applies there. A sweep, from Your Move, makes the same reviews at once.")
         }
     }
 }

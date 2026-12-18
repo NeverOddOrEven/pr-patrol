@@ -5,6 +5,8 @@ struct RunOptionsRequest: Identifiable {
     var prKey: String
     /// A run to fill the sheet in from, as for "Retry with…".
     var seed: RunRequest?
+    /// Who started the run being retried. A retry is the user's own whoever started that one.
+    var retrying: RunTrigger?
     /// A review, or a session on the branch, which has no harness or post mode.
     var kind: SessionKind = .review
     var id: String { prKey }
@@ -107,8 +109,26 @@ struct RunOptionsSheet: View {
                     denied: permissions.deniedCommands.filter { !onBranch || !RunCoordinator.isPushRule($0) },
                     allowed: permissions.allowedCommands, pushes: onBranch
                 )
+                LabeledContent {
+                    Text(permissions.mode.title)
+                } label: {
+                    label("Permissions", repository?.permissions.mode != nil ? "repository override" : "global default")
+                }
+                LabeledContent {
+                    Text(permissions.sandbox ? "On" : "Off")
+                } label: {
+                    label("Sandbox commands", repository?.permissions.sandbox != nil ? "repository override" : "global default")
+                }
                 ForEach(support.notes, id: \.self) { note in
                     SettingNoticeLabel(notice: SettingNotice(text: note, isProblem: false))
+                }
+                if request.retrying?.isAutomatic == true {
+                    SettingNoticeLabel(notice: SettingNotice(
+                        text: "The run you're retrying was automatic. "
+                            + model.config.automaticPermissions(for: repository).lines.joined(separator: " ")
+                            + " A retry is a review you start, so it runs in \(permissions.mode.phrase) mode, as above.",
+                        isProblem: false
+                    ))
                 }
                 if !onBranch {
                     Picker(selection: Binding(get: { settings.postMode.value }, set: { postMode = $0 })) {

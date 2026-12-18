@@ -137,6 +137,189 @@ private func decode(_ yaml: String) throws -> Config {
     }
 }
 
+@Suite struct AutomaticPermissionsShownTests {
+    @Test func theCapNamesTheLayerThatHeldAutopilotBack() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: standard }
+        repositories:
+          - name: org/own
+            permissions: { mode: restricted }
+          - name: org/follows
+        autopilot:
+          permissions: { mode: auto }
+        """)
+        let own = config.automaticPermissions(for: config.repositories[0])
+        #expect(own.note == "restricted, the repository's; autopilot asked for auto")
+        #expect(own.manualFrom == .repository && own.askedFrom == .global)
+        // Nothing held it back, so there is no note, only where the mode came from.
+        let follows = config.automaticPermissions(for: config.repositories[1])
+        #expect(follows.note == nil && follows.manualFrom == .global)
+    }
+
+    @Test func aGlobalModeThatHoldsItBackIsNamedAsTheGlobalOne() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: restricted }
+        """)
+        let global = config.automaticPermissions(for: nil)
+        #expect(global.note == "restricted, the global one; autopilot asked for auto")
+        #expect(global.config.mode == .restricted)
+    }
+
+    @Test func allowAllReadsAsWordsInASentence() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: auto }
+        autopilot:
+          permissions: { mode: allowAll }
+        """)
+        #expect(try #require(config.automaticPermissions(for: nil).note).hasSuffix("autopilot asked for allow all"))
+    }
+
+    @Test func theLinesSayWhatRunsAndWhereAutopilotsModeCameFrom() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: standard }
+        autopilot:
+          permissions: { mode: auto }
+        repositories:
+          - name: org/own
+            autopilot: { enabled: true, permissions: { mode: standard } }
+          - name: org/plain
+            autopilot: { enabled: true }
+        """)
+        let own = config.automaticPermissions(for: config.repositories[0])
+        #expect(own.lines == [
+            "Automatic reviews run in standard mode, with Sandbox commands off.",
+            "The mode is this repository's autopilot setting.",
+        ])
+        let plain = config.automaticPermissions(for: config.repositories[1])
+        #expect(plain.lines == [
+            "Automatic reviews run in auto mode, with Sandbox commands off.",
+            "The mode is autopilot's own setting, in Settings → General.",
+        ])
+    }
+
+    @Test func aCappedModeIsSaidInPlaceOfItsSource() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: restricted }
+        repositories:
+          - name: org/repo
+            autopilot: { enabled: true }
+        """)
+        let lines = config.automaticPermissions(for: config.repositories[0]).lines
+        #expect(lines.first == "Automatic reviews run in restricted mode, with Sandbox commands off.")
+        #expect(lines.contains("Held back: restricted, the global one; autopilot asked for auto."))
+        #expect(!lines.contains { $0.hasPrefix("The mode is") })
+    }
+
+    @Test func aSandboxTheUsersOwnLayerTurnedOnIsSaidToBeTheirs() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: standard, sandbox: true }
+        repositories:
+          - name: org/repo
+            autopilot: { enabled: true }
+          - name: org/asked
+            autopilot: { enabled: true, permissions: { sandbox: true } }
+        """)
+        let theirs = config.automaticPermissions(for: config.repositories[0])
+        #expect(theirs.config.sandbox)
+        #expect(theirs.lines.contains("Sandbox commands is on because a review you start has it on."))
+        let asked = config.automaticPermissions(for: config.repositories[1])
+        #expect(asked.config.sandbox)
+        #expect(!asked.lines.contains { $0.contains("because a review you start") })
+    }
+
+    @Test func anEditNotYetSavedIsWhatIsResolvedNotWhatTheFileHolds() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: standard }
+        repositories:
+          - name: org/repo
+            autopilot: { enabled: true }
+        """)
+        var draft = config.repositories[0]
+        draft.permissions.mode = .restricted
+        draft.autopilot.permissions.mode = .allowAll
+        #expect(config.automaticPermissions(for: draft).config.mode == .restricted)
+        #expect(config.automaticPermissions(for: config.repositories[0]).config.mode == .auto)
+    }
+
+    @Test func theLaunchAndTheDisplayAgree() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: standard, sandbox: true }
+        autopilot:
+          permissions: { mode: auto }
+        repositories:
+          - name: org/repo
+            permissions: { mode: restricted }
+            autopilot: { enabled: true }
+          - name: org/other
+            autopilot: { enabled: true }
+        """)
+        for repository in config.repositories {
+            for trigger in [RunTrigger.sweep, .autopilot] {
+                #expect(config.permissions(for: repository, trigger: trigger) == config.automaticPermissions(for: repository).config)
+            }
+        }
+    }
+
+    @Test func aToolWithoutWhatWasAskedForSaysSoForAutopilotsOwnMode() throws {
+        let config = try decode("""
+        agents:
+          permissions: { mode: standard }
+        autopilot:
+          permissions: { mode: auto, sandbox: true }
+        """)
+        let automatic = config.automaticPermissions(for: nil)
+        #expect(automatic.support(for: .claude).notes.isEmpty)
+        #expect(try #require(automatic.support(for: .copilot).notes.first).contains("Network not blocked"))
+        // Cursor takes its sandbox with auto, so with both it needs no note.
+        #expect(automatic.support(for: .cursor).notes.isEmpty)
+        let grok = automatic.support(for: .grok)
+        #expect(grok.notes.contains("Sandbox not available for Grok Build."))
+        #expect(grok.notes.contains { $0.contains("hasn't been verified") })
+        // Cursor's auto alone doesn't hold deny rules: where autopilot has no sandbox, it says it runs as standard.
+        let bare = try decode("agents:\n  permissions: { mode: standard }\n").automaticPermissions(for: nil)
+        #expect(try #require(bare.support(for: .cursor).notes.first).contains("runs as standard"))
+    }
+
+    @Test func theNotesLeaveOutTheCommandRulesSettingsToolsAlreadyShows() throws {
+        var config = try decode("agents:\n  permissions: { mode: standard }\n")
+        config.agents.permissions.deniedCommands = ["gh pr create"]
+        let notes = config.automaticPermissions(for: nil).support(for: .copilot).notes
+        #expect(!notes.contains { $0.contains("gh pr create") })
+    }
+
+    @Test func theToolAnAutomaticReviewRunsIsTheRunsOwnFirstThenTheRepositorysThenTheHarnessesThenTheDefault() throws {
+        let config = try decode("""
+        agents:
+          default: copilot
+        repositories:
+          - name: org/autopilot
+            autopilot: { enabled: true, agent: grok }
+            agentOverrides: { agent: cursor }
+          - name: org/repo
+            autopilot: { enabled: true }
+            agentOverrides: { agent: cursor }
+          - name: org/default
+            autopilot: { enabled: true }
+        """)
+        let repositories = config.repositories
+        #expect(config.automaticAgent(for: repositories[0]) == .grok)
+        #expect(config.automaticAgent(for: repositories[1]) == .cursor)
+        #expect(config.automaticAgent(for: repositories[2]) == .copilot)
+        // A harness's own tool comes after the repository's, so only the default gives way to it.
+        let harness = SettingsOverride(agent: .claude)
+        #expect(config.automaticAgent(for: repositories[1], harness: harness) == .cursor)
+        #expect(config.automaticAgent(for: repositories[2], harness: harness) == .claude)
+    }
+}
+
 @Suite struct AgentPermissionSupportTests {
     @Test func claudeKeepsAutoAndTheSandboxWithTheNetworkBlockedAndItsOwnTemp() {
         let plain = AgentPermissionSupport.resolve(.claude, mode: .auto, sandbox: false)

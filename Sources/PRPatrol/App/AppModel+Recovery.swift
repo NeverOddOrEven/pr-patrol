@@ -41,7 +41,7 @@ extension AppModel {
     /// Fills Run Options in from a run, so a failed review can be changed and tried again.
     func retryWithOptions(_ run: RunRecord) {
         showMainWindow?()
-        runOptions = RunOptionsRequest(prKey: run.prKey, seed: RunRequest(repeating: run))
+        runOptions = RunOptionsRequest(prKey: run.prKey, seed: RunRequest(repeating: run), retrying: run.trigger)
     }
 
     /// Shows what would be sent to the agent. Nothing is typed until it is confirmed.

@@ -88,10 +88,18 @@ public struct Config: Codable, Equatable, Sendable {
     /// What a review a run's trigger started may do: for the user's own, what `permissions(for:)` says; for an automatic
     /// one, the same capped by autopilot's own layer, so that it never runs looser than the user's would.
     public func permissions(for repository: RepositoryConfig?, trigger: RunTrigger) -> PermissionsConfig {
-        let manual = permissions(for: repository)
-        guard trigger.isAutomatic else { return manual }
+        guard trigger.isAutomatic else { return permissions(for: repository) }
+        return automaticPermissions(for: repository).config
+    }
+
+    /// What an automatic review of the repository (or, with none, of any) runs with, and where its mode came from, for
+    /// Settings and Run Options to say. The repository is taken as given, so that Settings can show an edit not yet saved.
+    public func automaticPermissions(for repository: RepositoryConfig?) -> Permissions.Automatic {
         let own = repository.map { autopilot(for: $0).permissions } ?? autopilot.permissions
-        return Permissions.forAutomaticReview(manual: manual, autopilot: own).config
+        var result = Permissions.forAutomaticReview(manual: permissions(for: repository), autopilot: own)
+        result.askedFrom = repository?.autopilot.permissions.mode != nil ? .repository : .global
+        result.manualFrom = repository?.permissions.mode != nil ? .repository : .global
+        return result
     }
 }
 
@@ -324,6 +332,9 @@ public enum PermissionMode: String, Codable, Sendable, CaseIterable {
 
     /// How loose the mode is: 0 is the tightest.
     public var looseness: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+
+    /// The mode in the middle of a sentence ("allow all", where the setting's own name is `allowAll`).
+    public var phrase: String { self == .allowAll ? "allow all" : rawValue }
 }
 
 /// What a reviewing agent may do without asking, set once for every tool. A repository can replace any part.

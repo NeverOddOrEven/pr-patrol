@@ -143,6 +143,16 @@ extension Config {
         )
     }
 
+    /// The tool an automatic review of the repository runs, as the run resolves it: autopilot's own choice, then the
+    /// repository's, then the harness's, then the global default.
+    /// - Parameter harness: The defaults of the harness it reviews with, which the caller finds in the library.
+    public func automaticAgent(for repository: RepositoryConfig, harness: SettingsOverride? = nil) -> AgentKind {
+        SettingsResolver.resolve(
+            config: self, harness: harness, repository: repository.agentOverrides,
+            run: SettingsOverride(agent: autopilot(for: repository).agent)
+        ).agent.value
+    }
+
     public func autopilot(forRepositoryKey key: String) -> EffectiveAutopilot? {
         repositories.first { RepoRef($0).key == key }.map(autopilot(for:))
     }
