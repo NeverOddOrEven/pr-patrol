@@ -260,7 +260,7 @@ Settings live in `config.yaml` in the PR Patrol home. Changes are picked up whil
 | `autopilot.dailyLimit` | none | The most automatic reviews started in a local calendar day, counted from the runs themselves |
 | `autopilot.gate` | `false` | Hold what autopilot finds in Ready to Post for a click instead of posting it |
 | `autopilot.confidenceFloor` | none | Findings that state a confidence below this wait in Ready to Post and the rest post; findings that state none post |
-| `autopilot.permissions` | `mode: auto`, `sandbox: false` | What automatic reviews ask for. Never looser than a review you start in the same repository: of the two, the tighter applies, and the review's Run Options say so |
+| `autopilot.permissions` | `mode: auto`, `sandbox: false` | What automatic reviews ask for. Never looser than a review you start in the same repository: of the two, the tighter applies, and Settings (General, and each repository) say which held it back and where the mode came from |
 | `storage.runRetentionDays` | `90` | How long run history is kept after a pull request closes |
 
 Each entry in `repositories`:

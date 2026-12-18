@@ -1,6 +1,6 @@
 # PR Patrol — Queue Autopilot
 
-Half of a split plan: this half holds what is implemented on main (Phases 1 to 7, with the decisions, including the retry limit kept at two). Three Phase 6 interface gaps found on 2026-12-17 are not built and are in `.plans/QUEUE-AUTOPILOT-PLAN.md`.
+Half of a split plan: this half holds what is implemented on main (Phases 1 to 7, with the decisions, including the retry limit kept at two). Three Phase 6 interface gaps found on 2026-12-17 were built the same day (see Phase 6); the file that held them is gone.
 
 Status: **built: Phase 1 on 2026-12-08 (spec, baseline, flag verification), Phases 2–7 on 2026-12-10, 830 tests in 151
 suites passing. Rebased onto `main` at `5216fce` and fast-forwarded into `main` locally (`13dfb42`), not pushed.** Not
@@ -508,7 +508,19 @@ counted.
    (its sheet and headless runs; Your Move, menu bar, digest), the Autopilot entry with the settle timer, Take Over,
    Copilot's headless view, the trigger in History and Findings. Ready to Post's own interface is built: what is left
    there is the reasons' labels, the mark on a row that will post on its own, and the attention reasons.
-   Three items of this phase are not built; they are tracked in `.plans/QUEUE-AUTOPILOT-PLAN.md` (found 2026-12-17).
+   Three gaps in this phase were found on 2026-12-17 and closed the same day, compiled and tested, not driven by hand:
+   - **Where the permissions came from, and the cap.** `Config.automaticPermissions(for:)` returns the whole
+     `Permissions.Automatic` (it was thrown away after `.config`), which now says whether autopilot's mode and the
+     user's came from the repository or the global layer. Settings → General → Autopilot, each repository's Autopilot
+     section (for the edit not yet saved) and Run Options (for the retry of an automatic review) show it:
+     "restricted, the repository's; autopilot asked for auto", or where the mode came from when nothing held it back.
+     Run Options also gained its own Permissions and Sandbox commands rows with their source.
+   - **The "Sandbox not available" notes for autopilot's own mode and sandbox.** The same screens list, per tool (all
+     four in Settings, the repository's own tool in a repository: `Config.automaticAgent(for:harness:)`), what the tool
+     can't give of the capped mode and sandbox. Not the notes on command rules, which are in Settings → Tools.
+   - **Why a settled pull request hasn't started.** The count of places in use is the coordinator's own
+     (`RunCoordinator.placesInUse()`), so a manual headless run counts as it does when a place is taken; before, only
+     running automatic reviews were counted. The sentences moved to `AutopilotDriver.Standing.whyNotStarted`, tested.
 7. **README, spec check, full test run, build, and a run of the app** against the sandbox repository with autopilot on
    and a 0.1h settle time. It includes a crash run with `CrashProbe` (README), extended as needed: kill PR Patrol with
    automatic runs waiting and one running, start it again, and check that the waiting ones come back in order, the
